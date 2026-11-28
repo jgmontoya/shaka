@@ -15,7 +15,7 @@ Running **IdeaGeneration** in **be-creative**...
 
 IDEA GENERATION - DEEP THINKING + VERBALIZED SAMPLING
 
-In your thinking, generate 5 diverse solution approaches with probabilities (p<0.10 each).
+In your thinking, generate [candidate count] distinct solution approaches with probabilities (p<0.10 each).
 
 For each idea, explore:
 
@@ -26,7 +26,7 @@ For each idea, explore:
 - What connections can we make across unrelated domains?
 - What are the hidden constraints and opportunities?
 
-Then select and present the most breakthrough solution.
+Present the [output count] strongest approaches that fit the brief.
 
 ## Problem
 
@@ -49,8 +49,8 @@ Then select and present the most breakthrough solution.
 
 1. **Receive problem/challenge** from user
 2. **Apply idea generation template**
-3. **Generate 5 diverse solutions** in thinking blocks
+3. **Generate distinct candidates** using the template
 4. **Question assumptions** underlying each approach
 5. **Cross-pollinate** ideas from different industries
-6. **Select breakthrough solution** with highest potential
-7. **Present with reasoning** about why it's innovative
+6. **Select the strongest solutions** that fit the brief and the requested count
+7. **Present with reasoning** about what makes each selection innovative

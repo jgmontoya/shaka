@@ -29,12 +29,11 @@ Think deeply about this complex problem before exploring solutions:
 1. Identify 3-5 fundamentally different approaches
 2. For the most promising approaches, explore variations and sub-approaches
 3. At each branch point, apply deep thinking to explore implications
-4. Evaluate all paths considering both creativity and viability
-5. Synthesize the most innovative yet practical solution
+4. Develop [candidate count] distinct candidate solutions across the branches and evaluate their creativity and viability
 
 ### Step 3: Synthesis
 
-Combine insights from your exploration into the optimal creative solution.
+Combine insights where useful and present the [output count] strongest distinct solutions.
 
 ## Challenge
 
@@ -59,4 +58,4 @@ Combine insights from your exploration into the optimal creative solution.
 3. **Branch exploration** - identify 3-5 fundamentally different approaches
 4. **Evaluate each branch** - consider implications and viability
 5. **Cross-pollinate** - combine insights from multiple branches
-6. **Synthesize solution** - integrate best elements into optimal approach
+6. **Synthesize and select** the strongest solutions for the requested count

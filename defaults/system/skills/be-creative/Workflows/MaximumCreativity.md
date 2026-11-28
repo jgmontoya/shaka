@@ -15,7 +15,7 @@ Running **MaximumCreativity** in **be-creative**...
 
 MAXIMUM CREATIVITY - DEEP THINKING + VERBALIZED SAMPLING
 
-In your thinking, generate 5 radically different responses with probabilities (p<0.10 each).
+In your thinking, generate [candidate count] radically different responses with probabilities (p<0.10 each).
 
 For each candidate:
 
@@ -27,7 +27,7 @@ For each candidate:
 - Deliberately avoid ALL typical, formulaic, or cliched approaches
 - What would make this truly unique and memorable?
 
-Then select and elaborate on the most genuinely novel approach.
+Then select and elaborate on the [output count] most genuinely novel responses that fit the request.
 
 ## Request
 
@@ -51,7 +51,7 @@ Then select and elaborate on the most genuinely novel approach.
 
 1. **Receive creative request** from user
 2. **Apply maximum creativity template**
-3. **Generate 5 radically different options** in thinking blocks
+3. **Generate radically different options** using the template
 4. **Push boundaries** - explore experimental territory
-5. **Select most novel** approach
-6. **Elaborate fully** on the chosen direction
+5. **Select by novelty** and fit to the request
+6. **Elaborate fully** on each selected direction
