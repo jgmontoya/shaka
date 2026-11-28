@@ -35,7 +35,8 @@ Provider neutrality rules:
 - Use Shaka capability names (`research`, `architect`, `engineer`, `general`) and skill names, not provider tool names.
 - If a sibling workflow says `Task`, `subagent_type`, or another provider-specific dispatch term, translate that to the active provider's Shaka-supported agent dispatch.
 - If the active provider cannot launch true parallel agents, run independent passes sequentially. Preserve independence by giving each pass the same input and no prior reviewer output.
-- If no research agent is available, do local code search directly and record that Phase 1 was local.
+- If a repository exists but no research agent is available, do local code search directly and record that Phase 1 was local.
+- A review pass is independent only when a fresh agent ran it without this conversation. If a role could not launch, failed, or inherited this conversation, do the pass yourself or use what it returned, and record it as `local`, `shared history`, or `failed` in Review coverage. Coverage is a disclosure, not a verdict criterion: decide the verdict from the findings and the Quality Bar.
 
 Sibling-skill routing is narrow:
 
@@ -62,7 +63,7 @@ Each phase has an explicit exit.
 
 ### Phase 1 — Context
 
-Spawn an available Research-capability agent to map the relevant code. The plan must be validated _against the actual codebase_.
+When a repository exists, have an available Research-capability agent map the relevant code.
 
 **Exit (brownfield):** name the 3–7 files this plan would change and the patterns it must respect.
 **Exit (new feature in an existing repo):** name the 2–4 sibling features whose conventions this plan inherits, and the directories the new code lands in.
@@ -141,6 +142,10 @@ You have permission to challenge and override the user when the design is wrong.
 - Files in scope: <3–7 paths, or "new feature: <dirs> following <sibling-features>", or "no repo: <artifacts>">
 - Patterns the plan must respect: <list>
 - Missing assumptions: <none, or list>
+
+### Review coverage
+- Research: <fresh | local | shared history | failed | skipped — no repository>
+- Architect, Engineer, Cold reader: <fresh | local | shared history | failed> each
 
 ### Convergent defects (Architect ∩ Engineer)
 - <defect> — <blocker | medium | nit> — <fix>
