@@ -391,7 +391,7 @@ function parseTitledLearningBlock(
     .slice(titleIndex + 1)
     .filter((line) => line.trim() !== "")
     .join("\n")
-    .trim();
+    .trimEnd();
   const promotion = parsePromotionEvidence(metadataLines);
   const entry: LearningEntry = {
     category: metadata.category,

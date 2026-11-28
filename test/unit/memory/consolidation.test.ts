@@ -902,6 +902,26 @@ Run tests locally before every commit.`;
     expect(clusters[0]!.body).toContain("Run tests locally before every commit.");
   });
 
+  test("a CLUSTER BY clause remains part of the rule body", () => {
+    const raw =
+      "CLUSTER [1, 2] — Storage\nTITLE: Sort records\nBODY: For this table use\nCLUSTER BY timestamp.";
+    expect(parseCondensationOutput(raw)[0]?.body).toBe("For this table use\nCLUSTER BY timestamp.");
+  });
+
+  test("keeps an indented example of the proposal format inside a multiline body", () => {
+    const example = "  CLUSTER [3, 4] — example\n  TITLE: Example title\n  BODY: Example text";
+    const body = `  Use this format:\n${example}\nExplain the fields.`;
+    const raw = `CLUSTER [1, 2] — Format\nTITLE: Show the example\nBODY:\n${body}  \n`;
+    expect(parseCondensationOutput(raw)).toEqual([
+      {
+        indices: [0, 1],
+        label: "Format",
+        title: "Show the example",
+        body,
+      },
+    ]);
+  });
+
   test("NO CLUSTERS returns empty array", () => {
     expect(parseCondensationOutput("NO CLUSTERS")).toEqual([]);
   });
@@ -964,13 +984,15 @@ BODY: Hyphen body.`;
     expect(clusters[2]!.label).toBe("hyphen topic");
   });
 
-  test("blank lines between clusters are handled", () => {
+  test("blank lines and an indented next header preserve both clusters", () => {
     const raw = `CLUSTER [1, 2] — First
 TITLE: First Title
 BODY: First body.
 
-CLUSTER [3, 4] — Second
+  CLUSTER [3, 4] — Second
+
 TITLE: Second Title
+
 BODY: Second body.`;
 
     const clusters = parseCondensationOutput(raw);
@@ -989,6 +1011,21 @@ BODY: Solo body.`;
     expect(clusters).toHaveLength(1);
     expect(clusters[0]!.indices).toEqual([0]);
   });
+
+  test.each(["1 3, 2", "1,,2", "1, 2,", "0, 1, 2"])(
+    "rejects the malformed index list [%s] without losing the next valid cluster",
+    (list) => {
+      const raw = `CLUSTER [${list}] — malformed
+TITLE: Invalid
+BODY: Should be ignored.
+CLUSTER [ 3, 4 ] — valid
+TITLE: Kept
+BODY: Unaffected.`;
+      expect(parseCondensationOutput(raw)).toEqual([
+        { indices: [2, 3], label: "valid", title: "Kept", body: "Unaffected." },
+      ]);
+    },
+  );
 });
 
 // --- Condensation: Apply ---
@@ -1009,6 +1046,41 @@ describe("applyCondensation", () => {
       "an unavailable source",
       "CLUSTER [1, 2, 7] — invalid\nTITLE: Wrong merge\nBODY: Includes a missing rule.",
     ],
+    ["no body", "CLUSTER [1, 2] — incomplete\nTITLE: Missing the rule"],
+    ["a blank body", "CLUSTER [1, 2] — incomplete\nTITLE: Empty rule\nBODY:   "],
+    [
+      "an empty body followed by an indented proposal for different sources",
+      "CLUSTER [1, 2] — first\nTITLE: AB\nBODY:\n\n  CLUSTER [3, 4] — second\n  TITLE: CD\n  BODY: For C and D.",
+    ],
+    ["a blank title", "CLUSTER [1, 2] — incomplete\nTITLE:   \nBODY: Missing the title."],
+    [
+      "a missing body followed by an invalid cluster header",
+      "CLUSTER [1, 2] — incomplete\nTITLE: First rule\nCLUSTER [x, 4] — unrelated\nTITLE: Unrelated rule\nBODY: Applies only to the unrelated group.",
+    ],
+    [
+      "a second proposal with parentheses",
+      "  CLUSTER [1, 2] — first\nTITLE: First pair\nCLUSTER (3, 4) — second\nTITLE: Second pair\nBODY: For C and D only.",
+    ],
+    [
+      "an ambiguous boundary in its body",
+      "CLUSTER [1, 2] — first\nTITLE: First pair\nBODY: First instruction.\nCLUSTER [3, x] — possibly another proposal",
+    ],
+    [
+      "a header without matching fields inside its body",
+      "CLUSTER [1, 2] — first\nTITLE: First pair\nBODY: First instruction.\nCLUSTER [3, 4] — example\nExplain the example.",
+    ],
+    [
+      "a malformed proposal inside its body",
+      "CLUSTER [1, 2] — first\nTITLE: First pair\nBODY: First instruction.\nCLUSTER (3, 4) — second\nTITLE: Second pair\nBODY: For C and D only.",
+    ],
+    [
+      "a second title before the body",
+      "CLUSTER [1, 2] — first\nTITLE: First pair\nTITLE: Second pair\nBODY: For C and D only.",
+    ],
+    [
+      "a body before the title",
+      "CLUSTER [1, 2] — first\nBODY: First instruction.\nTITLE: Second pair\nBODY: For C and D only.",
+    ],
   ])(
     "preserves source rules when a proposal has %s and processes the next valid cluster",
     (_, invalid) => {
@@ -1026,6 +1098,129 @@ describe("applyCondensation", () => {
       });
     },
   );
+
+  test("keeps the complete command synopsis when archiving its sources", () => {
+    const entries = ["A", "B", "C"].map((title) => makeEntry({ title }));
+    const body =
+      "Keep the command synopsis verbatim:\n  CLUSTER [subcommand] [arguments]\nExplain the arguments after the synopsis.";
+    const result = applyReply(
+      entries,
+      `CLUSTER [1, 2] — Redis documentation\nTITLE: Document cluster commands\nBODY: ${body}`,
+    );
+    expect(result).toEqual({
+      entries: [makeEntry({ title: "Document cluster commands", body }), ...entries.slice(2)],
+      archived: entries.slice(0, 2),
+      compoundsCreated: 1,
+    });
+  });
+
+  test.each([
+    ["Preserve this example:\n", "```", ""],
+    ["", "~~~~", "```\n~~~\n"],
+  ])("preserves the entire fenced example as the A/B learning", (intro, fence, literal) => {
+    const entries = ["A", "B", "C", "D"].map((title) => makeEntry({ title }));
+    const body = `${intro}${fence}text\n${literal}CLUSTER [3, 4] — sample\nTITLE: Example\nBODY: Sample text.\n${fence}\nExplain the example.`;
+    const reply = `CLUSTER [1, 2] — first\nTITLE: AB\nBODY: ${body}`;
+    expect(applyReply(entries, reply)).toEqual({
+      entries: [makeEntry({ title: "AB", body }), ...entries.slice(2)],
+      archived: entries.slice(0, 2),
+      compoundsCreated: 1,
+    });
+  });
+
+  test("a whole-reply fence contributes no text to either an empty or a complete body", () => {
+    const entries = ["A", "B"].map((title) => makeEntry({ title }));
+    const wrapped = (body: string) =>
+      ["", "```text", "CLUSTER [1, 2] — first", "TITLE: AB", `BODY: ${body}`, "```", ""].join("\n");
+    expect(applyReply(entries, wrapped(""))).toEqual({
+      entries,
+      archived: [],
+      compoundsCreated: 0,
+    });
+    expect(applyReply(entries, wrapped("Use both rules."))).toEqual({
+      entries: [makeEntry({ title: "AB", body: "Use both rules." })],
+      archived: entries,
+      compoundsCreated: 1,
+    });
+  });
+
+  test.each(["    ```", "\t```", "```\u00a0"])(
+    "a literal delimiter %j cannot authorize archiving sources named in a code example",
+    (literal) => {
+      const entries = ["A", "B", "C", "D", "E", "F"].map((title) => makeEntry({ title }));
+      const body = [
+        "Explain these two sample proposals:",
+        "```text",
+        literal,
+        "CLUSTER [3, 4] — sample\nTITLE: CD\nBODY: Example text.",
+        "CLUSTER [5, 6] — sample\nTITLE: EF\nBODY: Last rule.",
+        "   ````\t",
+        "Keep both examples.",
+      ].join("\n");
+      expect(applyReply(entries, `CLUSTER [1, 2] — real\nTITLE: AB\nBODY: ${body}`)).toEqual({
+        entries: [makeEntry({ title: "AB", body }), ...entries.slice(2)],
+        archived: entries.slice(0, 2),
+        compoundsCreated: 1,
+      });
+    },
+  );
+
+  test.each([
+    "~~~text\n~~~",
+    "~~~text\nCLUSTER [3, 4] — sample\nTITLE: Example\nBODY: Sample text.",
+  ])("an empty or unfinished code block cannot supply a replacement body", (block) => {
+    const entries = ["A", "B", "C", "D"].map((title) => makeEntry({ title }));
+    const reply = `CLUSTER [1, 2] — first\nTITLE: AB\nBODY:\n${block}`;
+    expect(applyReply(entries, reply)).toEqual({ entries, archived: [], compoundsCreated: 0 });
+  });
+
+  test("a standalone NO CLUSTERS vetoes proposals anywhere in the reply", () => {
+    const entries = ["A", "B"].map((title) => makeEntry({ title }));
+    const start = "CLUSTER [1, 2] — first\nTITLE: AB\nBODY:";
+    for (const reply of [
+      "NO CLUSTERS",
+      `NO CLUSTERS\n${start} Use both rules.`,
+      `${start} Use both rules.\nNO CLUSTERS`,
+      `${start}\nNO CLUSTERS`,
+      `${start} NO CLUSTERS`,
+    ]) {
+      expect(applyReply(entries, reply)).toEqual({ entries, archived: [], compoundsCreated: 0 });
+    }
+  });
+
+  test.each(["```example```", "    ```text", "\t~~~text"])(
+    "a body starting with %j leaves the following negative verdict visible",
+    (body) => {
+      const entries = ["A", "B", "C", "D"].map((title) => makeEntry({ title }));
+      const reply = [
+        "CLUSTER [1, 2] — first\nTITLE: AB\nBODY: First rule.",
+        `CLUSTER [3, 4] — second\nTITLE: CD\nBODY: ${body}`,
+        "NO CLUSTERS",
+      ].join("\n");
+      expect(applyReply(entries, reply)).toEqual({ entries, archived: [], compoundsCreated: 0 });
+    },
+  );
+
+  test("an inline code span before a valid proposal is ordinary preamble", () => {
+    const entries = ["A", "B"].map((title) => makeEntry({ title }));
+    const reply = "```example```\nCLUSTER [1, 2] — real\nTITLE: AB\nBODY: Use both rules.";
+    expect(applyReply(entries, reply)).toEqual({
+      entries: [makeEntry({ title: "AB", body: "Use both rules." })],
+      archived: entries,
+      compoundsCreated: 1,
+    });
+  });
+
+  test("a negative verdict quoted inside a learning stays in its body", () => {
+    const entries = ["A", "B"].map((title) => makeEntry({ title }));
+    const body = "A reply with no proposals looks like this:\n~~~\nNO CLUSTERS\n~~~";
+    const reply = `CLUSTER [1, 2] — format\nTITLE: AB\nBODY: ${body}`;
+    expect(applyReply(entries, reply)).toEqual({
+      entries: [makeEntry({ title: "AB", body })],
+      archived: entries,
+      compoundsCreated: 1,
+    });
+  });
 
   test("category tiebreak: pattern > correction > preference > fact", () => {
     const entries = [
