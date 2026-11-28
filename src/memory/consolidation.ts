@@ -722,57 +722,54 @@ function mergeExposures(entries: LearningEntry[]): Exposure[] {
 // --- Condensation: Apply helpers ---
 
 interface ApplyState {
-  readonly consumed: Set<number>;
   readonly insertions: Map<number, LearningEntry[]>;
-  readonly archivedIndices: Set<number>;
-  readonly narrowed: Map<number, string[]>;
+  readonly remainingCwds: Map<number, string[]>;
   compoundsCreated: number;
 }
 
-function resolveClusterIndices(
+function resolveClusterSources(
   cluster: CondensationCluster,
   candidate: CondensationCandidate,
-  candidateConsumed: Set<number>,
-  globalConsumed: Set<number>,
-): number[] | null {
-  const originalIndices: number[] = [];
+  entries: LearningEntry[],
+  remainingCwds: Map<number, string[]>,
+): Map<number, LearningEntry> | null {
+  const sources = new Map<number, LearningEntry>();
 
   for (const localIdx of cluster.indices) {
-    if (!isValidIndex(localIdx, candidate.entries.length)) continue;
+    if (!isValidIndex(localIdx, candidate.entries.length)) return null;
     const originalIdx = candidate.indices[localIdx];
-    if (originalIdx === undefined) continue;
-    if (candidateConsumed.has(originalIdx) || globalConsumed.has(originalIdx)) continue;
-    originalIndices.push(originalIdx);
+    if (originalIdx === undefined) return null;
+    const entry = entries[originalIdx];
+    if (!entry || entry.promotionEvidence || entry.nonglobal) return null;
+    const cwds = remainingCwds.get(originalIdx) ?? entry.cwds;
+    if (!cwds.includes(candidate.cwd)) return null;
+    sources.set(originalIdx, entry);
   }
 
-  return originalIndices.length >= CONDENSATION_CLUSTER_MIN ? originalIndices : null;
+  return sources.size >= CONDENSATION_CLUSTER_MIN ? sources : null;
 }
 
 function processCluster(
   cluster: CondensationCluster,
   candidate: CondensationCandidate,
-  originalIndices: number[],
   entries: LearningEntry[],
   state: ApplyState,
-  candidateConsumed: Set<number>,
 ): void {
-  const sourceEntries = originalIndices.flatMap((idx) => {
-    const entry = entries[idx];
-    return entry ? [entry] : [];
-  });
-  if (sourceEntries.length < CONDENSATION_CLUSTER_MIN) return;
-  if (sourceEntries.some((entry) => entry.promotionEvidence || entry.nonglobal)) return;
+  if (!cluster.title.trim() || !cluster.body.trim()) return;
+  const sources = resolveClusterSources(cluster, candidate, entries, state.remainingCwds);
+  if (!sources) return;
+  const sourceEntries = [...sources.values()];
 
   const compound: LearningEntry = {
     category: pickCategory(sourceEntries),
     cwds: [candidate.cwd],
     exposures: mergeExposures(sourceEntries),
-    nonglobal: sourceEntries.some((e) => e.nonglobal),
+    nonglobal: false,
     title: cluster.title,
     body: cluster.body,
   };
 
-  const insertAt = Math.min(...originalIndices);
+  const insertAt = Math.min(...sources.keys());
   const existing = state.insertions.get(insertAt);
   if (existing) {
     existing.push(compound);
@@ -781,51 +778,23 @@ function processCluster(
   }
   state.compoundsCreated++;
 
-  for (const originalIdx of originalIndices) {
-    const entry = entries[originalIdx];
-    if (!entry) continue;
-    state.archivedIndices.add(originalIdx);
-    candidateConsumed.add(originalIdx);
-    narrowOrConsumeEntry(originalIdx, entry, candidate.cwd, state);
-  }
-}
-
-function narrowOrConsumeEntry(
-  idx: number,
-  entry: LearningEntry,
-  candidateCwd: string,
-  state: ApplyState,
-): void {
-  // Use the already-narrowed CWD list if this entry was processed by a previous candidate,
-  // otherwise start from the original entry's CWDs.
-  const currentCwds = state.narrowed.get(idx) ?? entry.cwds;
-  const remaining = currentCwds.filter((c) => c !== candidateCwd);
-
-  if (remaining.length > 0) {
-    state.narrowed.set(idx, remaining);
-  } else {
-    state.consumed.add(idx);
+  for (const [index, entry] of sources) {
+    const cwds = state.remainingCwds.get(index) ?? entry.cwds;
+    const remaining = cwds.filter((cwd) => cwd !== candidate.cwd);
+    state.remainingCwds.set(index, remaining);
   }
 }
 
 function buildResultArray(entries: LearningEntry[], state: ApplyState): LearningEntry[] {
   const result: LearningEntry[] = [];
 
-  for (let i = 0; i < entries.length; i++) {
-    const compounds = state.insertions.get(i);
+  for (const [index, entry] of entries.entries()) {
+    const compounds = state.insertions.get(index);
     if (compounds) result.push(...compounds);
-    if (state.consumed.has(i)) continue;
 
-    const remainingCwds = state.narrowed.get(i);
-    if (remainingCwds) {
-      if (remainingCwds.length === 0) continue;
-      const entry = entries[i];
-      if (entry) result.push({ ...entry, cwds: remainingCwds });
-      continue;
-    }
-
-    const entry = entries[i];
-    if (entry) result.push(entry);
+    const cwds = state.remainingCwds.get(index);
+    if (cwds === undefined) result.push(entry);
+    else if (cwds.length > 0) result.push({ ...entry, cwds });
   }
 
   return result;
@@ -841,38 +810,20 @@ export function applyCondensation(
   candidatesWithClusters: CandidateWithClusters[],
 ): CondensationResult {
   const state: ApplyState = {
-    consumed: new Set(),
     insertions: new Map(),
-    archivedIndices: new Set(),
-    narrowed: new Map(),
+    remainingCwds: new Map(),
     compoundsCreated: 0,
   };
 
   for (const { candidate, clusters } of candidatesWithClusters) {
-    const candidateConsumed = new Set<number>();
-
     for (const cluster of clusters) {
-      const originalIndices = resolveClusterIndices(
-        cluster,
-        candidate,
-        candidateConsumed,
-        state.consumed,
-      );
-      if (!originalIndices) continue;
-      processCluster(cluster, candidate, originalIndices, entries, state, candidateConsumed);
+      processCluster(cluster, candidate, entries, state);
     }
   }
 
-  const archived = [...state.archivedIndices]
-    .sort((a, b) => a - b)
-    .flatMap((idx) => {
-      const entry = entries[idx];
-      return entry ? [entry] : [];
-    });
-
   return {
     entries: buildResultArray(entries, state),
-    archived,
+    archived: entries.filter((_, index) => state.remainingCwds.has(index)),
     compoundsCreated: state.compoundsCreated,
   };
 }

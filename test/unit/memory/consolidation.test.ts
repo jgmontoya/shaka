@@ -994,6 +994,39 @@ BODY: Solo body.`;
 // --- Condensation: Apply ---
 
 describe("applyCondensation", () => {
+  function applyReply(entries: LearningEntry[], reply: string) {
+    const candidate = {
+      cwd: entries[0]!.cwds[0]!,
+      entries,
+      indices: entries.map((_, index) => index),
+    };
+    return applyCondensation(entries, [{ candidate, clusters: parseCondensationOutput(reply) }]);
+  }
+
+  test.each([
+    ["one distinct source", "CLUSTER [1, 1] — invalid\nTITLE: Wrong merge\nBODY: Bad advice."],
+    [
+      "an unavailable source",
+      "CLUSTER [1, 2, 7] — invalid\nTITLE: Wrong merge\nBODY: Includes a missing rule.",
+    ],
+  ])(
+    "preserves source rules when a proposal has %s and processes the next valid cluster",
+    (_, invalid) => {
+      const entries = ["A", "B", "C", "D", "E", "F"].map((title) => makeEntry({ title }));
+      const valid = "CLUSTER [5, 6] — related\nTITLE: Combined rule\nBODY: Keep both conditions.";
+      const result = applyReply(entries, `${invalid}\n${valid}`);
+
+      expect(result).toEqual({
+        entries: [
+          ...entries.slice(0, 4),
+          makeEntry({ title: "Combined rule", body: "Keep both conditions." }),
+        ],
+        archived: entries.slice(4),
+        compoundsCreated: 1,
+      });
+    },
+  );
+
   test("category tiebreak: pattern > correction > preference > fact", () => {
     const entries = [
       makeEntry({ title: "A", category: "fact", cwds: testCwds("/myapp") }),
@@ -1191,26 +1224,50 @@ describe("applyCondensation", () => {
     expect(result.entries[1]!.title).toBe("Compound 2");
   });
 
-  test("overlapping clusters: first cluster wins, second skips overlap", () => {
-    const entries = [
-      makeEntry({ title: "A", cwds: testCwds("/myapp") }),
-      makeEntry({ title: "B", cwds: testCwds("/myapp") }),
-      makeEntry({ title: "C", cwds: testCwds("/myapp") }),
-    ];
+  test("rejects an overlapping proposal even when two of its sources are still available", () => {
+    const entries = ["A", "B", "C", "D"].map((title, index) =>
+      makeEntry({
+        title,
+        cwds: testCwds("/myapp"),
+        exposures: [{ date: "2026-03-01", sessionHash: String(index + 1).padStart(8, "0") }],
+      }),
+    );
     const cwc: CandidateWithClusters = {
-      candidate: { cwd: testCwd("/myapp"), entries, indices: [0, 1, 2] },
+      candidate: { cwd: testCwd("/myapp"), entries, indices: [0, 1, 2, 3] },
       clusters: [
-        { indices: [0, 1], label: "First", title: "Compound 1", body: "Body 1." },
-        { indices: [1, 2], label: "Second", title: "Compound 2", body: "Body 2." },
+        { indices: [0, 1], label: "First", title: "AB", body: "From A and B." },
+        { indices: [1, 2, 3], label: "Second", title: "BCD", body: "From B, C and D." },
       ],
     };
     const result = applyCondensation(entries, [cwc]);
 
-    // Second cluster has overlap on index 1, so it's skipped entirely
     expect(result.compoundsCreated).toBe(1);
-    expect(result.entries[0]!.title).toBe("Compound 1");
-    // Entry C survives since second cluster was skipped
-    expect(result.entries.find((e) => e.title === "C")).toBeDefined();
+    expect(result.archived).toEqual(entries.slice(0, 2));
+    expect(result.entries[0]).toMatchObject({
+      title: "AB",
+      body: "From A and B.",
+      exposures: entries.slice(0, 2).flatMap((entry) => entry.exposures),
+    });
+    expect(result.entries.slice(1)).toEqual(entries.slice(2));
+  });
+
+  test.each([
+    ["absent", 3],
+    ["scoped to another project", 2],
+  ] as const)("rejects the whole proposal when a source is %s", (_, thirdIndex) => {
+    const entries = [
+      makeEntry({ title: "A", cwds: testCwds("/myapp") }),
+      makeEntry({ title: "B", cwds: testCwds("/myapp") }),
+      makeEntry({ title: "C", cwds: testCwds("/other") }),
+    ];
+    const candidate = { cwd: testCwd("/myapp"), entries, indices: [0, 1, thirdIndex] };
+    const clusters = [{ indices: [0, 1, 2], label: "All", title: "ABC", body: "From all three." }];
+
+    expect(applyCondensation(entries, [{ candidate, clusters }])).toEqual({
+      entries,
+      archived: [],
+      compoundsCreated: 0,
+    });
   });
 
   test("insertion ordering: compound appears at position of first source", () => {
