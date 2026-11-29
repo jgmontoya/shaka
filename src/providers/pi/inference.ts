@@ -1,4 +1,4 @@
-import { parseResponse } from "../inference-response";
+import { cliFailure, parseResponse } from "../inference-response";
 import type { ProviderInference } from "../types";
 import { DEFAULT_PI_MODEL, piProviderForModel } from "./defaults";
 import { detectProviderError } from "./error-detect";
@@ -19,6 +19,7 @@ export const piInference = {
         success: false,
         error: `Unsupported Pi model namespace: ${model}`,
         provider: "pi-cli",
+        failure: { reason: "error" },
       };
     }
 
@@ -52,11 +53,7 @@ export const piInference = {
     });
 
     if (result.exitCode !== 0) {
-      return {
-        success: false,
-        error: `Pi CLI error: ${formatCliFailure(result)}`,
-        provider: "pi-cli",
-      };
+      return cliFailure(result, `Pi CLI error: ${formatCliFailure(result)}`, "pi-cli");
     }
 
     const providerError = detectProviderError(result.stdout);
@@ -65,6 +62,7 @@ export const piInference = {
         success: false,
         error: `Pi provider error (${providerError.code}): ${providerError.body}`,
         provider: "pi-cli",
+        failure: { reason: "provider_error" },
       };
     }
 

@@ -1,4 +1,4 @@
-import { parseResponse } from "../inference-response";
+import { cliFailure, parseResponse } from "../inference-response";
 import type { ProviderInference } from "../types";
 import { buildClaudeCliEnv } from "./env";
 
@@ -25,11 +25,7 @@ export const claudeInference = {
     });
 
     if (result.exitCode !== 0) {
-      return {
-        success: false,
-        error: `Claude CLI error: ${formatCliFailure(result)}`,
-        provider: "claude-cli",
-      };
+      return cliFailure(result, `Claude CLI error: ${formatCliFailure(result)}`, "claude-cli");
     }
 
     return parseResponse(result.stdout.trim(), options.expectJson, "claude-cli");

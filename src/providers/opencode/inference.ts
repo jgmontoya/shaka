@@ -1,4 +1,4 @@
-import { parseResponse } from "../inference-response";
+import { cliFailure, parseResponse } from "../inference-response";
 import type { ProviderInference } from "../types";
 import { OPENCODE_INFERENCE_AGENT } from "./agents";
 
@@ -53,11 +53,7 @@ export const opencodeInference = {
     }
 
     if (result.exitCode !== 0) {
-      return {
-        success: false,
-        error: `OpenCode CLI error: ${result.stderr}`,
-        provider: "opencode-cli",
-      };
+      return cliFailure(result, `OpenCode CLI error: ${result.stderr}`, "opencode-cli");
     }
 
     return parseResponse(text, options.expectJson, "opencode-cli");
