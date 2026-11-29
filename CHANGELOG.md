@@ -6,14 +6,32 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-11-29
+
 ### Changed
 
+- The default reasoning framework asks for observed verification results on substantial tasks and follow-up changes, and for the missing prerequisites when a claim cannot be checked.
+- The `council` skill can run perspectives locally when a host cannot delegate some or all roles. It identifies which perspectives ran as independent agents. The `validate-plan` skill reports review coverage separately from its judgment of the plan.
 - The `review-and-fix` stop judge now requires a completed review and checks required fixes and subsequent changes against the current tree.
+- `shaka run` reports when a workflow reaches its iteration limit with the top-level stopping condition still unconfirmed.
+- Direct callers of `parseQualityAssessmentOutput` in `shaka/src/memory/learnings` must now pass the number of candidates and read `{ verdicts, complete }` from the result.
+
+### Fixed
+
+- Memory condensation checks every source before archiving any learning in a proposal. It skips incomplete or overlapping proposals and preserves Markdown in accepted replacements. The prune review identifies partial assessments and reserves the all-clear for an explicit successful assessment.
+- Workflow steps preserve literal placeholders in user input and earlier step output. The `plan-feature` reviser receives the original request when updating the plan and implementation strategy.
+- `/code-review` resolves the requested revisions before opening its worktree, so its report and verification refer to the intended comparison.
+- `shaka doctor --context` identifies the framework file selected at startup, including customization overrides, and distinguishes an empty file from a missing one.
+- Codex inference accepts prompts beginning with a dash. On Windows, `shaka tool` reads piped input reliably, and session-end memory workers continue after the hook exits.
+
+### Security
+
+- Security audit events use unique filenames and atomic writes. On POSIX, new records and the directories used for those writes are accessible only to their owner.
 
 ### Removed
 
 - Removed the undocumented `parseOpencodeJsonStream` re-export from
-  `shaka/src/inference`. Package-root exports are unchanged.
+  `shaka/src/inference`. Direct consumers can import it from `shaka/src/providers/opencode/inference`. Package-root exports are unchanged.
 
 ## [0.15.0] - 2026-07-25
 
@@ -484,7 +502,8 @@ Initial release. Core infrastructure for a provider-agnostic AI assistant framew
 - **E2E tests** — Docker-based end-to-end tests for both providers
 - **Unit tests** — 200+ tests covering core logic
 
-[Unreleased]: https://github.com/jgmontoya/shaka/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/jgmontoya/shaka/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/jgmontoya/shaka/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/jgmontoya/shaka/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/jgmontoya/shaka/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/jgmontoya/shaka/compare/v0.12.0...v0.13.0
