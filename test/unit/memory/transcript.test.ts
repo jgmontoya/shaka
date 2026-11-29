@@ -1,11 +1,15 @@
 import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
 import {
+  MAX_MESSAGE_CHARS,
   type NormalizedMessage,
+  excerptTranscript,
   parseClaudeCodeTranscript,
   parseCodexTranscript,
   parseOpencodeTranscript,
   parsePiTranscript,
-  truncateTranscript,
+  readCodexTranscript,
+  transcriptSkipReason,
 } from "../../../src/memory/transcript";
 
 // --- Inline fixtures derived from Experiment 09 ---
@@ -139,6 +143,90 @@ describe("Transcript", () => {
       expect(result).toEqual([{ role: "user", content: "What files are in the src/ directory?" }]);
     });
 
+    test("keeps the text of a user message sent with an attachment", () => {
+      const line = JSON.stringify({
+        type: "user",
+        uuid: "user-attachment",
+        message: {
+          role: "user",
+          content: [
+            { type: "image", source: { type: "base64", media_type: "image/png", data: "" } },
+            { type: "text", text: "What does this screenshot show?" },
+          ],
+        },
+      });
+
+      expect(parseClaudeCodeTranscript(line)).toEqual([
+        { role: "user", content: "What does this screenshot show?" },
+      ]);
+    });
+
+    test("survives malformed content blocks without losing the session's other turns", () => {
+      const lines = [
+        {
+          type: "user",
+          uuid: "u1",
+          message: { role: "user", content: [null, { type: "text", text: "Why?" }] },
+        },
+        {
+          type: "assistant",
+          uuid: "a1",
+          message: { role: "assistant", content: [7, { type: "text", text: "Because." }] },
+        },
+        { type: "user", uuid: "u2", message: { role: "user", content: "   " } },
+      ].map((line) => JSON.stringify(line));
+
+      expect(parseClaudeCodeTranscript(lines.join("\n"))).toEqual([
+        { role: "user", content: "Why?" },
+        { role: "assistant", content: "Because." },
+      ]);
+    });
+
+    test("skips messages Claude Code injects on the user's behalf", () => {
+      const injected = [
+        {
+          type: "user",
+          uuid: "meta-handback",
+          isMeta: true,
+          message: { role: "user", content: "Another Claude session sent a message: done" },
+        },
+        {
+          type: "user",
+          uuid: "meta-skill",
+          isMeta: true,
+          message: {
+            role: "user",
+            content: [{ type: "text", text: "Base directory for this skill: /skills/tdd" }],
+          },
+        },
+      ];
+      const lines = [...injected.map((line) => JSON.stringify(line)), claudeUserLine];
+
+      expect(parseClaudeCodeTranscript(lines.join("\n"))).toEqual([
+        { role: "user", content: "What files are in the src/ directory?" },
+      ]);
+    });
+
+    test("keeps relayed agent messages and task notifications out of user turns", () => {
+      const userString = (uuid: string, content: string) =>
+        JSON.stringify({ type: "user", uuid, message: { role: "user", content } });
+      const lines = [
+        userString(
+          "relay",
+          '[T3 Code: the agent in T3 thread "worker" sent this message, not the user.]\n\nDone.',
+        ),
+        userString(
+          "notification",
+          "<task-notification>\n<task-id>b1</task-id>\n</task-notification>",
+        ),
+        claudeUserLine,
+      ];
+
+      expect(parseClaudeCodeTranscript(lines.join("\n"))).toEqual([
+        { role: "user", content: "What files are in the src/ directory?" },
+      ]);
+    });
+
     test("parses assistant text message", () => {
       const result = parseClaudeCodeTranscript(claudeAssistantTextLine);
       expect(result).toEqual([{ role: "assistant", content: "Here are the files in src/:" }]);
@@ -228,6 +316,17 @@ describe("Transcript", () => {
   });
 
   describe("parseOpencodeTranscript", () => {
+    test("survives malformed parts and messages without losing the other turns", () => {
+      const input = JSON.stringify({
+        messages: [
+          null,
+          { info: { role: "user" }, parts: [null, { type: "text", text: "Hello" }] },
+        ],
+      });
+
+      expect(parseOpencodeTranscript(input)).toEqual([{ role: "user", content: "Hello" }]);
+    });
+
     test("parses user text message", () => {
       const input = JSON.stringify({
         messages: [{ info: { role: "user" }, parts: [{ type: "text", text: "Hello" }] }],
@@ -391,6 +490,172 @@ describe("Transcript", () => {
     });
   });
 
+  describe("readCodexTranscript", () => {
+    // Sanitized excerpts of real rollouts; shapes verified by experiment 93.
+    const fixture = (name: string) =>
+      Bun.file(join(import.meta.dir, "../../fixtures/codex", name)).text();
+
+    test.each([
+      ["T3 Code", "t3-0.172.0.jsonl", "spawn_agent"],
+      ["codex-tui", "codex-tui-0.167.0.jsonl", "request_user_input_async"],
+    ])(
+      "reads the conversation and tool calls of a %s rollout",
+      async (_surface, file, functionTool) => {
+        const transcript = readCodexTranscript(await fixture(file));
+
+        expect(transcript).toEqual({
+          delegated: false,
+          messages: [
+            { role: "user", content: "Review the example." },
+            { role: "assistant", content: "I will review the example." },
+            { role: "assistant", content: "[Tool: exec]" },
+            { role: "assistant", content: `[Tool: ${functionTool}]` },
+          ],
+        });
+      },
+    );
+
+    test("marks a spawned subagent rollout as delegated", async () => {
+      const transcript = readCodexTranscript(await fixture("spawned-child-0.172.0.jsonl"));
+
+      expect(transcript.delegated).toBe(true);
+    });
+
+    test("keeps a session the user forked as their own", () => {
+      const lines = [
+        `{"type":"session_meta","payload":{"source":"cli","forked_from_id":"parent-id"}}`,
+        JSON.stringify({
+          type: "event_msg",
+          payload: {
+            type: "item_completed",
+            item: { type: "UserMessage", content: [{ type: "text", text: "Try the other fix." }] },
+          },
+        }),
+      ];
+
+      expect(readCodexTranscript(lines.join("\n"))).toEqual({
+        delegated: false,
+        messages: [{ role: "user", content: "Try the other fix." }],
+      });
+    });
+
+    test("marks a rollout opened by a T3 agent relay as delegated", async () => {
+      const transcript = readCodexTranscript(await fixture("t3-delegate-0.172.0.jsonl"));
+
+      expect(transcript.delegated).toBe(true);
+    });
+
+    test("keeps agent messages relayed into a parent session out of its user turns", () => {
+      const userMessage = (text: string) =>
+        JSON.stringify({
+          type: "event_msg",
+          payload: {
+            type: "item_completed",
+            item: { type: "UserMessage", content: [{ type: "text", text }] },
+          },
+        });
+      const lines = [
+        `{"type":"session_meta","payload":{"source":"vscode"}}`,
+        userMessage("Run the experiment."),
+        userMessage(
+          '[T3 Code: the agent in T3 thread "worker" sent this message, not the user.]\n\nDone.',
+        ),
+      ];
+
+      expect(readCodexTranscript(lines.join("\n"))).toEqual({
+        delegated: false,
+        messages: [{ role: "user", content: "Run the experiment." }],
+      });
+    });
+
+    test("keeps every turn in order, repeats and final answers included", () => {
+      const completed = (id: string, item: Record<string, unknown>) =>
+        JSON.stringify({
+          type: "event_msg",
+          payload: { type: "item_completed", turn_id: "turn", item: { id, ...item } },
+        });
+      const ask = (id: string) =>
+        completed(id, { type: "UserMessage", content: [{ type: "text", text: "Run it again." }] });
+      const say = (id: string, phase: string, text: string) =>
+        completed(id, { type: "AgentMessage", phase, content: [{ type: "Text", text }] });
+      const lines = [
+        ask("u1"),
+        say("a1", "commentary", "Running it."),
+        say("a2", "final_answer", "It passed."),
+        ask("u2"),
+      ];
+
+      expect(readCodexTranscript(lines.join("\n")).messages).toEqual([
+        { role: "user", content: "Run it again." },
+        { role: "assistant", content: "Running it." },
+        { role: "assistant", content: "It passed." },
+        { role: "user", content: "Run it again." },
+      ]);
+    });
+
+    test("ignores legacy events whose message is not text", () => {
+      const lines = [
+        `{"type":"event_msg","payload":{"type":"user_message","message":42}}`,
+        `{"type":"event_msg","payload":{"type":"user_message","message":"Real request"}}`,
+      ];
+
+      expect(readCodexTranscript(lines.join("\n")).messages).toEqual([
+        { role: "user", content: "Real request" },
+      ]);
+    });
+
+    test("reads legacy user_message and agent_message events", () => {
+      const lines = [
+        `{"type":"event_msg","payload":{"type":"user_message","message":"read README.md"}}`,
+        `{"type":"event_msg","payload":{"type":"agent_message","message":"Reading it now."}}`,
+      ];
+
+      expect(readCodexTranscript(lines.join("\n")).messages).toEqual([
+        { role: "user", content: "read README.md" },
+        { role: "assistant", content: "Reading it now." },
+      ]);
+    });
+  });
+
+  describe("transcriptSkipReason", () => {
+    const user = { role: "user", content: "Fix the bug." } as const;
+    const reply = { role: "assistant", content: "Fixed." } as const;
+    const tool = { role: "assistant", content: "[Tool: exec]" } as const;
+
+    test("summarizes a session in which the user said something", () => {
+      expect(transcriptSkipReason({ messages: [user, reply], delegated: false })).toBeNull();
+      expect(transcriptSkipReason({ messages: [user], delegated: false })).toBeNull();
+    });
+
+    test("skips a session another agent delegated, whatever it contains", () => {
+      expect(transcriptSkipReason({ messages: [user, reply], delegated: true })).toBe("delegated");
+    });
+
+    test("skips an empty session", () => {
+      expect(transcriptSkipReason({ messages: [], delegated: false })).toBe("empty");
+    });
+
+    test("skips a session with tool activity but no human turn", () => {
+      expect(transcriptSkipReason({ messages: [tool, reply], delegated: false })).toBe(
+        "no_human_turn",
+      );
+    });
+
+    test("counts a human turn that quotes a tool annotation", () => {
+      const quoting = { role: "user", content: "[Tool: exec] failed, why?" } as const;
+
+      expect(transcriptSkipReason({ messages: [quoting], delegated: false })).toBeNull();
+    });
+
+    test("does not count a blank user turn as a human turn", () => {
+      const blank = { role: "user", content: " \n\t" } as const;
+
+      expect(transcriptSkipReason({ messages: [blank, reply], delegated: false })).toBe(
+        "no_human_turn",
+      );
+    });
+  });
+
   describe("parsePiTranscript", () => {
     // Pi session JSONL: header + message lines wrapping AgentMessage.
     // Roles + top-level types verified by Exp 45 + 48.
@@ -526,61 +791,94 @@ describe("Transcript", () => {
     });
   });
 
-  describe("truncateTranscript", () => {
-    const messages: NormalizedMessage[] = [
-      { role: "user", content: "First message" },
-      { role: "assistant", content: "Second message" },
-      { role: "user", content: "Third message" },
-      { role: "assistant", content: "Fourth message" },
-      { role: "user", content: "Fifth message" },
-    ];
+  describe("excerptTranscript", () => {
+    const say = (role: NormalizedMessage["role"], label: string, size = 1_000) => ({
+      role,
+      content: label.padEnd(size, "."),
+    });
+    const rendered = (excerpt: ReturnType<typeof excerptTranscript>) =>
+      excerpt.entries.reduce(
+        (sum, entry) =>
+          sum +
+          ("omitted" in entry
+            ? `[${entry.omitted} messages omitted]`.length
+            : entry.content.length),
+        0,
+      );
 
-    test("returns all messages if under limit", () => {
-      const result = truncateTranscript(messages, 10000);
-      expect(result).toEqual(messages);
+    test("keeps a transcript that fits whole", () => {
+      const messages = [say("user", "ask"), say("assistant", "answer")];
+
+      expect(excerptTranscript(messages, 10_000)).toEqual({ entries: messages });
     });
 
-    test("keeps most recent messages when over limit", () => {
-      // Each message is ~13-14 chars. Total ~67. Set limit to 30 to force truncation.
-      const result = truncateTranscript(messages, 30);
-      // Should contain a truncation note + the last messages that fit
-      const lastMsg = result[result.length - 1];
-      expect(lastMsg!.content).toBe("Fifth message");
+    test("keeps the opening request and the most recent messages, noting the gap", () => {
+      const [ask, a, b, c, d] = [
+        say("user", "ask"),
+        say("assistant", "a"),
+        say("user", "b"),
+        say("assistant", "c"),
+        say("user", "d"),
+      ];
+
+      expect(excerptTranscript([ask, a, b, c, d], 3_200)).toEqual({
+        entries: [ask, { omitted: 2 }, c, d],
+      });
     });
 
-    test("prepends truncation note when truncated", () => {
-      const result = truncateTranscript(messages, 30);
-      expect(result[0]!.role).toBe("user");
-      expect(result[0]!.content).toContain("[Transcript truncated");
+    test("opens with the first request that says something", () => {
+      const request = { role: "user", content: "Fix billing." } as const;
+      const messages = [
+        { role: "user", content: "   " } as const,
+        request,
+        ...["a", "b", "c", "d"].map((label) => say("assistant", label)),
+      ];
+
+      expect(excerptTranscript(messages, 2_500).entries).toContainEqual(request);
     });
 
-    test("truncation note includes message counts", () => {
-      const result = truncateTranscript(messages, 30);
-      expect(result[0]!.content).toMatch(/showing last \d+ of 5 messages/);
+    test("stays within budget when many messages precede the first human turn", () => {
+      const messages = [
+        ...Array.from({ length: 6 }, (_, i) => say("assistant", `context ${i}`, 20_000)),
+        say("user", "ask", 20_000),
+        say("assistant", "reply", 20_000),
+      ];
+
+      const excerpt = excerptTranscript(messages, 100_000);
+
+      expect(rendered(excerpt)).toBeLessThanOrEqual(100_000);
+      expect(excerpt.entries.slice(0, 2)).toEqual([{ omitted: 6 }, say("user", "ask", 20_000)]);
     });
 
-    test("never returns empty (at minimum returns last message)", () => {
-      const result = truncateTranscript(messages, 1);
-      expect(result.length).toBeGreaterThanOrEqual(1);
-      // Last actual message should be present (may also have truncation note)
-      const contents = result.map((m) => m.content);
-      expect(contents).toContain("Fifth message");
+    test("cuts an oversized message to MAX_MESSAGE_CHARS, marker included", () => {
+      const excerpt = excerptTranscript(
+        [say("user", "Summarize the logs.", 10), say("assistant", "x", 110_000)],
+        100_000,
+      );
+      const reply = excerpt.entries[1];
+
+      expect(reply && "content" in reply ? reply.content.length : 0).toBeLessThanOrEqual(
+        MAX_MESSAGE_CHARS,
+      );
+      expect(reply && "content" in reply ? reply.content : "").toContain(
+        "more characters omitted]",
+      );
     });
 
-    test("returns empty array for empty input", () => {
-      expect(truncateTranscript([], 10000)).toEqual([]);
+    test("keeps only the most recent messages when no human turn opens the session", () => {
+      const [a, b, c] = [say("assistant", "a"), say("assistant", "b"), say("assistant", "c")];
+
+      expect(excerptTranscript([a, b, c], 2_200)).toEqual({ entries: [{ omitted: 1 }, b, c] });
     });
 
-    test("handles single message under limit", () => {
-      const single = [{ role: "user" as const, content: "Hello" }];
-      expect(truncateTranscript(single, 10000)).toEqual(single);
+    test("always keeps the most recent message", () => {
+      const last = say("user", "last");
+
+      expect(excerptTranscript([say("user", "first"), last], 1).entries.at(-1)).toEqual(last);
     });
 
-    test("handles single message over limit", () => {
-      const single = [{ role: "user" as const, content: "Hello" }];
-      const result = truncateTranscript(single, 1);
-      expect(result).toHaveLength(1);
-      expect(result[0]!.content).toBe("Hello");
+    test("returns no entries for an empty transcript", () => {
+      expect(excerptTranscript([], 10_000)).toEqual({ entries: [] });
     });
   });
 });

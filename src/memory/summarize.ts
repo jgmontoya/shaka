@@ -2,14 +2,22 @@
  * Session summarization: prompt building and output parsing.
  *
  * buildSummarizationPrompt — creates the extraction prompt for inference.
- * parseSummaryOutput — parses the LLM's markdown+frontmatter response.
+ * parseGeneratedSummary — parses a freshly generated response, with session metadata from the caller.
+ * parseSummaryOutput — parses a stored summary, whose frontmatter carries its metadata.
  *
- * Neither function performs I/O. The inference call lives in the hook (Commit 6).
+ * None of them performs I/O. The inference call lives in the hook (Commit 6).
  */
 
 import { parse as parseYaml } from "yaml";
 import { buildExtractionPromptSection } from "./learnings";
-import type { NormalizedMessage } from "./transcript";
+import {
+  headingTitle,
+  markdownLines,
+  markdownSections,
+  removeMarkdownSections,
+  sectionName,
+} from "./markdown-sections";
+import type { TranscriptExcerpt } from "./transcript";
 
 export interface SessionMetadata {
   readonly date: string;
@@ -37,12 +45,12 @@ export interface KnowledgeFragment {
  * from a coding session transcript, including reusable learnings.
  */
 export function buildSummarizationPrompt(
-  messages: NormalizedMessage[],
+  excerpt: TranscriptExcerpt,
   metadata: SessionMetadata,
   existingLearningTitles: readonly string[] = [],
   existingTopicTitles: readonly string[] = [],
 ): string {
-  const transcript = messages.map((m) => `${m.role}: ${m.content}`).join("\n\n");
+  const transcript = renderTranscript(excerpt);
   const learningsSection = buildExtractionPromptSection(existingLearningTitles);
   const knowledgeSection = buildKnowledgeExtractionSection(existingTopicTitles);
 
@@ -108,6 +116,17 @@ Body (1-5 sentences describing how something works, why a decision was made, or 
 Topics: tag1, tag2`;
 }
 
+/** Render the excerpt as role-labeled turns; a gap is a note no one said. */
+function renderTranscript({ entries }: TranscriptExcerpt): string {
+  return entries
+    .map((entry) =>
+      "omitted" in entry
+        ? `[${entry.omitted} messages omitted]`
+        : `${entry.role}: ${entry.content}`,
+    )
+    .join("\n\n");
+}
+
 /**
  * Parse the LLM's summary output into a structured SessionSummary.
  *
@@ -120,14 +139,8 @@ Topics: tag1, tag2`;
  * Returns null if the output is unparseable or missing required fields.
  */
 export function parseSummaryOutput(raw: string): SessionSummary | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-
-  // Strip up to 2 layers of code fences (LLMs may double-wrap: ```markdown + ```yaml)
-  let stripped = trimmed;
-  for (let i = 0; i < 2; i++) {
-    stripped = stripped.replace(/^```\w*\n/, "").replace(/\n```$/, "");
-  }
+  const stripped = unwrapFencedOutput(raw);
+  if (!stripped) return null;
 
   const found = findFrontmatter(stripped);
   if (!found) return null;
@@ -149,6 +162,112 @@ export function parseSummaryOutput(raw: string): SessionSummary | null {
   return { metadata, tags, title, body };
 }
 
+/**
+ * Parse a summary the session-end summarizer just generated.
+ *
+ * The caller owns the session metadata, so unlike parseSummaryOutput this does
+ * not require the model to echo it as frontmatter; frontmatter that opens the
+ * reply still supplies tags. The report starts at its title or its Summary
+ * heading, so a preamble is left out, and its Summary must say something. An
+ * untitled report must also say something beyond its summary and tags. A
+ * refusal or a learnings-only stub is rejected.
+ */
+export function parseGeneratedSummary(
+  raw: string,
+  metadata: SessionMetadata,
+): SessionSummary | null {
+  const generated = generatedReport(raw);
+  if (!generated) return null;
+
+  const { report, tags } = generated;
+  const [opening = "", ...rest] = report.split("\n");
+  const title = headingTitle(opening, 1);
+  const sections = reportSections(report);
+  const summary = sections.get("summary");
+  if (!summary) return null;
+  if (!title && ![...sections.keys()].some((name) => !SUMMARY_ONLY_SECTIONS.has(name))) {
+    return null;
+  }
+
+  const body = stripExtractedSections((title ? rest.join("\n") : report).trim());
+  return { metadata, tags, title: title ?? titleFromSummary(summary), body };
+}
+
+/**
+ * The report in a generated reply, from its first title or Summary heading
+ * outside a code fence, and the tags of the frontmatter that opens the reply.
+ */
+function generatedReport(raw: string): { report: string; tags: string[] } | null {
+  const content = unwrapFencedOutput(raw.replace(/\r\n/g, "\n"));
+  const found = findOpeningFrontmatter(content);
+  const lines = [...markdownLines(found?.body ?? content)];
+  const start = lines.findIndex(({ line, fenced }) => !fenced && opensReport(line));
+  if (start === -1) return null;
+
+  const report = lines
+    .slice(start)
+    .map(({ line }) => line)
+    .join("\n")
+    .trim();
+  return { report, tags: found ? extractTags(found.frontmatter) : [] };
+}
+
+/** A title, or the Summary heading. */
+function opensReport(line: string): boolean {
+  if (headingTitle(line, 1)) return true;
+  const heading = headingTitle(line, 2);
+  return heading !== undefined && sectionName(heading) === "summary";
+}
+
+/** Sections that, on their own, don't make an untitled output a report. */
+const SUMMARY_ONLY_SECTIONS = new Set(["summary", "tags", "keywords"]);
+const PLACEHOLDER_WORDS = new Set(["", "none", "na", "tbd", "unknown"]);
+const MAX_TITLE_LENGTH = 80;
+
+/**
+ * Text of each `##` section, keyed by its name. Sections holding only a
+ * placeholder are left out.
+ */
+function reportSections(report: string): Map<string, string> {
+  const populated = new Map<string, string>();
+  for (const { name, content } of markdownSections(report)) {
+    const text = content.trim();
+    if (name && !isPlaceholder(text)) populated.set(name, text);
+  }
+  return populated;
+}
+
+/** Empty, or only a stand-in such as "None.", "N/A" or "[...]". */
+function isPlaceholder(text: string): boolean {
+  return PLACEHOLDER_WORDS.has(text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ""));
+}
+
+/** The summary's first sentence, for reports the model left untitled. */
+function titleFromSummary(summary: string): string {
+  const paragraph = (summary.split(/\n\s*\n/)[0] ?? "").replace(/\s+/g, " ").trim();
+  const sentence = paragraph.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? paragraph;
+  if (sentence.length <= MAX_TITLE_LENGTH) return sentence;
+  return `${sentence.slice(0, MAX_TITLE_LENGTH - 1).trimEnd()}…`;
+}
+
+/**
+ * Unwrap output the model fenced as a whole. Up to two opening fences are
+ * removed (models may double-wrap: ```markdown then ```yaml), and the closing
+ * fence only when the output was wrapped, so a report that ends with its own
+ * code block keeps it.
+ */
+export function unwrapFencedOutput(text: string): string {
+  let unwrapped = text.trim();
+  let wrapped = false;
+  for (let i = 0; i < 2; i++) {
+    const opened = unwrapped.replace(/^```\w*\n/, "");
+    if (opened === unwrapped) break;
+    unwrapped = opened;
+    wrapped = true;
+  }
+  return wrapped ? unwrapped.replace(/\n```$/, "") : unwrapped;
+}
+
 interface FrontmatterFound {
   frontmatter: Record<string, unknown>;
   body: string;
@@ -159,10 +278,19 @@ interface FrontmatterFound {
  * Tries strategies in order: at-start delimiters, then embedded search.
  */
 function findFrontmatter(content: string): FrontmatterFound | null {
+  // Embedded: search all ---...--- pairs for valid YAML frontmatter.
+  // Needed when the LLM wraps output in SHAKA algorithm format with the
+  // frontmatter buried inside BUILD/EXECUTE/VERIFY sections.
+  return findOpeningFrontmatter(content) ?? findEmbeddedFrontmatter(content);
+}
+
+/** Frontmatter at the very start of the content, in any of its delimiter variants. */
+function findOpeningFrontmatter(content: string): FrontmatterFound | null {
   // At-start strategies: try fast regex matches first
   const atStart =
-    // Standard: ---\nYAML\n---\nbody
-    content.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/) ??
+    // Standard: ---\nYAML\n---\nbody, or fenced as ```yaml\n---\nYAML\n---\n```
+    // with its opening fence already stripped as if it wrapped the output
+    content.match(/^---\n([\s\S]*?)\n---\n?(?:```\n)?([\s\S]*)$/) ??
     // Code-fence-as-delimiter: raw YAML ending with ``` (after outer fence strip)
     content.match(/^([a-z_]\w*:[\s\S]*?)\n```\n*([\s\S]*)$/) ??
     // Single --- delimiter: raw YAML ending with --- (opening --- replaced by ```yaml)
@@ -172,11 +300,7 @@ function findFrontmatter(content: string): FrontmatterFound | null {
     const parsed = tryParseYaml(atStart[1]);
     if (parsed) return { frontmatter: parsed, body: atStart[2] ?? "" };
   }
-
-  // Embedded: search all ---...--- pairs for valid YAML frontmatter.
-  // Needed when the LLM wraps output in SHAKA algorithm format with the
-  // frontmatter buried inside BUILD/EXECUTE/VERIFY sections.
-  return findEmbeddedFrontmatter(content);
+  return null;
 }
 
 /**
@@ -254,26 +378,11 @@ function extractBody(markdown: string, title: string): string {
 }
 
 /**
- * Remove a ## heading and its content from the body.
- * Stops at the next ## heading or end of string.
- * Used to strip sections that are extracted separately
- * (Learnings → learnings.md, Knowledge → topic pages).
- */
-function stripSection(body: string, heading: string): string {
-  const escaped = heading.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const pattern = new RegExp(`\\n*## ${escaped}[\\s\\S]*?(?=\\n## |\\s*$)`);
-  return body.replace(pattern, "").trim();
-}
-
-/**
- * Remove extracted sections from the body.
- * Both Learnings and Knowledge are extracted by separate parsers
- * and stored outside the session summary body.
+ * Remove the Learnings section, which is stored in learnings.md instead.
+ * Knowledge stays: the compilation pipeline reads it from session files.
  */
 function stripExtractedSections(body: string): string {
-  // Only strip Learnings — Knowledge stays in the persisted summary
-  // because the compilation pipeline reads it from session files.
-  return stripSection(body, "Learnings");
+  return removeMarkdownSections(body, "learnings").trim();
 }
 
 // --- Knowledge extraction prompt ---
@@ -337,30 +446,20 @@ export function parseExtractedKnowledge(
   raw: string,
   metadata: { date: string; cwd: string; sessionHash: string },
 ): KnowledgeFragment[] {
-  const sectionMatch = raw.match(/^## Knowledge\s*$/m);
-  if (!sectionMatch || sectionMatch.index === undefined) return [];
+  const section = markdownSections(raw).find(({ name }) => name === "knowledge");
+  if (!section) return [];
 
-  // Extract only the Knowledge section (stop at next ## heading or EOF)
-  let section = raw.slice(sectionMatch.index + sectionMatch[0].length);
-  const nextHeading = section.match(/\n## /);
-  if (nextHeading?.index !== undefined) {
-    section = section.slice(0, nextHeading.index);
-  }
-
-  const blocks = section.split(/^### /m).filter((b) => b.trim());
   const fragments: KnowledgeFragment[] = [];
 
-  for (const block of blocks) {
-    const lines = block.trim().split("\n");
-    const title = lines[0]?.trim();
+  for (const { title, content } of markdownSections(section.content, 3)) {
     if (!title) continue;
 
-    // Separate body lines from the Topics: line
+    // Separate body lines from the Topics: line; a quoted one stays in the body.
     const bodyLines: string[] = [];
     let topics: string[] = [];
 
-    for (const line of lines.slice(1)) {
-      const topicsMatch = line.match(/^Topics:\s*(.+)$/i);
+    for (const { line, fenced } of markdownLines(content)) {
+      const topicsMatch = fenced ? null : line.match(/^Topics:\s*(.+)$/i);
       if (topicsMatch?.[1]) {
         topics = topicsMatch[1]
           .split(",")

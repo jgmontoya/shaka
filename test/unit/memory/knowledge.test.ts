@@ -1215,6 +1215,48 @@ The auth layer uses JWT with rotating refresh tokens. Session state is stateless
       expect(logContent).toContain("2 sessions");
     });
 
+    test("keeps a topic page's own closing fence", async () => {
+      const memoryDir = join(tmpDir, "memory-own-fence");
+      const sessionsDir = join(memoryDir, "sessions");
+      await mkdir(sessionsDir, { recursive: true });
+      await createSessionSummary(
+        sessionsDir,
+        "2026-04-01-abc12345.md",
+        "## Knowledge\n\n### Test Command\n\nThe suite runs with bun test.\nTopics: testing",
+      );
+      const page = [
+        "---",
+        "title: Testing",
+        "created: 2026-04-01",
+        "updated: 2026-04-01",
+        "confidence: low",
+        "sources:",
+        "  - 2026-04-01-abc12345",
+        'summary: "How the suite runs"',
+        "---",
+        "",
+        "## Overview",
+        "",
+        "The suite runs with bun test.",
+        "",
+        "## Key Decisions",
+        "",
+        "- Run the suite with bun (source: 2026-04-01-abc12345)",
+        "",
+        "## Command",
+        "",
+        "```sh",
+        "bun test",
+        "```",
+      ].join("\n");
+
+      await compileKnowledge(memoryDir, "/projects/myapp", async () => page);
+
+      const [projectDir = ""] = await readdir(join(memoryDir, "knowledge"));
+      const topic = await Bun.file(join(memoryDir, "knowledge", projectDir, "testing.md")).text();
+      expect(topic.trimEnd()).toEndWith("```sh\nbun test\n```");
+    });
+
     test("checks the page's own decisions, not ones quoted in a fenced example", async () => {
       const memoryDir = join(tmpDir, "memory-quoted-decisions");
       const sessionsDir = join(memoryDir, "sessions");

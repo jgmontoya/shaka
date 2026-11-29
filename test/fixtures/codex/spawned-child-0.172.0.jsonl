@@ -1,0 +1,6 @@
+{"timestamp": "2026-11-29T17:55:22.231Z", "type": "session_meta", "payload": {"originator": "T3 Code", "cli_version": "0.172.0", "id": "id-1", "forked_from_id": "id-2", "source": {"subagent": {"thread_spawn": {"parent_thread_id": "id-2"}}}, "parent_thread_id": "id-2", "session_id": "id-2", "subagent_history_start_ordinal": 715}}
+{"timestamp": "2026-11-29T17:55:22.232Z", "type": "session_meta", "payload": {"originator": "T3 Code", "cli_version": "0.172.0", "id": "id-2", "source": "vscode", "session_id": "id-2"}}
+{"timestamp": "2026-11-29T17:55:22.233Z", "type": "response_item", "payload": {"type": "function_call", "name": "send_message", "namespace": "collaboration", "call_id": "id-3", "arguments": "{}"}}
+{"timestamp": "2026-11-29T17:55:22.235Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Review the example."}]}}
+{"timestamp": "2026-11-29T17:55:22.286Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "id-4"}}
+{"timestamp": "2026-11-29T17:55:28.407Z", "type": "event_msg", "payload": {"type": "item_completed", "turn_id": "id-4", "item": {"type": "AgentMessage", "id": "id-5", "content": [{"type": "Text", "text": "I will review the example."}], "phase": "commentary"}, "thread_id": "id-1"}}

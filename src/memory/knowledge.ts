@@ -13,7 +13,7 @@ import { lstat, mkdir, readdir, realpath, rename, rmdir, stat } from "node:fs/pr
 import { basename, dirname, join } from "node:path";
 import { parseFrontmatter } from "../domain/frontmatter";
 import { projectSlug } from "./rollups";
-import { type KnowledgeFragment, parseExtractedKnowledge } from "./summarize";
+import { type KnowledgeFragment, parseExtractedKnowledge, unwrapFencedOutput } from "./summarize";
 import {
   type CompiledTopicPage,
   type TopicPageValidationIssue,
@@ -649,15 +649,6 @@ export interface CompilationResult {
   readonly topicsUpdated: string[];
 }
 
-// --- Strip code fences from LLM output ---
-
-function stripCodeFences(text: string): string {
-  return text
-    .trim()
-    .replace(/^```\w*\n/, "")
-    .replace(/\n```$/, "");
-}
-
 // --- Main orchestrator ---
 
 /**
@@ -844,7 +835,7 @@ async function prepareTopicPage(
     ...fragments.map((fragment) => fragment.sourceSession),
   ];
   const rawOutput = await inferFn(prompt);
-  const content = stripCodeFences(rawOutput);
+  const content = unwrapFencedOutput(rawOutput);
   const validation = validateGeneratedTopicPage(content, expectedSources);
   if (validation.ok) return { slug, topicPath, content, existed: existing !== null };
 
@@ -854,7 +845,7 @@ async function prepareTopicPage(
     validation.issues,
     expectedSources,
   );
-  const correctedContent = stripCodeFences(await inferFn(correctionPrompt));
+  const correctedContent = unwrapFencedOutput(await inferFn(correctionPrompt));
   const correctedValidation = validateGeneratedTopicPage(correctedContent, expectedSources);
   if (!correctedValidation.ok) throw invalidTopicError(slug, correctedValidation.issues);
   return { slug, topicPath, content: correctedContent, existed: existing !== null };

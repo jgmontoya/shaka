@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { markdownSections } from "../../../src/memory/markdown-sections";
+import { markdownSections, removeMarkdownSections } from "../../../src/memory/markdown-sections";
 
 const report = [
   "# Title",
@@ -51,5 +51,29 @@ describe("markdownSections", () => {
     expect(markdownSections("## 2. Key Decisions\n- One.")).toEqual([
       { title: "2. Key Decisions", name: "key decisions", content: "- One." },
     ]);
+  });
+});
+
+describe("removeMarkdownSections", () => {
+  test("removes the named sections and keeps every other line as written", () => {
+    expect(removeMarkdownSections(report, "learnings")).toBe(
+      [
+        "# Title",
+        "## Summary",
+        "Text.",
+        "~~~markdown",
+        "## Quoted",
+        "~~~",
+        "### Detail",
+        "## Knowledge",
+        "Fact.",
+      ].join("\n"),
+    );
+  });
+
+  test("matches a numbered heading by its name", () => {
+    expect(
+      removeMarkdownSections("## 1. Summary\nDone.\n## 7. Learnings\nNone.", "learnings"),
+    ).toBe("## 1. Summary\nDone.");
   });
 });

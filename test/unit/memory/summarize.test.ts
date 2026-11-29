@@ -5,6 +5,7 @@ import {
   type SessionSummary,
   buildSummarizationPrompt,
   parseExtractedKnowledge,
+  parseGeneratedSummary,
   parseSummaryOutput,
 } from "../../../src/memory/summarize";
 import type { NormalizedMessage } from "../../../src/memory/transcript";
@@ -55,15 +56,27 @@ Fixed a bug in login.ts where token validation was skipping expiry checks. All 4
 
 describe("Summarize", () => {
   describe("buildSummarizationPrompt", () => {
+    test("notes omitted messages between turns, attributed to no one", () => {
+      const [opening, ...recent] = sampleMessages;
+      const prompt = buildSummarizationPrompt(
+        { entries: [...(opening ? [opening] : []), { omitted: 7 }, ...recent] },
+        sampleMetadata,
+      );
+
+      expect(prompt).toContain(
+        "user: Fix the auth bug in login.ts\n\n[7 messages omitted]\n\nassistant: I found the issue.",
+      );
+    });
+
     test("includes transcript messages in output", () => {
-      const prompt = buildSummarizationPrompt(sampleMessages, sampleMetadata);
+      const prompt = buildSummarizationPrompt({ entries: sampleMessages }, sampleMetadata);
       expect(prompt).toContain("Fix the auth bug in login.ts");
       expect(prompt).toContain("token validation was skipping expiry checks");
       expect(prompt).toContain("[Tool: Bash]");
     });
 
     test("includes metadata in template", () => {
-      const prompt = buildSummarizationPrompt(sampleMessages, sampleMetadata);
+      const prompt = buildSummarizationPrompt({ entries: sampleMessages }, sampleMetadata);
       expect(prompt).toContain("2026-02-09");
       expect(prompt).toContain("/projects/myapp");
       expect(prompt).toContain("claude");
@@ -71,31 +84,31 @@ describe("Summarize", () => {
     });
 
     test("includes message roles", () => {
-      const prompt = buildSummarizationPrompt(sampleMessages, sampleMetadata);
+      const prompt = buildSummarizationPrompt({ entries: sampleMessages }, sampleMetadata);
       expect(prompt).toContain("user:");
       expect(prompt).toContain("assistant:");
     });
 
     test("asks for YAML frontmatter in output format", () => {
-      const prompt = buildSummarizationPrompt(sampleMessages, sampleMetadata);
+      const prompt = buildSummarizationPrompt({ entries: sampleMessages }, sampleMetadata);
       expect(prompt).toContain("---");
       expect(prompt).toContain("tags:");
     });
 
     test("handles empty messages array", () => {
-      const prompt = buildSummarizationPrompt([], sampleMetadata);
+      const prompt = buildSummarizationPrompt({ entries: [] }, sampleMetadata);
       expect(prompt).toContain("2026-02-09");
       // Should still produce a valid prompt, just with empty transcript
     });
 
     test("works with opencode provider", () => {
       const metadata: SessionMetadata = { ...sampleMetadata, provider: "opencode" };
-      const prompt = buildSummarizationPrompt(sampleMessages, metadata);
+      const prompt = buildSummarizationPrompt({ entries: sampleMessages }, metadata);
       expect(prompt).toContain("opencode");
     });
 
     test("includes learnings extraction section", () => {
-      const prompt = buildSummarizationPrompt(sampleMessages, sampleMetadata);
+      const prompt = buildSummarizationPrompt({ entries: sampleMessages }, sampleMetadata);
       expect(prompt).toContain("## Learnings");
       expect(prompt).toContain("None.");
       expect(prompt).toContain("Do NOT extract");
@@ -103,7 +116,7 @@ describe("Summarize", () => {
     });
 
     test("includes existing learning titles when provided", () => {
-      const prompt = buildSummarizationPrompt(sampleMessages, sampleMetadata, [
+      const prompt = buildSummarizationPrompt({ entries: sampleMessages }, sampleMetadata, [
         "Use Bun.file()",
         "No emojis",
       ]);
@@ -112,12 +125,12 @@ describe("Summarize", () => {
     });
 
     test("shows placeholder when no existing learnings", () => {
-      const prompt = buildSummarizationPrompt(sampleMessages, sampleMetadata, []);
+      const prompt = buildSummarizationPrompt({ entries: sampleMessages }, sampleMetadata, []);
       expect(prompt).toContain("No existing learnings yet.");
     });
 
     test("includes knowledge extraction section", () => {
-      const prompt = buildSummarizationPrompt(sampleMessages, sampleMetadata);
+      const prompt = buildSummarizationPrompt({ entries: sampleMessages }, sampleMetadata);
       expect(prompt).toContain("## Knowledge");
       expect(prompt).toContain("SUBSTANTIVE");
       expect(prompt).toContain("DURABLE");
@@ -127,7 +140,7 @@ describe("Summarize", () => {
 
     test("includes existing topic titles when provided", () => {
       const prompt = buildSummarizationPrompt(
-        sampleMessages,
+        { entries: sampleMessages },
         sampleMetadata,
         [],
         ["auth-system", "deployment-pipeline"],
@@ -137,7 +150,7 @@ describe("Summarize", () => {
     });
 
     test("requires portable ASCII kebab-case knowledge topic tags", () => {
-      const prompt = buildSummarizationPrompt(sampleMessages, sampleMetadata);
+      const prompt = buildSummarizationPrompt({ entries: sampleMessages }, sampleMetadata);
 
       expect(prompt).toContain(
         "Topic tags must use lowercase ASCII letters and digits separated by single hyphens",
@@ -145,9 +158,333 @@ describe("Summarize", () => {
     });
 
     test("knowledge section distinguishes behavioral nudges from domain knowledge", () => {
-      const prompt = buildSummarizationPrompt(sampleMessages, sampleMetadata);
+      const prompt = buildSummarizationPrompt({ entries: sampleMessages }, sampleMetadata);
       expect(prompt).toContain("behavioral nudges");
       expect(prompt).toContain("Learnings");
+    });
+  });
+
+  describe("parseGeneratedSummary", () => {
+    test("accepts a report without frontmatter, taking metadata from the session", () => {
+      const output = [
+        "# Fix token expiry",
+        "",
+        "## Summary",
+        "Fixed the expiry check in login.ts.",
+        "",
+        "## Decisions",
+        "- Validate expiry before signature.",
+      ].join("\n");
+
+      expect(parseGeneratedSummary(output, sampleMetadata)).toEqual({
+        metadata: sampleMetadata,
+        tags: [],
+        title: "Fix token expiry",
+        body: "## Summary\nFixed the expiry check in login.ts.\n\n## Decisions\n- Validate expiry before signature.",
+      });
+    });
+
+    test("titles an untitled report with the first sentence of its summary", () => {
+      const output = [
+        "## Summary",
+        "Fixed the expiry check in login.ts. Tests pass.",
+        "",
+        "## Decisions",
+        "- Validate expiry before signature.",
+      ].join("\n");
+
+      expect(parseGeneratedSummary(output, sampleMetadata)).toMatchObject({
+        title: "Fixed the expiry check in login.ts.",
+        body: output,
+      });
+    });
+
+    test("accepts a short titled report of a session that ended before any reply", () => {
+      const output =
+        "# Ask when 0.17 ships\n\n## Summary\nThe user asked when 0.17 ships; no reply followed.";
+
+      expect(parseGeneratedSummary(output, sampleMetadata)).toMatchObject({
+        title: "Ask when 0.17 ships",
+        body: "## Summary\nThe user asked when 0.17 ships; no reply followed.",
+      });
+    });
+
+    test("keeps a report's own closing fence, whether or not the reply is wrapped", () => {
+      const report = [
+        "# Run the suite",
+        "",
+        "## Summary",
+        "Ran the suite.",
+        "",
+        "## Commands",
+        "```sh",
+        "bun test",
+        "```",
+      ].join("\n");
+
+      for (const output of [report, `\`\`\`markdown\n${report}\n\`\`\``]) {
+        expect(parseGeneratedSummary(output, sampleMetadata)?.body).toEndWith(
+          "```sh\nbun test\n```",
+        );
+      }
+    });
+
+    test("keeps a fenced example that shows a Learnings heading", () => {
+      const output = [
+        "# Document the summary format",
+        "",
+        "## Summary",
+        "Documented the report layout.",
+        "",
+        "## Example",
+        "```markdown",
+        "## Learnings",
+        "### (pattern) An example entry",
+        "```",
+        "The example above shows the layout.",
+        "",
+        "## Decisions",
+        "- Keep the layout.",
+        "",
+        "## Learnings",
+        "",
+        "None.",
+      ].join("\n");
+
+      expect(parseGeneratedSummary(output, sampleMetadata)?.body).toBe(
+        [
+          "## Summary",
+          "Documented the report layout.",
+          "",
+          "## Example",
+          "```markdown",
+          "## Learnings",
+          "### (pattern) An example entry",
+          "```",
+          "The example above shows the layout.",
+          "",
+          "## Decisions",
+          "- Keep the layout.",
+        ].join("\n"),
+      );
+    });
+
+    test("accepts a report with Windows line endings", () => {
+      const output =
+        "# Fix login\r\n\r\n## Summary\r\nFixed the login bug.\r\n\r\n## Learnings\r\n\r\nNone.";
+
+      expect(parseGeneratedSummary(output, sampleMetadata)).toMatchObject({
+        title: "Fix login",
+        body: "## Summary\nFixed the login bug.",
+      });
+    });
+
+    test("accepts a summary written in a non-Latin script", () => {
+      const output = "# 修复登录\n\n## Summary\n修复了登录错误。";
+
+      expect(parseGeneratedSummary(output, sampleMetadata)).toMatchObject({
+        title: "修复登录",
+        body: "## Summary\n修复了登录错误。",
+      });
+    });
+
+    test("accepts an untitled report whose sections use their own names", () => {
+      const output = [
+        "## Summary",
+        "Shipped the balance sync.",
+        "",
+        "## Key technical decisions",
+        "- Poll every minute.",
+        "",
+        "## Files Created, Modified, or Deleted",
+        "- app/sync.rb",
+      ].join("\n");
+
+      expect(parseGeneratedSummary(output, sampleMetadata)).toMatchObject({
+        title: "Shipped the balance sync.",
+      });
+    });
+
+    test("rejects an untitled report whose only other section is its tags", () => {
+      expect(
+        parseGeneratedSummary(
+          "## Summary\nCannot be determined.\n\n## Tags\nempty",
+          sampleMetadata,
+        ),
+      ).toBeNull();
+    });
+
+    test("accepts a report whose sections are numbered", () => {
+      const output = "## 1. Summary\nGraded six cases.\n\n## 2. Decisions\n- Blind graders only.";
+
+      expect(parseGeneratedSummary(output, sampleMetadata)).toMatchObject({
+        title: "Graded six cases.",
+      });
+    });
+
+    test("strips a numbered Learnings section and keeps a numbered Knowledge section", () => {
+      const output = [
+        "## 1. Summary",
+        "Graded six cases.",
+        "",
+        "## 2. Decisions",
+        "- Blind graders only.",
+        "",
+        "## 7. Learnings",
+        "",
+        "None.",
+        "",
+        "## 8. Knowledge",
+        "",
+        "### Blind Grading",
+        "Graders never see which arm produced an output.",
+        "Topics: evaluation",
+      ].join("\n");
+
+      const body = parseGeneratedSummary(output, sampleMetadata)?.body ?? "";
+
+      expect(body).not.toContain("Learnings");
+      const fragments = parseExtractedKnowledge(body, {
+        date: "2026-11-29",
+        cwd: "/projects/myapp",
+        sessionHash: "abc12345",
+      });
+      expect(fragments.map(({ title }) => title)).toEqual(["Blind Grading"]);
+    });
+
+    test("reads the report that follows a preamble, leaving the preamble out", () => {
+      const output =
+        "I'll analyze this transcript systematically.\n\n# Fix login\n\n## Summary\nFixed the login bug.";
+
+      expect(parseGeneratedSummary(output, sampleMetadata)).toMatchObject({
+        title: "Fix login",
+        body: "## Summary\nFixed the login bug.",
+      });
+    });
+
+    test("takes tags only from frontmatter that opens the reply", () => {
+      const output = [
+        "Here is the extraction.",
+        "",
+        "---",
+        "date: 2026-11-29",
+        "session_id: ses-abc123",
+        "tags: [auth]",
+        "---",
+        "",
+        "# Fix login",
+        "",
+        "## Summary",
+        "Fixed the login bug.",
+      ].join("\n");
+
+      expect(parseGeneratedSummary(output, sampleMetadata)).toMatchObject({
+        tags: [],
+        title: "Fix login",
+        body: "## Summary\nFixed the login bug.",
+      });
+    });
+
+    test("keeps a fenced frontmatter block that follows the title as part of the report", () => {
+      const output = [
+        "# Review the spec",
+        "",
+        "```yaml",
+        "---",
+        "date: 2026-03-02",
+        "session_id: ses-abc123",
+        "---",
+        "```",
+        "",
+        "## Summary",
+        "Reviewed the spec for consistency.",
+      ].join("\n");
+
+      expect(parseGeneratedSummary(output, sampleMetadata)).toMatchObject({
+        title: "Review the spec",
+      });
+    });
+
+    test("reads a report whose frontmatter the model fenced", () => {
+      const output = [
+        "```yaml",
+        "---",
+        "date: 2026-11-29",
+        "tags: [workflows]",
+        "---",
+        "```",
+        "",
+        "# Add loop steps",
+        "",
+        "## Summary",
+        "Added loop steps to workflows.",
+      ].join("\n");
+
+      expect(parseGeneratedSummary(output, sampleMetadata)).toMatchObject({
+        tags: ["workflows"],
+        title: "Add loop steps",
+        body: "## Summary\nAdded loop steps to workflows.",
+      });
+    });
+
+    test("reads tags from legacy frontmatter but never the model's echo of the metadata", () => {
+      const session: SessionMetadata = {
+        ...sampleMetadata,
+        cwd: "/projects/real",
+        sessionId: "ses-real",
+      };
+
+      expect(parseGeneratedSummary(validSummaryOutput, session)).toMatchObject({
+        metadata: session,
+        tags: ["auth", "bug-fix", "testing"],
+        title: "Fix auth token expiry validation",
+      });
+    });
+
+    test.each([
+      [
+        "a refusal written before the report",
+        "I can't produce this extraction as requested.\n\n## Summary\nCannot be determined.",
+      ],
+      ["a learnings-only stub", "## Learnings\n\nNone.\n\n## Knowledge\n\nNone."],
+      ["a titled report with an empty summary", "# Session\n\n## Summary\n\n## Decisions\n- None."],
+      ["a summary that only says None", "## Summary\nNone.\n\n## Decisions\n- None."],
+      [
+        "a summary heading that appears only inside a quoted example",
+        "# Session\n\n```markdown\n## Summary\nWhat the session did.\n```",
+      ],
+      [
+        "a summary heading inside a tilde-fenced example",
+        "# Session\n\n~~~markdown\n## Summary\nWhat the session did.\n~~~",
+      ],
+      ["a titled report whose summary is a placeholder", "# Report\n\n## Summary\n[...]"],
+      ["an untitled report with nothing beyond its summary", "## Summary\nCannot be determined."],
+      [
+        "a report heading that appears only inside a quoted example after a preamble",
+        "Here is an example.\n\n```markdown\n# Session\n\n## Summary\nWhat the session did.\n```",
+      ],
+    ])("rejects %s", (_case, output) => {
+      expect(parseGeneratedSummary(output, sampleMetadata)).toBeNull();
+    });
+
+    test("takes a title only from the heading that opens the report", () => {
+      const output = [
+        "## Summary",
+        "Added a health check.",
+        "",
+        "## Decisions",
+        "- Check on startup:",
+        "",
+        "```sh",
+        "# example",
+        "true",
+        "```",
+      ].join("\n");
+
+      expect(parseGeneratedSummary(output, sampleMetadata)).toMatchObject({
+        title: "Added a health check.",
+        body: output,
+      });
     });
   });
 
@@ -654,6 +991,53 @@ Topics: search, architecture-decisions
       expect(fragments[0]?.sourceSession).toBe("abc12345");
       expect(fragments[1]?.title).toBe("Why FTS5 Over Vector Search");
       expect(fragments[1]?.topics).toEqual(["search", "architecture-decisions"]);
+    });
+
+    test("reads the Knowledge section, not one quoted in a fenced example", () => {
+      const raw = [
+        "## Summary",
+        "Explained the format.",
+        "",
+        "## Example",
+        "```markdown",
+        "## Knowledge",
+        "### Quoted Fragment",
+        "Only an example.",
+        "```",
+        "",
+        "## Knowledge",
+        "",
+        "### Real Fragment",
+        "What the session learned.",
+        "Topics: format",
+      ].join("\n");
+
+      expect(parseExtractedKnowledge(raw, metadata).map((fragment) => fragment.title)).toEqual([
+        "Real Fragment",
+      ]);
+    });
+
+    test("keeps a fenced example inside its fragment", () => {
+      const raw = [
+        "## Knowledge",
+        "",
+        "### Fragment Format",
+        "A fragment looks like this:",
+        "```markdown",
+        "### Sample",
+        "Topics: quoted",
+        "```",
+        "Topics: format",
+      ].join("\n");
+
+      expect(parseExtractedKnowledge(raw, metadata)).toEqual([
+        {
+          title: "Fragment Format",
+          body: "A fragment looks like this:\n```markdown\n### Sample\nTopics: quoted\n```",
+          topics: ["format"],
+          sourceSession: "abc12345",
+        },
+      ]);
     });
 
     test("returns empty array when no Knowledge section exists", () => {

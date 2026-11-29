@@ -9,9 +9,9 @@
  * section is called.
  */
 
-/** A `##` section: its title and the text up to the next `##` heading. */
+/** A section: its heading's title and the text up to the next heading of its level. */
 export interface MarkdownSection {
-  /** The heading text after `##`, trimmed. */
+  /** The heading text after its `#` marks, trimmed. */
   readonly title: string;
   /** The title as a section name: `## 2. Key Decisions` is `key decisions`. */
   readonly name: string;
@@ -19,10 +19,13 @@ export interface MarkdownSection {
   readonly content: string;
 }
 
-/** The `##` sections in order. Text before the first heading belongs to none. */
-export function markdownSections(markdown: string): MarkdownSection[] {
+/**
+ * The sections under each `##` heading (or `###` with `level` 3), in order.
+ * Text before the first heading belongs to none.
+ */
+export function markdownSections(markdown: string, level: HeadingLevel = 2): MarkdownSection[] {
   const sections: { title: string; lines: string[] }[] = [];
-  for (const { line, title } of headedLines(markdown)) {
+  for (const { line, title } of headedLines(markdown, level)) {
     if (title === undefined) sections.at(-1)?.lines.push(line);
     else sections.push({ title, lines: [] });
   }
@@ -31,6 +34,17 @@ export function markdownSections(markdown: string): MarkdownSection[] {
     name: sectionName(title),
     content: lines.join("\n"),
   }));
+}
+
+/** The Markdown without its `##` sections named `name`, headings included. */
+export function removeMarkdownSections(markdown: string, name: string): string {
+  const kept: string[] = [];
+  let removing = false;
+  for (const line of headedLines(markdown, 2)) {
+    if (line.title !== undefined) removing = sectionName(line.title) === name;
+    if (!removing) kept.push(line.line);
+  }
+  return kept.join("\n");
 }
 
 /** Each line, flagged when it belongs to a fenced code block, fence lines included. */
@@ -53,20 +67,35 @@ export function* markdownLines(markdown: string): Generator<{ line: string; fenc
   }
 }
 
+/** The title of the level-`level` heading on `line`, or undefined when it is not one. */
+export function headingTitle(line: string, level: HeadingLevel): string | undefined {
+  const heading = HEADINGS[level].exec(line);
+  return heading ? (heading[1] ?? "").trim() : undefined;
+}
+
 /** A heading title as a section name: without leading numbering, in lower case. */
-function sectionName(title: string): string {
+export function sectionName(title: string): string {
   return title.replace(/^\d+\.\s*/, "").toLowerCase();
 }
 
-const H2_HEADING = /^##(?:[ \t]+(.*))?$/;
+type HeadingLevel = 1 | 2 | 3;
+
+const HEADINGS: Record<HeadingLevel, RegExp> = {
+  1: /^#(?:[ \t]+(.*))?$/,
+  2: /^##(?:[ \t]+(.*))?$/,
+  3: /^###(?:[ \t]+(.*))?$/,
+};
 
 /** A fence marker at the start of a line; a backtick fence's info string has no backtick. */
 const FENCE = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/;
 
-/** Each line, with its title when it is a `##` heading outside a code fence. */
-function* headedLines(markdown: string): Generator<{ line: string; title?: string }> {
+/** Each line, with its title when it is a heading of `level` outside a code fence. */
+function* headedLines(
+  markdown: string,
+  level: HeadingLevel,
+): Generator<{ line: string; title?: string }> {
   for (const { line, fenced } of markdownLines(markdown)) {
-    const heading = fenced ? null : H2_HEADING.exec(line);
-    yield heading ? { line, title: (heading[1] ?? "").trim() } : { line };
+    const title = fenced ? undefined : headingTitle(line, level);
+    yield title === undefined ? { line } : { line, title };
   }
 }

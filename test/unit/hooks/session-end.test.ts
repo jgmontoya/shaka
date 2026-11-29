@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeLearnings } from "../../../src/memory/learning-store";
@@ -97,24 +97,16 @@ describe("session-end hook", () => {
         const file = Bun.file(workerLogPath);
         if (await file.exists()) {
           workerLog = await file.text();
-          if (workerLog.includes("Empty transcript, skipping summarization")) break;
+          if (workerLog.includes("Skipping summarization: empty")) break;
         }
         await Bun.sleep(25);
       }
       expect(workerLog).toContain(`Worker started: pi session ${sessionId}`);
-      expect(workerLog).toContain("Empty transcript, skipping summarization");
+      expect(workerLog).toContain("Skipping summarization: empty");
     } finally {
       await rm(shakaHome, { recursive: true, force: true });
     }
   }, 15_000);
-
-  test("source file has provider discrimination for codex", async () => {
-    const source = await Bun.file("defaults/system/hooks/session-end.ts").text();
-    // loadTranscript should route codex to its own parser
-    expect(source).toContain('"codex"');
-    expect(source).toContain("loadCodexTranscript");
-    expect(source).toContain("parseCodexTranscript");
-  });
 
   test("SessionEndInput interface includes optional provider field", async () => {
     const source = await Bun.file("defaults/system/hooks/session-end.ts").text();
@@ -126,6 +118,387 @@ describe("session-end hook", () => {
 
     expect(source).toContain("`generalized=${maintenanceResult.generalized ?? 0}`");
     expect(source).not.toContain("`promoted=${maintenanceResult.promoted");
+  });
+});
+
+const LOGIN_FIX_SUMMARY =
+  "# Fix the login bug\n\n## Summary\nFixed the login bug.\n\n## Decisions\n- Check expiry first.\n\n## Learnings\n\nNone.\n";
+
+describe("session-end capture outcomes", () => {
+  let shakaHome: string;
+
+  beforeEach(async () => {
+    shakaHome = await mkdtemp(join(tmpdir(), "shaka-session-end-outcome-"));
+  });
+
+  afterEach(async () => {
+    await rm(shakaHome, { recursive: true, force: true });
+  });
+
+  /**
+   * A stand-in `claude` CLI at the system boundary. It ignores its input, then
+   * either replies or fails the way a revoked token does.
+   */
+  type StandInClaude = { reply: string } | { error: string };
+
+  /**
+   * Run the worker on a handoff and return what it wrote to stderr. PATH holds
+   * no real provider CLI, only an optional stand-in `claude`, so no real
+   * inference can run.
+   */
+  async function runWorker(handoff: string | null, claude?: StandInClaude): Promise<string> {
+    const handoffPath = join(shakaHome, "handoff.json");
+    if (handoff !== null) await Bun.write(handoffPath, handoff);
+    const emptyPath = join(shakaHome, "empty-path");
+    await mkdir(emptyPath);
+    if (claude) {
+      const output = join(shakaHome, "claude-output.txt");
+      await Bun.write(output, "reply" in claude ? claude.reply : claude.error);
+      const respond =
+        "reply" in claude ? `/bin/cat '${output}'` : `/bin/cat '${output}' >&2\nexit 1`;
+      const shim = join(emptyPath, "claude");
+      await Bun.write(shim, `#!/bin/sh\n/bin/cat > /dev/null\n${respond}\n`);
+      await chmod(shim, 0o755);
+    }
+
+    const worker = Bun.spawn(
+      [process.execPath, "defaults/system/hooks/session-end.ts", "--worker", handoffPath],
+      {
+        cwd: process.cwd(),
+        env: {
+          ...process.env,
+          CLAUDE_AGENT_TYPE: undefined,
+          CLAUDE_PROJECT_DIR: undefined,
+          PATH: emptyPath,
+          SHAKA_CODEX_SUBAGENT: "false",
+          SHAKA_HOME: shakaHome,
+          SHAKA_OPENCODE_SUBAGENT: "false",
+          SHAKA_PI_SUBAGENT: "false",
+        },
+        stdout: "ignore",
+        stderr: "pipe",
+      },
+    );
+    const [stderr] = await Promise.all([new Response(worker.stderr).text(), worker.exited]);
+    return stderr;
+  }
+
+  async function ledgerText(): Promise<string> {
+    const eventsDir = join(shakaHome, "memory", "events");
+    const ledgers = await Array.fromAsync(new Bun.Glob("*.jsonl").scan(eventsDir));
+    return (await Promise.all(ledgers.map((name) => Bun.file(join(eventsDir, name)).text()))).join(
+      "",
+    );
+  }
+
+  async function recordedEvents(): Promise<unknown[]> {
+    return (await ledgerText())
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+  }
+
+  /** Run the worker on a handoff and return every event it recorded. */
+  async function workerEvents(handoff: string | null, claude?: StandInClaude): Promise<unknown[]> {
+    await runWorker(handoff, claude);
+    return recordedEvents();
+  }
+
+  /** Write a two-turn Claude session and return its path. */
+  async function claudeTranscript(request: string): Promise<string> {
+    const transcriptPath = join(shakaHome, "claude.jsonl");
+    await Bun.write(
+      transcriptPath,
+      [
+        { type: "user", uuid: "u1", message: { role: "user", content: request } },
+        {
+          type: "assistant",
+          uuid: "a1",
+          message: { role: "assistant", content: [{ type: "text", text: "Fixed." }] },
+        },
+      ]
+        .map((line) => JSON.stringify(line))
+        .join("\n"),
+    );
+    return transcriptPath;
+  }
+
+  async function sessionSummaries(): Promise<string[]> {
+    const sessionsDir = join(shakaHome, "memory", "sessions");
+    const names = await Array.fromAsync(new Bun.Glob("*.md").scan(sessionsDir));
+    return Promise.all(names.map((name) => Bun.file(join(sessionsDir, name)).text()));
+  }
+
+  const handoff = (input: Record<string, unknown>) =>
+    JSON.stringify({ cwd: testCwd("/work/project"), ...input });
+
+  test("records an empty transcript as a skipped capture", async () => {
+    const transcriptPath = join(shakaHome, "empty.jsonl");
+    await Bun.write(transcriptPath, "");
+
+    const events = await workerEvents(
+      handoff({ session_id: "session-empty", transcript_path: transcriptPath, provider: "pi" }),
+    );
+
+    expect(events).toEqual([
+      expect.objectContaining({
+        operation: "capture",
+        provider: "pi",
+        sessionId: "session-empty",
+        cwd: testCwd("/work/project"),
+        date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+        outcome: "skipped",
+        reason: "empty",
+      }),
+    ]);
+    // A skip never reaches inference, so it records no attempts.
+    expect(events[0]).not.toHaveProperty("attempts");
+  });
+
+  test("skips a Codex rollout that another agent delegated", async () => {
+    const events = await workerEvents(
+      handoff({
+        session_id: "session-spawned",
+        transcript_path: join(import.meta.dir, "../../fixtures/codex/spawned-child-0.172.0.jsonl"),
+        provider: "codex",
+      }),
+    );
+
+    expect(events).toEqual([
+      expect.objectContaining({ provider: "codex", outcome: "skipped", reason: "delegated" }),
+    ]);
+    expect(events[0]).not.toHaveProperty("attempts");
+  });
+
+  test("records a Claude session whose hook input names no transcript", async () => {
+    const events = await workerEvents(
+      handoff({ session_id: "session-no-path", provider: "claude" }),
+    );
+
+    expect(events).toEqual([
+      expect.objectContaining({
+        provider: "claude",
+        outcome: "skipped",
+        reason: "missing_transcript",
+      }),
+    ]);
+  });
+
+  test("reads a Codex rollout that Codex has since compressed", async () => {
+    const rollout = await Bun.file(
+      join(import.meta.dir, "../../fixtures/codex/t3-0.172.0.jsonl"),
+    ).bytes();
+    const compressedPath = join(shakaHome, "rollout.jsonl.zst");
+    await Bun.write(compressedPath, Bun.zstdCompressSync(rollout));
+
+    const events = await workerEvents(
+      handoff({ session_id: "session-zst", transcript_path: compressedPath, provider: "codex" }),
+    );
+
+    // Eligible, so it reaches inference (which finds no provider here) instead of skipping as empty.
+    expect(events).toEqual([
+      expect.objectContaining({ provider: "codex", outcome: "failed", stage: "inference" }),
+    ]);
+  });
+
+  test.skipIf(process.platform === "win32")(
+    "records a published capture once the summary is written",
+    async () => {
+      const events = await workerEvents(
+        handoff({
+          session_id: "session-published",
+          transcript_path: await claudeTranscript("Fix the login bug."),
+          provider: "claude",
+        }),
+        { reply: LOGIN_FIX_SUMMARY },
+      );
+
+      expect(events).toEqual([
+        expect.objectContaining({
+          provider: "claude",
+          sessionId: "session-published",
+          outcome: "published",
+          attempts: [expect.objectContaining({ provider: "claude", ok: true })],
+        }),
+      ]);
+      expect(events[0]).not.toHaveProperty("downstreamFailures");
+      expect(await sessionSummaries()).toHaveLength(1);
+    },
+  );
+
+  test.skipIf(process.platform === "win32")(
+    "never records what the user or the model said",
+    async () => {
+      const secret = "sk-sentinel-0d1e2f";
+
+      await runWorker(
+        handoff({
+          session_id: "session-private",
+          transcript_path: await claudeTranscript(`Rotate the key ${secret}.`),
+          provider: "claude",
+        }),
+        { reply: `# Rotate the key\n\n## Summary\nRotated ${secret}.\n\n## Learnings\n\nNone.\n` },
+      );
+
+      // The secret reached the summary, so it flowed through the whole capture.
+      expect((await sessionSummaries()).join("")).toContain(secret);
+      expect(await ledgerText()).not.toContain(secret);
+    },
+  );
+
+  test.skipIf(process.platform === "win32")(
+    "records how a provider failed without recording what it printed",
+    async () => {
+      const events = await workerEvents(
+        handoff({
+          session_id: "session-revoked",
+          transcript_path: await claudeTranscript("Fix the login bug."),
+          provider: "claude",
+        }),
+        { error: "OAuth token revoked: sk-sentinel-0d1e2f" },
+      );
+
+      expect(events).toEqual([
+        expect.objectContaining({
+          outcome: "failed",
+          stage: "inference",
+          attempts: [
+            expect.objectContaining({ provider: "claude", ok: false, reason: "exit", exitCode: 1 }),
+          ],
+        }),
+      ]);
+      expect(JSON.stringify(events)).not.toContain("sentinel");
+    },
+  );
+
+  test.skipIf(process.platform === "win32")(
+    "still writes the summary when the ledger cannot be written",
+    async () => {
+      // A file where the ledger directory belongs makes every append fail.
+      await Bun.write(join(shakaHome, "memory", "events"), "");
+
+      const stderr = await runWorker(
+        handoff({
+          session_id: "session-no-ledger",
+          transcript_path: await claudeTranscript("Fix the login bug."),
+          provider: "claude",
+        }),
+        { reply: LOGIN_FIX_SUMMARY },
+      );
+
+      expect(stderr).toContain("Failed to record capture outcome");
+      expect(await sessionSummaries()).toHaveLength(1);
+    },
+  );
+
+  test("records a session whose hook input gives a null transcript path as missing one", async () => {
+    // Pi sends `transcript_path: null` for a session it never saved.
+    expect(
+      await workerEvents(
+        handoff({ session_id: "pi-unsaved", provider: "pi", transcript_path: null }),
+      ),
+    ).toEqual([
+      expect.objectContaining({
+        provider: "pi",
+        sessionId: "pi-unsaved",
+        outcome: "skipped",
+        reason: "missing_transcript",
+      }),
+    ]);
+  });
+
+  test("records a failed launch and removes its handoff when the worker cannot start", async () => {
+    const memoryDir = join(shakaHome, "memory");
+    // A directory where the worker log belongs stops the worker from starting.
+    await mkdir(join(memoryDir, ".session-end-worker.log"), { recursive: true });
+
+    const hook = Bun.spawn(
+      [process.execPath, "defaults/system/hooks/session-end.ts", "--provider", "codex"],
+      {
+        cwd: process.cwd(),
+        env: {
+          ...process.env,
+          CLAUDE_AGENT_TYPE: undefined,
+          PATH: join(shakaHome, "empty-path"),
+          SHAKA_CODEX_SUBAGENT: "false",
+          SHAKA_HOME: shakaHome,
+        },
+        stdin: new Blob([
+          JSON.stringify({ session_id: "session-no-launch", cwd: testCwd("/work") }),
+        ]),
+        stdout: "ignore",
+        stderr: "ignore",
+      },
+    );
+    expect(await hook.exited).toBe(0);
+
+    expect(await recordedEvents()).toEqual([
+      expect.objectContaining({
+        provider: "codex",
+        sessionId: "session-no-launch",
+        outcome: "failed",
+        stage: "launch",
+      }),
+    ]);
+    expect(await Array.fromAsync(new Bun.Glob(".session-end-input-*").scan(memoryDir))).toEqual([]);
+  });
+
+  test("records a failed capture when no inference provider answers", async () => {
+    const events = await workerEvents(
+      handoff({
+        session_id: "session-no-inference",
+        transcript_path: join(import.meta.dir, "../../fixtures/codex/t3-0.172.0.jsonl"),
+        provider: "codex",
+      }),
+    );
+
+    expect(events).toEqual([
+      expect.objectContaining({
+        provider: "codex",
+        outcome: "failed",
+        stage: "inference",
+        attempts: [],
+      }),
+    ]);
+  });
+
+  test.each([
+    ["is empty", ""],
+    ["is not JSON", "{not json"],
+    ["carries a field of the wrong type", JSON.stringify({ session_id: 42 })],
+  ])("records an input failure when the hook input %s", async (_case, stdin) => {
+    const hook = Bun.spawn(
+      [process.execPath, "defaults/system/hooks/session-end.ts", "--provider", "codex"],
+      {
+        cwd: process.cwd(),
+        env: {
+          ...process.env,
+          CLAUDE_AGENT_TYPE: undefined,
+          PATH: join(shakaHome, "empty-path"),
+          SHAKA_CODEX_SUBAGENT: "false",
+          SHAKA_HOME: shakaHome,
+        },
+        stdin: new Blob([stdin]),
+        stdout: "ignore",
+        stderr: "ignore",
+      },
+    );
+    await hook.exited;
+
+    expect(await recordedEvents()).toEqual([
+      expect.objectContaining({ operation: "capture", outcome: "failed", stage: "input" }),
+    ]);
+  });
+
+  test.each([
+    ["missing", null],
+    ["malformed", "{not json"],
+    ["not an object", "null"],
+    ["carrying a field of the wrong type", JSON.stringify({ provider: "claude", cwd: 42 })],
+  ])("records an input failure when the handoff is %s", async (_case, content) => {
+    expect(await workerEvents(content)).toEqual([
+      expect.objectContaining({ operation: "capture", outcome: "failed", stage: "input" }),
+    ]);
   });
 });
 
@@ -166,7 +539,7 @@ describe("session-end learning rewrite", () => {
       true,
     );
 
-    expect(committed).toBe(0);
+    expect(committed).toEqual({ maintenanceEligible: 0, failed: false });
     expect(await loadLearnings(memoryDir)).toEqual([]);
   });
 
@@ -202,7 +575,7 @@ ${malformedHeading}`,
         true,
       );
 
-      expect(committed).toBe(0);
+      expect(committed).toEqual({ maintenanceEligible: 0, failed: false });
       expect(await loadLearnings(memoryDir)).toEqual([existing]);
     }
   });
@@ -220,6 +593,27 @@ ${malformedHeading}`,
       "not-json",
     );
   });
+
+  test.each([
+    ["with learnings to write", "## Learnings\n\n### (fact) Something\n\nBody."],
+    ["even when the output has no Learnings section", "## Summary\n\nDone."],
+  ])(
+    "unusable learning storage is reported as a failed learnings step %s",
+    async (_case, output) => {
+      const { extractAndWriteLearnings } = await import(
+        "../../../defaults/system/hooks/session-end"
+      );
+
+      const committed = await extractAndWriteLearnings(
+        output,
+        { date: "2026-07-21", cwd: testCwd("/work/project"), provider: "test", sessionId: "s" },
+        memoryDir,
+        false,
+      );
+
+      expect(committed).toEqual({ maintenanceEligible: 0, failed: true });
+    },
+  );
 
   test("early readiness migrates mixed wildcard records before title extraction", async () => {
     const companionCwd = join(memoryDir, "company-a", "project-1");
@@ -270,7 +664,7 @@ Body.`,
       true,
     );
 
-    expect(committed).toBe(0);
+    expect(committed).toEqual({ maintenanceEligible: 0, failed: false });
     expect(await Bun.file(join(memoryDir, ".learning-scope-migration-v1.json")).exists()).toBe(
       false,
     );
