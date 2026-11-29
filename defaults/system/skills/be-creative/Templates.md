@@ -1,7 +1,5 @@
 # be-creative Quick Reference Templates
 
-Fill in `[candidate count]` and `[output count]` from the request using the [workflow routing instructions](SKILL.md#workflow-routing) before copying a template.
-
 ## Standard Template (deep thinking + VS)
 
 ```markdown
@@ -9,9 +7,9 @@ Fill in `[candidate count]` and `[output count]` from the request using the [wor
 
 DEEP THINKING + VERBALIZED SAMPLING
 
-In your thinking, generate [candidate count] diverse responses with probabilities (p<0.10 each).
+In your thinking, generate 5 diverse responses with probabilities (p<0.10 each).
 Think deeply about each option: explore perspectives, question assumptions,
-make unexpected connections. Then present the [output count] strongest responses.
+make unexpected connections. Then output your best response.
 
 ## Request
 
@@ -27,7 +25,7 @@ make unexpected connections. Then present the [output count] strongest responses
 
 MAXIMUM CREATIVITY - DEEP THINKING + VERBALIZED SAMPLING
 
-In your thinking, generate [candidate count] radically different responses (p<0.10 each):
+In your thinking, generate 5 radically different responses (p<0.10 each):
 
 - Explore unusual perspectives and genres
 - Question EVERY assumption
@@ -35,7 +33,7 @@ In your thinking, generate [candidate count] radically different responses (p<0.
 - Consider low-probability but fascinating possibilities
 - Avoid all typical/formulaic approaches
 
-Then present the [output count] most genuinely novel approaches that fit the request.
+Then output the most genuinely novel approach.
 
 ## Request
 
@@ -51,14 +49,14 @@ Then present the [output count] most genuinely novel approaches that fit the req
 
 IDEA GENERATION - DEEP THINKING + VERBALIZED SAMPLING
 
-In your thinking, generate [candidate count] diverse solutions (p<0.10 each):
+In your thinking, generate 5 diverse solutions (p<0.10 each):
 
 - What assumptions underlie conventional solutions?
 - What would solutions from other industries look like?
 - What if we inverted the problem?
 - What counterintuitive approaches might work?
 
-Then present the [output count] strongest solutions that fit the brief.
+Then present the most breakthrough solution.
 
 ## Problem
 
@@ -88,11 +86,12 @@ Think deeply about this complex problem before exploring solutions:
 1. Identify 3-5 fundamentally different approaches
 2. For the most promising approaches, explore variations and sub-approaches
 3. At each branch point, apply deep thinking to explore implications
-4. Develop [candidate count] distinct candidate solutions across the branches and evaluate their creativity and viability
+4. Evaluate all paths considering both creativity and viability
+5. Synthesize the most innovative yet practical solution
 
 ### Step 3: Synthesis
 
-Combine insights where useful and present the [output count] strongest distinct solutions.
+Combine insights from your exploration into the optimal creative solution.
 
 ## Challenge
 
@@ -116,7 +115,7 @@ Think deeply about this artistic challenge:
 - Consider emotional impact and audience experience
 - Push boundaries while maintaining coherence
 
-Evaluate [candidate count] distinct approaches for their artistic impact. Present the [output count] strongest responses.
+Generate artistically bold and innovative responses.
 
 ## Challenge
 
@@ -140,7 +139,7 @@ Think deeply about this business challenge:
 - Evaluate scalability and sustainability
 - Balance innovation with practical implementation
 
-Evaluate [candidate count] distinct business solutions that challenge conventional thinking. Present the [output count] strongest solutions.
+Generate innovative business solutions that challenge conventional thinking.
 
 ## Challenge
 

@@ -79,7 +79,7 @@ User: "think outside the box for this AI ethics post"
 User: "be creative - need names for this security tool"
 -> Maximum creativity mode
 -> Explores unusual metaphors, domains, wordplay
--> Presents several distinct names with reasoning
+-> Presents best option with reasoning
 ```
 
 ---

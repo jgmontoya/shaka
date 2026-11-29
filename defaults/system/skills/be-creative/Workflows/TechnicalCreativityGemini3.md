@@ -75,10 +75,10 @@ Identify requirements and limitations:
 
 ### Step 3: Generate alternatives
 
-Fill in the technical problem, requirements and success criteria. Resolve `[candidate count]` and `[output count]` using the [skill's count instructions](../SKILL.md#workflow-routing). Put the candidate count in the prompt sent to Gemini or used in the current session, including when adapting an example or a staged prompt to generate the deliverable.
+Fill in the technical problem, requirements and success criteria:
 
 ```text
-Generate [candidate count] distinct creative technical solutions for this problem:
+Generate 5-10 diverse creative technical solutions for this problem:
 
 PROBLEM:
 [Your technical challenge here]
@@ -341,8 +341,8 @@ For technical creativity challenges, use the technical creativity workflow:
 
 1. Load workflow: `read Workflows/TechnicalCreativityGemini3.md`
 2. Follow the workflow structure (Problem → Constraints → Generation → Evaluation)
-3. Generate the candidate pool using the problem, constraints and success criteria
-4. Present [output count] distinct approaches with their trade-offs
+3. Generate technical alternatives using the problem, constraints and success criteria
+4. Return diverse technical approaches with trade-off analysis
 ```
 
 **Complementary Usage:**
@@ -365,7 +365,7 @@ Step 2 (technical creativity): Design technical implementation
 
 ## Output Format
 
-Use one solution section per selected alternative. Recommend one of those presented.
+**Standard output from this workflow:**
 
 ```markdown
 ## Creative Technical Solutions for: [Problem Name]
@@ -392,7 +392,9 @@ Use one solution section per selected alternative. Recommend one of those presen
 
 ---
 
-[Repeat the solution section for each remaining selection.]
+### Solution 2: [Descriptive Name]
+
+[... repeat for each solution ...]
 
 ---
 
@@ -473,19 +475,19 @@ Use one solution section per selected alternative. Recommend one of those presen
 
 ### Multi-Stage Creativity
 
-For complex problems, use iterative refinement. Fill in the count for each stage separately. Use five by default and the resolved candidate count at the stage producing the requested alternatives.
+For complex problems, use iterative refinement:
 
 ```text
 # Stage 1: Generate high-level architectural approaches
-Generate [architecture count] high-level architectural approaches for [problem]...
+Generate 5 high-level architectural approaches for [problem]...
 
 # Stage 2: For selected approach, generate detailed component designs
 For this architecture: [selected approach]
-Generate [implementation count] creative implementations for the [specific component]...
+Generate 5 creative implementations for the [specific component]...
 
 # Stage 3: For critical component, generate algorithmic variations
 For this component: [selected component]
-Generate [variation count] algorithmic variations optimizing for [specific goal]...
+Generate 5 algorithmic variations optimizing for [specific goal]...
 ```
 
 ### Cross-Domain Pattern Mining
@@ -493,7 +495,7 @@ Generate [variation count] algorithmic variations optimizing for [specific goal]
 Explicitly prompt for patterns from other fields:
 
 ```text
-Generate [candidate count] distinct solutions for [technical problem] by applying patterns from:
+Generate solutions for [technical problem] by applying patterns from:
 - Biological systems (evolution, immune systems, neural networks)
 - Economics (markets, auctions, game theory)
 - Physics (thermodynamics, quantum mechanics, relativity)
@@ -508,7 +510,7 @@ For each domain-inspired solution, explain the source pattern and technical mapp
 Explore solutions if constraints were different:
 
 ```text
-Generate [candidate count] distinct solutions for [problem] under different constraint scenarios:
+Generate solutions for [problem] under different constraint scenarios:
 
 1. Unlimited memory (relax memory constraint)
 2. Relaxed latency (100ms instead of 10ms)
@@ -524,7 +526,7 @@ This helps identify which constraints are driving complexity and potential futur
 **Basic Prompt Template:**
 
 ```text
-Generate [candidate count] distinct creative technical solutions for:
+Generate 5-10 diverse creative technical solutions for:
 
 PROBLEM: [technical challenge]
 CONSTRAINTS: [requirements]

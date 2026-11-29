@@ -13,12 +13,7 @@ Explore several candidate responses using Verbalized Sampling, then evaluate the
 
 ## Workflow Routing
 
-Route to the appropriate workflow based on the request. When applying a workflow or copying a prompt, fill in these counts:
-
-- `[output count]` is the number of distinct alternatives to deliver. Honor an explicit number, choose within a requested range, and choose several when the user asks for alternatives without a number. Otherwise return the best one.
-- `[candidate count]` is the number of distinct candidates to evaluate against the brief. Honor a separate exploration count if given. Otherwise start with five and expand as needed. Evaluate at least as many candidates as you will deliver, then present exactly the output count.
-
-Use the resolved counts in place of any generation or selection defaults in templates and examples. Keep intermediate steps such as exploring three concepts for one finished story at their own counts. When delegating generation, put the candidate count in the prompt the other model receives.
+Route to the appropriate workflow based on the request.
 
 **When executing a workflow, output this notification:**
 
@@ -39,7 +34,7 @@ Running the **WorkflowName** workflow in the **be-creative** skill to ACTION...
 
 ## Quick Reference
 
-**Core technique:** Use Verbalized Sampling (p<0.10 each) to explore diverse candidates before selection.
+**Core technique:** Generate 5 diverse options (p<0.10 each) internally. Present the best by default, or the requested number of alternatives.
 
 **Default approach:** For most creative requests, apply StandardCreativity workflow.
 
@@ -92,7 +87,7 @@ User: "think outside the box for this AI ethics post"
 User: "be creative - need names for this security tool"
 -> Applies MaximumCreativity workflow
 -> Explores unusual metaphors, domains, wordplay
--> Presents several distinct names with reasoning
+-> Presents best option with reasoning
 ```
 
 **Example 3: Technical creativity**

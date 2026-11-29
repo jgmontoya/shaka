@@ -93,9 +93,9 @@ Carry-forward is allowed only for nits or for mediums that become implementation
 
 ### Phase 4 — Cold-reader audit (mandatory)
 
-On each visit, give a fresh `Intern` only the **revised** plan in a session without the drafting conversation. Ask for self-containment defects, contract ambiguities, missing prerequisites, and well-covered sections.
+Spawn a fresh `Intern` with explicit "you have no prior context" framing. Hand it the **revised** plan only. Ask for: self-containment defects, contract ambiguities, missing prerequisites, well-covered sections.
 
-If a fresh reader is unavailable, use the Dispatch fallback. In Cold-reader status, say who actually reviewed this revision and with what context. If dispatch failed, say whether a local audit followed and what it found.
+Skipping this phase ships gaps the author cannot see.
 
 **Routing:**
 
@@ -117,7 +117,7 @@ A **loop iteration** = one full pass through Phases 1–5. Stop reviewing when *
 - Findings are about wording rather than design shape.
 - A pass returns 0 blockers and ≤2 mediums, and every medium is fixed, rejected with evidence, or converted into a named implementation task.
 
-When the loop ends, report the verdict.
+After that, **tdd will find more issues than another review pass.** Ship to implementation.
 
 ## Authority
 
@@ -162,11 +162,11 @@ You have permission to challenge and override the user when the design is wrong.
 - Rejected: <defect> — <verified premise> — <evidence>
 
 ### Cold-reader status
-**<actual cold-reader coverage for this revision>** — <no gaps found | looped to Phase 2 | patched in place | audit not completed>
+**<Pass | Blocked — looped to Phase 2 | Patched in place>**
 - <gap> — <where>
 
 ### Verdict
-**<Proceed | Revise | Abandon>** — <one sentence explaining the quality judgment and whether implementation must wait for independent sign-off if the owner requires it on this revision>
+**<Proceed | Revise | Abandon>** — <one-sentence justification>
 
 ### Revised plan delta
 <bullet diff against the original>

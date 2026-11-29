@@ -15,7 +15,7 @@ Running **StandardCreativity** in **be-creative**...
 
 DEEP THINKING + VERBALIZED SAMPLING
 
-In your thinking, generate [candidate count] diverse responses with probabilities (p<0.10 each).
+In your thinking, generate 5 diverse responses with probabilities (p<0.10 each).
 
 For each option, think deeply about:
 
@@ -24,7 +24,7 @@ For each option, think deeply about:
 - Unexpected cross-domain connections
 - Counterintuitive possibilities
 
-Then present the [output count] most innovative responses that fit the request.
+Then select and output the most innovative approach.
 
 ## Request
 
@@ -46,7 +46,7 @@ Then present the [output count] most innovative responses that fit the request.
 
 1. **Receive creative request** from user
 2. **Apply template** with user's specific request
-3. **Generate internally** the diverse options specified in the template
+3. **Generate internally** 5 diverse options (p<0.10 each) in thinking blocks
 4. **Think deeply** about each option's unique angles
-5. **Select by innovation and quality**
-6. **Polish and present** each selected response
+5. **Select best** option based on innovation and quality
+6. **Output single response** - polished and refined
