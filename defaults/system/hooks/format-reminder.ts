@@ -14,7 +14,14 @@
 
 import { join } from "node:path";
 import { Eta } from "eta";
-import { getAssistantName, inference, isSubagent, resolveShakaHome } from "shaka";
+import {
+  type InferenceResult,
+  appendMemoryEvent,
+  getAssistantName,
+  inference,
+  isSubagent,
+  resolveShakaHome,
+} from "shaka";
 import { parse as parseYaml } from "yaml";
 
 /** Hook trigger events - Shaka canonical names (provider configurers handle conversion) */
@@ -62,6 +69,18 @@ interface ClassificationResult {
   capabilities: string[];
   thinking: string[];
 }
+
+/** A classification, and whether it came from the model or the FULL fallback. */
+interface Classification {
+  readonly result: ClassificationResult;
+  readonly outcome: "ok" | "fallback_used";
+  readonly attempts?: InferenceResult["attempts"];
+}
+
+const FALLBACK_CLASSIFICATION: Classification = {
+  result: { depth: "FULL", capabilities: [], thinking: [] },
+  outcome: "fallback_used",
+};
 
 interface TemplateData {
   assistantName: string;
@@ -211,7 +230,7 @@ async function readStdin(timeout = 3000): Promise<string> {
 /**
  * Classify prompt using AI inference
  */
-async function classifyPrompt(prompt: string): Promise<ClassificationResult> {
+async function classifyPrompt(prompt: string): Promise<Classification> {
   const capabilities = await discoverCapabilities();
   const thinkingTools = await discoverThinkingTools();
 
@@ -244,9 +263,8 @@ async function classifyPrompt(prompt: string): Promise<ClassificationResult> {
     };
 
     const validDepths = ["FULL", "ITERATION", "MINIMAL"];
-    const depth = validDepths.includes(parsed.depth || "")
-      ? (parsed.depth as "FULL" | "ITERATION" | "MINIMAL")
-      : "FULL";
+    const depthIsValid = validDepths.includes(parsed.depth || "");
+    const depth = depthIsValid ? (parsed.depth as "FULL" | "ITERATION" | "MINIMAL") : "FULL";
 
     const validCapKeys = capabilities.map((c) => c.key);
     const validCaps = Array.isArray(parsed.capabilities)
@@ -258,11 +276,34 @@ async function classifyPrompt(prompt: string): Promise<ClassificationResult> {
       ? parsed.thinking.filter((t) => validToolKeys.includes(t))
       : [];
 
-    return { depth, capabilities: validCaps, thinking: validTools };
+    return {
+      result: { depth, capabilities: validCaps, thinking: validTools },
+      outcome: depthIsValid ? "ok" : "fallback_used",
+      attempts: result.attempts,
+    };
   }
 
   // Inference failed — safe default
-  return { depth: "FULL", capabilities: [], thinking: [] };
+  return { ...FALLBACK_CLASSIFICATION, attempts: result.attempts };
+}
+
+/** Record whether the reminder came from the model, so a broken backend stays visible. */
+async function recordClassification(
+  classification: Classification,
+  origin: PromptOrigin,
+): Promise<void> {
+  try {
+    await appendMemoryEvent(join(SHAKA_HOME, "memory"), {
+      v: 1,
+      at: new Date().toISOString(),
+      operation: "classify",
+      outcome: classification.outcome,
+      attempts: classification.attempts,
+      ...origin,
+    });
+  } catch {
+    console.error("Shaka: failed to record the prompt classification outcome");
+  }
 }
 
 /**
@@ -304,41 +345,49 @@ Nothing escapes the Algorithm. Use the ${result.depth} format.
   }
 }
 
-async function main() {
+async function main(): Promise<void> {
+  // Skip for subagents
+  if (isSubagent()) return;
+
+  const input = await readStdin();
+  if (!input) return;
+
+  let classification = FALLBACK_CLASSIFICATION;
+  let origin: PromptOrigin = {};
   try {
-    // Skip for subagents
-    if (isSubagent()) {
-      process.exit(0);
-    }
-
-    const input = await readStdin();
-    if (!input) {
-      process.exit(0);
-    }
-
     const data = JSON.parse(input);
     const prompt = data.prompt || data.user_prompt || "";
-
-    if (!prompt) {
-      process.exit(0);
-    }
+    if (!prompt) return;
+    origin = promptOrigin(data);
 
     const assistantName = await getAssistantName(SHAKA_HOME);
-    const result = await classifyPrompt(prompt);
-    const reminder = await buildReminder(result, assistantName);
-
-    console.log(reminder);
-    process.exit(0);
+    classification = await classifyPrompt(prompt);
+    console.log(await buildReminder(classification.result, assistantName));
   } catch {
     // On any error, output FULL as safe default
+    classification = FALLBACK_CLASSIFICATION;
     console.log(`<system-reminder>
 ALGORITHM REQUIRED — DEPTH: FULL
 Nothing escapes the Algorithm. Your response MUST use the 7-phase format.
 </system-reminder>`);
-    process.exit(0);
   }
+  await recordClassification(classification, origin);
+}
+
+/** The session a prompt came from, as the hook input reports it. */
+interface PromptOrigin {
+  readonly sessionId?: string;
+  readonly cwd?: string;
+}
+
+function promptOrigin(data: { session_id?: unknown; cwd?: unknown }): PromptOrigin {
+  return {
+    ...(typeof data.session_id === "string" && { sessionId: data.session_id }),
+    ...(typeof data.cwd === "string" && { cwd: data.cwd }),
+  };
 }
 
 if (import.meta.main) {
-  main();
+  await main();
+  process.exit(0);
 }
