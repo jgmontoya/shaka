@@ -589,92 +589,110 @@ NO CLUSTERS`;
 
 // --- Condensation: Output Parsing ---
 
-const CLUSTER_LINE_RE = /^CLUSTER\s*\[([0-9,\s]+)\]\s*[-–—]\s*(.+)$/;
-const TITLE_LINE_RE = /^TITLE:\s*(.+)$/;
-const BODY_LINE_RE = /^BODY:\s*(.*)$/;
+const CLUSTER_LINE_RE = /^CLUSTER\s*\[\s*([1-9]\d*(?:\s*,\s*[1-9]\d*)*)\s*\]\s*[-–—]\s*(\S.*)$/;
+const TITLE_LINE_RE = /^TITLE:\s*(\S.*)$/;
+// Consume one field separator so the first body line retains its Markdown indentation.
+const BODY_LINE_RE = /^BODY:[ \t]?(.*)$/s;
+const AMBIGUOUS_BODY_LINE_RE = /^(?:CLUSTER\s*(?:\[|\(|\{)|TITLE:|BODY:)/;
+// CommonMark allows backticks in a tilde fence's info string only.
+const FENCE_START_RE = /^ {0,3}(?:(`{3,})[^`]*|(~{3,}).*)$/s;
+const FENCE_END_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 
-/**
- * State-machine parser for CLUSTER/TITLE/BODY blocks.
- * Handles multi-line BODY text. Flushes on new CLUSTER line or EOF.
- * Returns 0-based indices (prompt uses 1-based).
- */
-interface ParserState {
-  indices: number[] | null;
-  label: string;
-  title: string;
+interface OpenCluster {
+  fields: Omit<CondensationCluster, "body">;
   bodyLines: string[];
-  inBody: boolean;
+  hasBodyText: boolean;
 }
 
-function emptyParserState(): ParserState {
-  return { indices: null, label: "", title: "", bodyLines: [], inBody: false };
-}
-
-function flushCluster(state: ParserState, clusters: CondensationCluster[]): void {
-  if (state.indices && state.title) {
-    clusters.push({
-      indices: state.indices,
-      label: state.label,
-      title: state.title,
-      body: state.bodyLines.join("\n").trim(),
-    });
+function finishCluster(cluster: OpenCluster | undefined, clusters: CondensationCluster[]): void {
+  if (cluster?.hasBodyText) {
+    const start = nextContentLine(cluster.bodyLines, 0);
+    const body = cluster.bodyLines.slice(start).join("\n").trimEnd();
+    clusters.push({ ...cluster.fields, body });
   }
 }
 
-function parseClusterLine(line: string): { indices: number[]; label: string } | null {
-  const match = line.match(CLUSTER_LINE_RE);
-  if (!match?.[1] || !match[2]) return null;
-
-  const indices = match[1]
-    .split(",")
-    .map((s) => Number.parseInt(s.trim(), 10) - 1)
-    .filter((n) => !Number.isNaN(n) && n >= 0);
-
-  return { indices, label: match[2].trim() };
+function nextContentLine(lines: string[], start: number): number {
+  let index = start;
+  while (index < lines.length && !lines[index]?.trim()) index++;
+  return index;
 }
 
-function processLine(line: string, state: ParserState, clusters: CondensationCluster[]): void {
-  const cluster = parseClusterLine(line);
-  if (cluster) {
-    flushCluster(state, clusters);
-    Object.assign(state, emptyParserState(), cluster);
-    return;
-  }
-
-  if (!state.indices) return;
-
-  const titleMatch = line.match(TITLE_LINE_RE);
-  if (titleMatch?.[1]) {
-    state.title = titleMatch[1].trim();
-    return;
-  }
-
-  const bodyMatch = line.match(BODY_LINE_RE);
-  if (bodyMatch) {
-    state.inBody = true;
-    if (bodyMatch[1]) state.bodyLines.push(bodyMatch[1]);
-    return;
-  }
-
-  if (state.inBody) state.bodyLines.push(line);
+function openingFence(line: string): string | undefined {
+  const match = line.match(FENCE_START_RE);
+  return match?.[1] ?? match?.[2];
 }
 
-/**
- * Parse LLM condensation output into structured clusters.
- * State-machine parser for multi-line BODY text.
- * Returns 0-based indices (prompt uses 1-based).
- */
+function closesFence(line: string, fence: string): boolean {
+  return line.match(FENCE_END_RE)?.[1]?.startsWith(fence) ?? false;
+}
+
+function condensationReplyLines(raw: string): string[] {
+  const lines = raw.split(/\r?\n/);
+  const start = nextContentLine(lines, 0);
+  const wrapper = openingFence(lines[start] ?? "");
+  if (!wrapper) return lines;
+  const end = lines.findIndex((line, index) => index > start && closesFence(line, wrapper));
+  return end >= 0 && nextContentLine(lines, end + 1) === lines.length
+    ? lines.slice(start + 1, end)
+    : [];
+}
+
+function readClusterPrefix(lines: string[], index: number) {
+  const header = lines[index]?.trimStart().match(CLUSTER_LINE_RE);
+  if (!header?.[1] || !header[2]) return;
+  const titleAt = nextContentLine(lines, index + 1);
+  const title = lines[titleAt]?.match(TITLE_LINE_RE)?.[1]?.trim();
+  const bodyAt = nextContentLine(lines, titleAt + 1);
+  const body = lines[bodyAt]?.match(BODY_LINE_RE)?.[1];
+  if (!title || body === undefined) return;
+  const indices = header[1].split(",").map((value) => Number(value) - 1);
+  return { fields: { indices, label: header[2].trim(), title }, body, bodyAt };
+}
+
+function isAmbiguousBodyLine(current: OpenCluster, line: string): boolean {
+  const trimmed = line.trimStart();
+  return AMBIGUOUS_BODY_LINE_RE.test(trimmed) && (trimmed === line || !current.hasBodyText);
+}
+
+function appendBodyLine(cluster: OpenCluster | undefined, line: string, isFence: boolean): void {
+  if (!cluster) return;
+  cluster.bodyLines.push(line);
+  if (!isFence && line.trim()) cluster.hasBodyText = true;
+}
+
+/** Read a proposal only when its header, TITLE and BODY appear together in order. */
 export function parseCondensationOutput(raw: string): CondensationCluster[] {
-  if (raw.trim() === "NO CLUSTERS") return [];
-
+  const lines = condensationReplyLines(raw);
   const clusters: CondensationCluster[] = [];
-  const state = emptyParserState();
+  let current: OpenCluster | undefined;
+  let fence: string | undefined;
 
-  for (const line of raw.split("\n")) {
-    processLine(line, state, clusters);
+  for (let index = 0; index < lines.length; index++) {
+    let line = lines[index] ?? "";
+    if (fence) {
+      const closing = closesFence(line, fence);
+      appendBodyLine(current, line, closing);
+      if (closing) fence = undefined;
+      continue;
+    }
+
+    const prefix = readClusterPrefix(lines, index);
+    if (prefix) {
+      finishCluster(current, clusters);
+      current = { fields: prefix.fields, bodyLines: [], hasBodyText: false };
+      index = prefix.bodyAt;
+      line = prefix.body;
+    } else if (current && isAmbiguousBodyLine(current, line)) {
+      current = undefined;
+    }
+
+    if (line.trim() === "NO CLUSTERS") return [];
+    fence = openingFence(line);
+    appendBodyLine(current, line, fence !== undefined);
   }
 
-  flushCluster(state, clusters);
+  if (!fence) finishCluster(current, clusters);
   return clusters;
 }
 
@@ -722,57 +740,54 @@ function mergeExposures(entries: LearningEntry[]): Exposure[] {
 // --- Condensation: Apply helpers ---
 
 interface ApplyState {
-  readonly consumed: Set<number>;
   readonly insertions: Map<number, LearningEntry[]>;
-  readonly archivedIndices: Set<number>;
-  readonly narrowed: Map<number, string[]>;
+  readonly remainingCwds: Map<number, string[]>;
   compoundsCreated: number;
 }
 
-function resolveClusterIndices(
+function resolveClusterSources(
   cluster: CondensationCluster,
   candidate: CondensationCandidate,
-  candidateConsumed: Set<number>,
-  globalConsumed: Set<number>,
-): number[] | null {
-  const originalIndices: number[] = [];
+  entries: LearningEntry[],
+  remainingCwds: Map<number, string[]>,
+): Map<number, LearningEntry> | null {
+  const sources = new Map<number, LearningEntry>();
 
   for (const localIdx of cluster.indices) {
-    if (!isValidIndex(localIdx, candidate.entries.length)) continue;
+    if (!isValidIndex(localIdx, candidate.entries.length)) return null;
     const originalIdx = candidate.indices[localIdx];
-    if (originalIdx === undefined) continue;
-    if (candidateConsumed.has(originalIdx) || globalConsumed.has(originalIdx)) continue;
-    originalIndices.push(originalIdx);
+    if (originalIdx === undefined) return null;
+    const entry = entries[originalIdx];
+    if (!entry || entry.promotionEvidence || entry.nonglobal) return null;
+    const cwds = remainingCwds.get(originalIdx) ?? entry.cwds;
+    if (!cwds.includes(candidate.cwd)) return null;
+    sources.set(originalIdx, entry);
   }
 
-  return originalIndices.length >= CONDENSATION_CLUSTER_MIN ? originalIndices : null;
+  return sources.size >= CONDENSATION_CLUSTER_MIN ? sources : null;
 }
 
 function processCluster(
   cluster: CondensationCluster,
   candidate: CondensationCandidate,
-  originalIndices: number[],
   entries: LearningEntry[],
   state: ApplyState,
-  candidateConsumed: Set<number>,
 ): void {
-  const sourceEntries = originalIndices.flatMap((idx) => {
-    const entry = entries[idx];
-    return entry ? [entry] : [];
-  });
-  if (sourceEntries.length < CONDENSATION_CLUSTER_MIN) return;
-  if (sourceEntries.some((entry) => entry.promotionEvidence || entry.nonglobal)) return;
+  if (!cluster.title.trim() || !cluster.body.trim()) return;
+  const sources = resolveClusterSources(cluster, candidate, entries, state.remainingCwds);
+  if (!sources) return;
+  const sourceEntries = [...sources.values()];
 
   const compound: LearningEntry = {
     category: pickCategory(sourceEntries),
     cwds: [candidate.cwd],
     exposures: mergeExposures(sourceEntries),
-    nonglobal: sourceEntries.some((e) => e.nonglobal),
+    nonglobal: false,
     title: cluster.title,
     body: cluster.body,
   };
 
-  const insertAt = Math.min(...originalIndices);
+  const insertAt = Math.min(...sources.keys());
   const existing = state.insertions.get(insertAt);
   if (existing) {
     existing.push(compound);
@@ -781,51 +796,23 @@ function processCluster(
   }
   state.compoundsCreated++;
 
-  for (const originalIdx of originalIndices) {
-    const entry = entries[originalIdx];
-    if (!entry) continue;
-    state.archivedIndices.add(originalIdx);
-    candidateConsumed.add(originalIdx);
-    narrowOrConsumeEntry(originalIdx, entry, candidate.cwd, state);
-  }
-}
-
-function narrowOrConsumeEntry(
-  idx: number,
-  entry: LearningEntry,
-  candidateCwd: string,
-  state: ApplyState,
-): void {
-  // Use the already-narrowed CWD list if this entry was processed by a previous candidate,
-  // otherwise start from the original entry's CWDs.
-  const currentCwds = state.narrowed.get(idx) ?? entry.cwds;
-  const remaining = currentCwds.filter((c) => c !== candidateCwd);
-
-  if (remaining.length > 0) {
-    state.narrowed.set(idx, remaining);
-  } else {
-    state.consumed.add(idx);
+  for (const [index, entry] of sources) {
+    const cwds = state.remainingCwds.get(index) ?? entry.cwds;
+    const remaining = cwds.filter((cwd) => cwd !== candidate.cwd);
+    state.remainingCwds.set(index, remaining);
   }
 }
 
 function buildResultArray(entries: LearningEntry[], state: ApplyState): LearningEntry[] {
   const result: LearningEntry[] = [];
 
-  for (let i = 0; i < entries.length; i++) {
-    const compounds = state.insertions.get(i);
+  for (const [index, entry] of entries.entries()) {
+    const compounds = state.insertions.get(index);
     if (compounds) result.push(...compounds);
-    if (state.consumed.has(i)) continue;
 
-    const remainingCwds = state.narrowed.get(i);
-    if (remainingCwds) {
-      if (remainingCwds.length === 0) continue;
-      const entry = entries[i];
-      if (entry) result.push({ ...entry, cwds: remainingCwds });
-      continue;
-    }
-
-    const entry = entries[i];
-    if (entry) result.push(entry);
+    const cwds = state.remainingCwds.get(index);
+    if (cwds === undefined) result.push(entry);
+    else if (cwds.length > 0) result.push({ ...entry, cwds });
   }
 
   return result;
@@ -841,38 +828,20 @@ export function applyCondensation(
   candidatesWithClusters: CandidateWithClusters[],
 ): CondensationResult {
   const state: ApplyState = {
-    consumed: new Set(),
     insertions: new Map(),
-    archivedIndices: new Set(),
-    narrowed: new Map(),
+    remainingCwds: new Map(),
     compoundsCreated: 0,
   };
 
   for (const { candidate, clusters } of candidatesWithClusters) {
-    const candidateConsumed = new Set<number>();
-
     for (const cluster of clusters) {
-      const originalIndices = resolveClusterIndices(
-        cluster,
-        candidate,
-        candidateConsumed,
-        state.consumed,
-      );
-      if (!originalIndices) continue;
-      processCluster(cluster, candidate, originalIndices, entries, state, candidateConsumed);
+      processCluster(cluster, candidate, entries, state);
     }
   }
 
-  const archived = [...state.archivedIndices]
-    .sort((a, b) => a - b)
-    .flatMap((idx) => {
-      const entry = entries[idx];
-      return entry ? [entry] : [];
-    });
-
   return {
     entries: buildResultArray(entries, state),
-    archived,
+    archived: entries.filter((_, index) => state.remainingCwds.has(index)),
     compoundsCreated: state.compoundsCreated,
   };
 }

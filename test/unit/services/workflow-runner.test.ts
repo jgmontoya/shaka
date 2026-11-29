@@ -4,6 +4,7 @@ import { chmod, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { StepResult, Workflow } from "../../../src/domain/workflow";
+import { discoverWorkflows } from "../../../src/providers/workflow-discovery";
 import { clearDetectionCache } from "../../../src/services/provider-detection";
 import {
   generateRunId,
@@ -72,6 +73,32 @@ describe("resolveTemplates", () => {
     const prev = makeResult({ output: "data" });
     const result = resolveTemplates("input={input} prev={previous.output}", "foo", new Map(), prev);
     expect(result).toBe("input=foo prev=data");
+  });
+
+  test("passes the original request and step output verbatim", () => {
+    const input = "Document {previous.output} and {loop.iteration}.";
+    const step = makeResult({ output: "Example: {steps.build.exitCode} costs $5." });
+    const result = resolveTemplates(
+      "{input}\n{steps.build.output}\n{previous.output}\nIteration {loop.iteration}",
+      input,
+      new Map([["build", step]]),
+      step,
+    );
+
+    expect(result).toBe([input, step.output, step.output, "Iteration 1"].join("\n"));
+  });
+
+  test("the shipped plan-feature reviser receives the original multiline request verbatim", async () => {
+    const { workflows } = await discoverWorkflows(join(import.meta.dir, "../../../defaults"));
+    const workflow = workflows.find((workflow) => workflow.name === "plan-feature");
+    const group = workflow?.steps.find((step) => step.name === "refine-docs");
+    if (group?.type !== "group") throw new Error("Missing plan-feature/refine-docs group");
+    const revise = group.steps.find((step) => step.name === "revise");
+    if (revise?.type !== "prompt") throw new Error("Missing refine-docs/revise prompt");
+
+    const request = "Document the workflow syntax.\nKeep {previous.output} in the example.";
+    const previous = makeResult({ name: "critique", output: "Review notes" });
+    expect(resolveTemplates(revise.prompt, request, new Map(), previous)).toContain(request);
   });
 
   test("replaces {loop.iteration}", () => {

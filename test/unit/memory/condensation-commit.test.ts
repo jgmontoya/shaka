@@ -7,6 +7,7 @@ import {
   type CandidateWithClusters,
   applyCondensation,
   applyDuplicateMerges,
+  parseCondensationOutput,
 } from "../../../src/memory/consolidation";
 import {
   type ConsolidationCommitRequest,
@@ -20,6 +21,7 @@ import {
   type LearningEntry,
   loadLearnings,
   parseLearnings,
+  renderEntryForContext,
   renderLearnings,
   withLearningsLock,
 } from "../../../src/memory/learnings";
@@ -291,6 +293,48 @@ describe("commitConsolidationIfUnchanged", () => {
       ...sources,
     ]);
     expect(await Bun.file(intentPath).exists()).toBe(false);
+  });
+
+  test("a condensed learning preserves a literal first line and the next learning's heading", async () => {
+    const sources = ["A", "B", "C", "D", "E"].map((title, i) =>
+      makeEntry(title, String(i + 1).repeat(8)),
+    );
+    const body = "    ~~~text\nKeep the marker on a line of its own.";
+    const reply = [
+      "CLUSTER [1, 2] — Documentation",
+      "TITLE: Document the opening marker",
+      `BODY: ${body}`,
+      "CLUSTER [4, 5] — Independent",
+      "TITLE: DE",
+      "BODY: Keep the independent rule.",
+    ].join("\n");
+    const candidate = {
+      cwd: testCwd("/projects/condensation-commit"),
+      entries: sources,
+      indices: [0, 1, 2, 3, 4],
+    };
+    const result = applyCondensation(sources, [
+      { candidate, clusters: parseCondensationOutput(reply) },
+    ]);
+
+    await writeLearnings(memoryDir, sources);
+    expect(
+      await commitConsolidationIfUnchanged(memoryDir, {
+        expectedActive: sources,
+        activeReplacement: result.entries,
+        archiveEntries: result.archived,
+      }),
+    ).toBe(true);
+
+    const active = await loadLearnings(memoryDir);
+    const context = active.map(renderEntryForContext).join("\n\n---\n\n");
+    expect(Bun.markdown.html(context)).toContain("<h3>C</h3>");
+    expect(active.map((entry) => entry.title)).toEqual(["Document the opening marker", "C", "DE"]);
+    expect(active[0]?.body).toBe(body);
+    expect(parseLearnings(await Bun.file(join(memoryDir, "learnings-archive.md")).text())).toEqual([
+      ...sources.slice(0, 2),
+      ...sources.slice(3),
+    ]);
   });
 
   test("an active-only commit neither creates nor modifies archive storage", async () => {
