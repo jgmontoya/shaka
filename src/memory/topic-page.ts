@@ -1,6 +1,7 @@
 /** Parse and validate the Markdown contract for compiled knowledge topics. */
 
 import { parseFrontmatter } from "../domain/frontmatter";
+import { markdownLines, markdownSections } from "./markdown-sections";
 
 export type TopicConfidence = "high" | "medium" | "low";
 
@@ -62,8 +63,10 @@ function isSourceList(value: unknown): value is string[] {
 }
 
 function extractDecisionBullets(body: string): string[] {
-  const section = body.split(/^## Key Decisions\s*$/m)[1]?.split(/^## /m)[0] ?? "";
-  return section.split("\n").flatMap((line) => line.match(/^\s*-\s+(.+)$/)?.[1] ?? []);
+  const section = markdownSections(body).find(({ name }) => name === "key decisions");
+  return [...markdownLines(section?.content ?? "")].flatMap(({ line, fenced }) =>
+    fenced ? [] : (line.match(/^\s*-\s+(.+)$/)?.[1] ?? []),
+  );
 }
 
 function extractDecisions(body: string): CompiledTopicDecision[] {
