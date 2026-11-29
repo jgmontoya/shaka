@@ -498,6 +498,53 @@ Body.
     );
   });
 
+  test("reports a failed step even when its stale proposal is skipped", async () => {
+    let releaseInference!: () => void;
+    const inferenceRelease = new Promise<void>((resolve) => {
+      releaseInference = resolve;
+    });
+    let inferenceStarted!: () => void;
+    const inferenceStart = new Promise<void>((resolve) => {
+      inferenceStarted = resolve;
+    });
+    mock.module("../../../src/inference", () => ({
+      inference: async () => {
+        inferenceStarted();
+        await inferenceRelease;
+        return { success: false, error: "timeout" };
+      },
+      hasInferenceProvider: async () => false,
+    }));
+
+    const { runMaintenance } = await import("../../../src/memory/maintenance");
+    const entries = Array.from({ length: 5 }, (_, i) =>
+      makeEntry({
+        title: `Entry ${i}`,
+        exposures: [
+          { date: "2026-03-01", sessionHash: `hash${i}a00` },
+          { date: "2026-03-05", sessionHash: `hash${i}b00` },
+        ],
+      }),
+    );
+    await writeLearnings(maintenanceTestDir, entries);
+
+    const maintenance = runMaintenance(maintenanceTestDir, testCwd("/projects/myapp"), 1, {
+      now: new Date("2026-03-30T12:00:00Z"),
+    });
+    await inferenceStart;
+    await mutateLearnings(maintenanceTestDir, (current) => [
+      ...current,
+      makeEntry({ title: "Concurrent extraction" }),
+    ]);
+    releaseInference();
+
+    expect(await maintenance).toEqual({
+      skipped: true,
+      reason: "learnings changed during maintenance",
+      failedSteps: ["consolidation"],
+    });
+  });
+
   test("serializes automatic maintenance attempts without duplicating inference", async () => {
     let releaseInference!: () => void;
     const inferenceRelease = new Promise<void>((resolve) => {
@@ -891,8 +938,67 @@ RANK 5 [5] — reason 5`;
     const result = await runMaintenance(maintenanceTestDir, testCwd("/projects/myapp"), 2, { now });
 
     expect(result.skipped).toBe(false);
+    expect(result.failedSteps).toEqual(["consolidation"]);
     const state = await readMaintenanceState(maintenanceTestDir);
     expect(state).not.toBeNull();
+  });
+
+  test("records consolidation as failed when its inference reports failure", async () => {
+    mock.module("../../../src/inference", () => ({
+      inference: async () => ({ success: false, error: "timeout" }),
+      hasInferenceProvider: async () => false,
+    }));
+
+    const { runMaintenance } = await import("../../../src/memory/maintenance");
+
+    const entries = Array.from({ length: 5 }, (_, i) =>
+      makeEntry({
+        title: `Entry ${i}`,
+        cwds: testCwds("/projects/myapp"),
+        exposures: [
+          { date: "2026-03-01", sessionHash: `hash${i}a00` },
+          { date: "2026-03-05", sessionHash: `hash${i}b00` },
+        ],
+      }),
+    );
+    await writeLearnings(maintenanceTestDir, entries);
+
+    const now = new Date("2026-03-30T12:00:00Z");
+    const result = await runMaintenance(maintenanceTestDir, testCwd("/projects/myapp"), 2, { now });
+
+    expect(result.skipped).toBe(false);
+    expect(result.failedSteps).toEqual(["consolidation"]);
+  });
+
+  test("records auto-prune as failed when its ranking inference reports failure", async () => {
+    let callCount = 0;
+    mock.module("../../../src/inference", () => ({
+      inference: async () => {
+        callCount++;
+        if (callCount <= 2) return { success: true, text: "NO DUPLICATES" };
+        return { success: false, error: "timeout" };
+      },
+      hasInferenceProvider: async () => false,
+    }));
+
+    const { runMaintenance } = await import("../../../src/memory/maintenance");
+
+    const entries: LearningEntry[] = Array.from({ length: 40 }, (_, i) =>
+      makeEntry({
+        title: `Long Entry ${i} That Takes Budget`,
+        body: `Detailed body for entry ${i}. `.repeat(5).trim(),
+        cwds: testCwds("/projects/myapp"),
+        exposures: [{ date: "2026-03-01", sessionHash: `hash${String(i).padStart(4, "0")}` }],
+      }),
+    );
+    await writeLearnings(maintenanceTestDir, entries);
+
+    const now = new Date("2026-03-30T12:00:00Z");
+    const result = await runMaintenance(maintenanceTestDir, testCwd("/projects/myapp"), 2, { now });
+
+    expect(result.skipped).toBe(false);
+    expect(result.pruned).toBe(0);
+    expect(result.failedSteps).toEqual(["auto-prune"]);
   });
 
   test("inference failure during auto-prune does not crash (fail-open)", async () => {
@@ -926,6 +1032,7 @@ RANK 5 [5] — reason 5`;
     // Pruning failed, but pipeline completed
     expect(result.skipped).toBe(false);
     expect(result.pruned).toBe(0);
+    expect(result.failedSteps).toEqual(["auto-prune"]);
     // State still updated
     const state = await readMaintenanceState(maintenanceTestDir);
     expect(state).not.toBeNull();

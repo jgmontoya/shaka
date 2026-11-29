@@ -850,32 +850,39 @@ export function applyCondensation(
 
 const CONSOLIDATION_THRESHOLD = 20;
 
+/** A pass's result, and whether any of its inference calls failed. */
+type PassResult<T> = T & { readonly inferenceFailed: boolean };
+
 /** Pass 1: Identify and merge duplicate entries via LLM. */
 export async function deduplicateEntries(
   entries: LearningEntry[],
   provider?: ProviderName,
-): Promise<DuplicateApplicationResult> {
+): Promise<PassResult<DuplicateApplicationResult>> {
   const prompt = buildDuplicatePrompt(entries);
   const result = await inference({ userPrompt: prompt, provider, timeout: 30000 });
 
-  if (!result.success || !result.text) return applyDuplicateMerges(entries, []);
+  if (!result.success || !result.text) {
+    return { ...applyDuplicateMerges(entries, []), inferenceFailed: true };
+  }
 
   const groups = parseDuplicateOutput(result.text);
-  return applyDuplicateMerges(entries, groups);
+  return { ...applyDuplicateMerges(entries, groups), inferenceFailed: false };
 }
 
 /** Pass 2: Identify and resolve contradicting entries via LLM. */
 export async function resolveEntryContradictions(
   entries: LearningEntry[],
   provider?: ProviderName,
-): Promise<ContradictionApplicationResult> {
+): Promise<PassResult<ContradictionApplicationResult>> {
   const prompt = buildContradictionPrompt(entries);
   const result = await inference({ userPrompt: prompt, provider, timeout: 30000 });
 
-  if (!result.success || !result.text) return resolveContradictions(entries, []);
+  if (!result.success || !result.text) {
+    return { ...resolveContradictions(entries, []), inferenceFailed: true };
+  }
 
   const pairs = parseContradictionOutput(result.text);
-  return resolveContradictions(entries, pairs);
+  return { ...resolveContradictions(entries, pairs), inferenceFailed: false };
 }
 
 /**
@@ -885,13 +892,14 @@ export async function resolveEntryContradictions(
 export async function condenseEntries(
   entries: LearningEntry[],
   provider?: ProviderName,
-): Promise<CondensationResult> {
+): Promise<PassResult<CondensationResult>> {
   const candidates = findCondensationCandidates(entries);
   if (candidates.length === 0) {
-    return { entries, archived: [], compoundsCreated: 0 };
+    return { entries, archived: [], compoundsCreated: 0, inferenceFailed: false };
   }
 
   const candidatesWithClusters: CandidateWithClusters[] = [];
+  let inferenceFailed = false;
 
   for (const candidate of candidates) {
     const prompt = buildCondensationPrompt(candidate.entries);
@@ -899,6 +907,7 @@ export async function condenseEntries(
 
     if (!result.success || !result.text) {
       console.error(`Condensation inference failed for ${candidate.cwd}. Skipping.`);
+      inferenceFailed = true;
       continue;
     }
 
@@ -912,10 +921,10 @@ export async function condenseEntries(
   }
 
   if (candidatesWithClusters.length === 0) {
-    return { entries, archived: [], compoundsCreated: 0 };
+    return { entries, archived: [], compoundsCreated: 0, inferenceFailed };
   }
 
-  return applyCondensation(entries, candidatesWithClusters);
+  return { ...applyCondensation(entries, candidatesWithClusters), inferenceFailed };
 }
 
 /** Result of running all consolidation passes. */
@@ -930,6 +939,8 @@ export interface ConsolidationResult {
   readonly contradictionsResolved: number;
   readonly unresolvedContradictionCount: number;
   readonly contradictionOverlapNoopCount: number;
+  /** True when a pass's inference failed; the passes that succeeded still applied. */
+  readonly inferenceFailed: boolean;
 }
 
 /**
@@ -953,6 +964,7 @@ export async function runFullConsolidation(
   let contradictionsResolved = 0;
   let unresolvedContradictionCount = 0;
   let contradictionOverlapNoopCount = 0;
+  let inferenceFailed = false;
 
   if (current.length >= CONSOLIDATION_THRESHOLD) {
     const duplicateResult = await deduplicateEntries(current, provider);
@@ -961,12 +973,14 @@ export async function runFullConsolidation(
     duplicateScopeNarrowedCount = duplicateResult.scopeNarrowedCount;
     unresolvedDuplicateCount = duplicateResult.unresolvedCount;
     duplicateOverlapNoopCount = duplicateResult.overlappingNoopCount;
+    inferenceFailed ||= duplicateResult.inferenceFailed;
 
     const contradictionResult = await resolveEntryContradictions(current, provider);
     current = contradictionResult.entries;
     contradictionsResolved = contradictionResult.resolvedCount;
     unresolvedContradictionCount = contradictionResult.unresolvedCount;
     contradictionOverlapNoopCount = contradictionResult.overlappingNoopCount;
+    inferenceFailed ||= contradictionResult.inferenceFailed;
   }
 
   const condensation = await condenseEntries(current, provider);
@@ -982,5 +996,6 @@ export async function runFullConsolidation(
     contradictionsResolved,
     unresolvedContradictionCount,
     contradictionOverlapNoopCount,
+    inferenceFailed: inferenceFailed || condensation.inferenceFailed,
   };
 }

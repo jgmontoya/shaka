@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -692,5 +692,55 @@ date: "2026-W08"
       const result = await loadRollups(testDir, "/Users/j/Documents/shaka/src");
       expect(result).toContain("## Rolling Summaries");
     });
+  });
+});
+
+describe("updateRollups outcome", () => {
+  const repoRoot = join(import.meta.dir, "../../..");
+  let root: string;
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), "shaka-rollups-outcome-"));
+  });
+
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  /** Run updateRollups in a process whose PATH has no provider CLI. */
+  async function updateWithoutInference(memoryDir: string, cwd: string): Promise<string> {
+    const emptyPath = join(root, "empty-path");
+    await mkdir(emptyPath, { recursive: true });
+    const script = join(root, "update.ts");
+    const rollups = JSON.stringify(join(repoRoot, "src/memory/rollups.ts"));
+    await Bun.write(
+      script,
+      `import { updateRollups } from ${rollups};\nconsole.log(await updateRollups(process.argv[2], "### Session\\n\\nBody.", process.argv[3]));\n`,
+    );
+    const proc = Bun.spawn([process.execPath, script, memoryDir, cwd], {
+      env: { ...process.env, PATH: emptyPath },
+      stdout: "pipe",
+      stderr: "ignore",
+    });
+    return (await new Response(proc.stdout).text()).trim();
+  }
+
+  test("reports success when there is nothing to roll up", async () => {
+    expect(await updateWithoutInference(join(root, "memory"), join(root, "project"))).toBe("true");
+  });
+
+  test("reports failure when a rollup could not be written", async () => {
+    const memoryDir = join(root, "memory");
+    const cwd = join(root, "project");
+    await writeRollup(projectDir(join(memoryDir, "rollups"), cwd), "daily", {
+      period: "daily",
+      cwd,
+      date: todayDateString(),
+      lastUpdated: new Date().toISOString(),
+      sessionCount: 1,
+      body: "Earlier session.",
+    });
+
+    expect(await updateWithoutInference(memoryDir, cwd)).toBe("false");
   });
 });
