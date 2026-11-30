@@ -130,6 +130,9 @@ export async function writeMaintenanceState(
 
 // --- Orchestration result ---
 
+/** Maintenance steps that fail open when their inference or storage fails. */
+export type MaintenanceStep = "consolidation" | "auto-prune";
+
 export interface MaintenanceResult {
   readonly skipped: boolean;
   readonly reason?: string;
@@ -138,19 +141,27 @@ export interface MaintenanceResult {
   readonly pruned?: number;
   readonly before?: number;
   readonly after?: number;
+  /** Steps that failed and fell back to leaving learnings unchanged. */
+  readonly failedSteps?: readonly MaintenanceStep[];
 }
 
 // --- Pipeline steps ---
 
-/** Fail-open wrapper: catches errors, logs with stack trace, returns fallback. */
-async function failOpen<T>(label: string, fn: () => Promise<T>, fallback: T): Promise<T> {
+/** Fail-open wrapper: catches errors, logs with stack trace, records the step, returns fallback. */
+async function failOpen<T>(
+  step: MaintenanceStep,
+  fn: () => Promise<T>,
+  fallback: T,
+  failedSteps: MaintenanceStep[],
+): Promise<T> {
   try {
     return await fn();
   } catch (err) {
     console.error(
-      `Maintenance ${label} failed:`,
+      `Maintenance ${step} failed:`,
       err instanceof Error ? (err.stack ?? err.message) : String(err),
     );
+    failedSteps.push(step);
     return fallback;
   }
 }
@@ -160,13 +171,19 @@ async function consolidate(
   entries: LearningEntry[],
   memoryDir: string,
   provider?: ProviderName,
-): Promise<{ entries: LearningEntry[]; archived: LearningEntry[]; condensed: number }> {
+): Promise<{
+  entries: LearningEntry[];
+  archived: LearningEntry[];
+  condensed: number;
+  inferenceFailed: boolean;
+}> {
   const result = await runFullConsolidation(entries, provider);
   assertLearningsRepresentable(join(memoryDir, "learnings.md"), result.entries);
   return {
     entries: result.entries,
     archived: result.archived,
     condensed: result.compoundsCreated,
+    inferenceFailed: result.inferenceFailed,
   };
 }
 
@@ -188,6 +205,7 @@ function findPruneEligible(entries: LearningEntry[], cwd: string, now: Date): Le
 /**
  * Identify entries to prune via LLM ranking.
  * Returns indices (into `entries`) to remove. Does no I/O on learnings.
+ * Throws when the ranking inference fails, so maintenance records the step.
  */
 async function findPruneTargets(
   entries: LearningEntry[],
@@ -202,8 +220,7 @@ async function findPruneTargets(
 
   const result = await inference({ userPrompt: prompt, provider, timeout: 30000 });
   if (!result.success || !result.text) {
-    console.error("Auto-prune ranking inference failed. Skipping.");
-    return new Set();
+    throw new Error(`Auto-prune ranking inference failed: ${result.error ?? "no output"}`);
   }
 
   const ranked = parseRankingOutput(result.text);
@@ -270,6 +287,8 @@ async function runMaintenanceTransaction(
   // Backup before any changes
   await Bun.write(join(memoryDir, "learnings.backup.md"), document.sourceText);
 
+  const failedSteps: MaintenanceStep[] = [];
+
   // Step 1: Consolidation (dedup, contradictions, condensation)
   const condensation = await failOpen(
     "consolidation",
@@ -278,8 +297,12 @@ async function runMaintenanceTransaction(
       entries,
       archived: [],
       condensed: 0,
+      inferenceFailed: false,
     },
+    failedSteps,
   );
+  // A pass whose inference failed leaves the others' work in place but still fails the step.
+  if (condensation.inferenceFailed) failedSteps.push("consolidation");
   entries = condensation.entries;
 
   // Step 2: Deterministic hierarchical generalization
@@ -293,6 +316,7 @@ async function runMaintenanceTransaction(
       "auto-prune",
       () => findPruneTargets(entries, cwd, currentTime, provider),
       new Set<number>(),
+      failedSteps,
     );
     if (pruneTargets.size > 0) {
       entries = entries.filter((_, i) => !pruneTargets.has(i));
@@ -306,7 +330,11 @@ async function runMaintenanceTransaction(
     archiveEntries: condensation.archived,
   });
   if (!committed) {
-    return { skipped: true, reason: "learnings changed during maintenance" };
+    return {
+      skipped: true,
+      reason: "learnings changed during maintenance",
+      ...(failedSteps.length > 0 && { failedSteps }),
+    };
   }
 
   const afterCount = entries.length;
@@ -336,6 +364,7 @@ async function runMaintenanceTransaction(
     pruned: prunedCount,
     before: beforeCount,
     after: afterCount,
+    ...(failedSteps.length > 0 && { failedSteps }),
   };
 }
 

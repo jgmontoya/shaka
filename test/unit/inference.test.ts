@@ -111,11 +111,80 @@ describe("inference", () => {
           { claude: true, opencode: true, codex: false, pi: false },
         );
 
-        expect(result).toEqual({
+        expect(result).toMatchObject({
           success: true,
           text: "fallback ok",
           provider: "opencode-cli",
         });
+      } finally {
+        claudeProvider.inference.run = originalClaudeRun;
+        opencodeProvider.inference.run = originalOpencodeRun;
+      }
+    });
+
+    test("records every attempt, so a failed primary provider stays visible after a fallback succeeds", async () => {
+      const { claudeProvider } = await import("../../src/providers/claude/provider");
+      const { opencodeProvider } = await import("../../src/providers/opencode/provider");
+      const originalClaudeRun = claudeProvider.inference.run;
+      const originalOpencodeRun = opencodeProvider.inference.run;
+      try {
+        claudeProvider.inference.run = async () => ({
+          success: false,
+          error: "Claude CLI error: 401",
+          provider: "claude-cli",
+          failure: { reason: "exit", exitCode: 1 },
+        });
+        opencodeProvider.inference.run = async () => ({
+          success: true,
+          text: "fallback ok",
+          provider: "opencode-cli",
+        });
+
+        const { inference } = await import("../../src/inference");
+        const result = await inference(
+          { userPrompt: "test", model: "small" },
+          { claude: true, opencode: true, codex: false, pi: false },
+        );
+
+        expect(result.attempts).toEqual([
+          {
+            provider: "claude",
+            model: "small",
+            ok: false,
+            durationMs: expect.any(Number),
+            reason: "exit",
+            exitCode: 1,
+          },
+          { provider: "opencode", model: "small", ok: true, durationMs: expect.any(Number) },
+        ]);
+      } finally {
+        claudeProvider.inference.run = originalClaudeRun;
+        opencodeProvider.inference.run = originalOpencodeRun;
+      }
+    });
+
+    test("an empty reply is a failed attempt, so the next provider is tried", async () => {
+      const { claudeProvider } = await import("../../src/providers/claude/provider");
+      const { opencodeProvider } = await import("../../src/providers/opencode/provider");
+      const { parseResponse } = await import("../../src/providers/inference-response");
+      const originalClaudeRun = claudeProvider.inference.run;
+      const originalOpencodeRun = opencodeProvider.inference.run;
+      try {
+        claudeProvider.inference.run = async () => parseResponse("", false, "claude-cli");
+        opencodeProvider.inference.run = async () =>
+          parseResponse("fallback ok", false, "opencode-cli");
+
+        const { inference } = await import("../../src/inference");
+        const result = await inference(
+          { userPrompt: "test" },
+          { claude: true, opencode: true, codex: false, pi: false },
+        );
+
+        expect(result).toMatchObject({ success: true, text: "fallback ok" });
+        expect(result.attempts).toEqual([
+          expect.objectContaining({ provider: "claude", ok: false, reason: "no_output" }),
+          expect.objectContaining({ provider: "opencode", ok: true }),
+        ]);
       } finally {
         claudeProvider.inference.run = originalClaudeRun;
         opencodeProvider.inference.run = originalOpencodeRun;

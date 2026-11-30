@@ -1967,6 +1967,27 @@ User prefers no emojis.`;
     });
   });
 
+  test("reads the Learnings section, not one quoted in a fenced example", () => {
+    const raw = [
+      "## Example",
+      "```markdown",
+      "## Learnings",
+      "None.",
+      "```",
+      "",
+      "## Learnings",
+      "",
+      "### (fact) Tokens expire",
+      "",
+      "After an hour.",
+    ].join("\n");
+
+    expect(parseExtractedLearnings(raw)).toEqual({
+      status: "valid",
+      entries: [{ category: "fact", title: "Tokens expire", body: "After an hour." }],
+    });
+  });
+
   test("one malformed block rejects the entire section", () => {
     const raw = `## Learnings
 

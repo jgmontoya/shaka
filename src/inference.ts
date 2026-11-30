@@ -45,11 +45,25 @@ export interface InferenceResult {
   parsed?: unknown;
   error?: string;
   provider?: string;
+  /** Why a provider failed, without its output; set by the provider's CLI boundary. */
+  failure?: InferenceFailure;
+  /** Every provider tried, in order, including failures that a fallback recovered. */
+  attempts?: readonly InferenceAttemptOutcome[];
+}
+
+export interface InferenceFailure {
+  readonly reason: "timeout" | "exit" | "no_output" | "provider_error" | "error";
+  readonly exitCode?: number;
 }
 
 export interface InferenceAttempt {
   readonly provider: ProviderName;
   readonly model: string | undefined;
+}
+
+export interface InferenceAttemptOutcome extends InferenceAttempt, Partial<InferenceFailure> {
+  readonly ok: boolean;
+  readonly durationMs: number;
 }
 
 /**
@@ -117,32 +131,47 @@ export async function inference(
   options: InferenceOptions,
   detected: DetectedProviders = detectInstalledProviders(),
 ): Promise<InferenceResult> {
-  const attempts = await resolveInferenceAttempts(options, detected);
+  const outcomes: InferenceAttemptOutcome[] = [];
   let lastFailure: InferenceResult | null = null;
 
-  for (const attempt of attempts) {
-    const resolvedOptions = { ...options, model: attempt.model };
-    const provider = getProviderModule(attempt.provider);
-    let result: InferenceResult;
-    try {
-      result = await provider.inference.run(resolvedOptions, { processRunner: runProcess });
-    } catch (error) {
-      result = {
-        success: false,
-        provider: attempt.provider,
-        error: error instanceof Error ? error.message : String(error),
-      };
-    }
-    if (result.success) return result;
+  for (const attempt of await resolveInferenceAttempts(options, detected)) {
+    const startedAt = performance.now();
+    const result = await runAttempt(attempt, options);
+    outcomes.push({
+      ...attempt,
+      ok: result.success,
+      durationMs: Math.round(performance.now() - startedAt),
+      ...result.failure,
+    });
+    if (result.success) return { ...result, attempts: outcomes };
     lastFailure = result;
   }
 
-  return (
-    lastFailure ?? {
+  const failure = lastFailure ?? {
+    success: false,
+    error: `No inference provider available. Install ${getProviderNames().join(", ")} CLI.`,
+  };
+  return { ...failure, attempts: outcomes };
+}
+
+async function runAttempt(
+  attempt: InferenceAttempt,
+  options: InferenceOptions,
+): Promise<InferenceResult> {
+  const provider = getProviderModule(attempt.provider);
+  try {
+    return await provider.inference.run(
+      { ...options, model: attempt.model },
+      { processRunner: runProcess },
+    );
+  } catch (error) {
+    return {
       success: false,
-      error: `No inference provider available. Install ${getProviderNames().join(", ")} CLI.`,
-    }
-  );
+      provider: attempt.provider,
+      error: error instanceof Error ? error.message : String(error),
+      failure: { reason: "error" },
+    };
+  }
 }
 
 /**

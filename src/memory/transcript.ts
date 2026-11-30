@@ -2,16 +2,56 @@
  * Transcript parsing and normalization for every supported provider.
  *
  * Claude Code: JSONL — one JSON object per line, streamed (deduped by uuid).
- * Codex:       JSONL — append-only event stream (user_message / agent_message / function_call).
+ * Codex:       JSONL rollout — completed conversation items plus tool calls.
  * opencode:    Single JSON object from `opencode export` — messages[] array.
  * Pi:          JSONL — session records; only `type:"message"` lines carry conversation content.
  *
  * Each parser normalizes its input to NormalizedMessage[] for downstream consumption.
  */
 
+import { isMachinePrompt } from "../domain/prompt-origin";
+
 export interface NormalizedMessage {
   readonly role: "user" | "assistant";
   readonly content: string;
+}
+
+/** A session's conversation, ready for summarization. */
+export interface SessionTranscript {
+  readonly messages: NormalizedMessage[];
+  /** Started by another agent: a spawned subagent or a relayed T3 delegation. */
+  readonly delegated: boolean;
+}
+
+/** Why a session has nothing worth summarizing, or null when it does. */
+export function transcriptSkipReason(
+  transcript: SessionTranscript,
+): "delegated" | "empty" | "no_human_turn" | null {
+  if (transcript.delegated) return "delegated";
+  if (transcript.messages.length === 0) return "empty";
+  if (!transcript.messages.some(isHumanTurn)) return "no_human_turn";
+  return null;
+}
+
+/** A user message that says something; a blank one is not a turn the user took. */
+function isHumanTurn(message: NormalizedMessage): boolean {
+  return message.role === "user" && message.content.trim() !== "";
+}
+
+/** Each JSON object in a JSONL document; blank, malformed and non-object lines are skipped. */
+function* jsonLines<T>(content: string): Generator<T> {
+  for (const line of content.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      continue;
+    }
+    if (typeof parsed === "object" && parsed !== null) yield parsed as T;
+  }
 }
 
 // --- Claude Code JSONL Parser ---
@@ -19,6 +59,8 @@ export interface NormalizedMessage {
 interface ClaudeLine {
   type: string;
   uuid?: string;
+  /** Set on messages Claude Code injects: hand-backs, command caveats, skill bodies. */
+  isMeta?: boolean;
   message?: {
     role?: string;
     content?: string | ClaudeContentBlock[];
@@ -36,10 +78,11 @@ interface ClaudeContentBlock {
  *
  * Handles:
  * - Streamed deduplication (same uuid appears multiple times; keep last)
- * - User messages (string content)
+ * - User messages (string content, or text blocks sent with attachments)
  * - Assistant messages (array of text/tool_use/thinking blocks)
  * - Skips system, progress, file-history-snapshot lines
  * - Skips user messages that are tool results (array content with tool_result type)
+ * - Skips messages Claude Code injects (`isMeta`)
  * - Skips malformed lines gracefully
  */
 export function parseClaudeCodeTranscript(jsonlContent: string): NormalizedMessage[] {
@@ -49,17 +92,7 @@ export function parseClaudeCodeTranscript(jsonlContent: string): NormalizedMessa
   const linesByUuid = new Map<string, ClaudeLine>();
   const orderedUuids: string[] = [];
 
-  for (const line of jsonlContent.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-
-    let parsed: ClaudeLine;
-    try {
-      parsed = JSON.parse(trimmed);
-    } catch {
-      continue;
-    }
-
+  for (const parsed of jsonLines<ClaudeLine>(jsonlContent)) {
     const uuid = parsed.uuid;
     if (!uuid) continue;
 
@@ -86,7 +119,7 @@ export function parseClaudeCodeTranscript(jsonlContent: string): NormalizedMessa
 function normalizeClaudeLine(parsed: ClaudeLine): NormalizedMessage | null {
   // Only process user and assistant messages
   if (parsed.type !== "user" && parsed.type !== "assistant") return null;
-  if (!parsed.message) return null;
+  if (!parsed.message || parsed.isMeta) return null;
 
   if (parsed.type === "user") {
     return normalizeClaudeUserMessage(parsed.message);
@@ -98,31 +131,36 @@ function normalizeClaudeLine(parsed: ClaudeLine): NormalizedMessage | null {
 function normalizeClaudeUserMessage(
   message: NonNullable<ClaudeLine["message"]>,
 ): NormalizedMessage | null {
-  const { content } = message;
+  const text = claudeUserText(message.content);
+  return text.trim() && !isMachinePrompt(text) ? { role: "user", content: text } : null;
+}
 
-  // String content = regular user message
-  if (typeof content === "string") {
-    return { role: "user", content };
-  }
+/** A plain string, or text blocks sent alongside attachments. Tool results carry no user text. */
+function claudeUserText(content: NonNullable<ClaudeLine["message"]>["content"]): string {
+  if (typeof content === "string") return content;
+  const blocks = claudeBlocks(content);
+  if (blocks.some((block) => block.type === "tool_result")) return "";
+  return blocks
+    .filter((block) => block.type === "text" && typeof block.text === "string")
+    .map((block) => block.text)
+    .join("\n");
+}
 
-  // Array content = tool_result — skip these
-  if (Array.isArray(content)) {
-    return null;
-  }
-
-  return null;
+/** The well-formed blocks of message content that crossed a JSON boundary. */
+function claudeBlocks(content: unknown): ClaudeContentBlock[] {
+  if (!Array.isArray(content)) return [];
+  return content.filter(
+    (block): block is ClaudeContentBlock => typeof block === "object" && block !== null,
+  );
 }
 
 function normalizeClaudeAssistantMessage(
   message: NonNullable<ClaudeLine["message"]>,
 ): NormalizedMessage | null {
-  const { content } = message;
-  if (!Array.isArray(content)) return null;
-
   const textParts: string[] = [];
   const toolParts: string[] = [];
 
-  for (const block of content) {
+  for (const block of claudeBlocks(message.content)) {
     if (block.type === "text" && block.text) {
       textParts.push(block.text);
     } else if (block.type === "tool_use" && block.name) {
@@ -139,85 +177,141 @@ function normalizeClaudeAssistantMessage(
 
 // --- Codex JSONL Parser ---
 
-interface CodexLine {
-  type: string;
-  payload?: {
-    type?: string;
-    message?: string;
-    phase?: string;
-    name?: string;
-    arguments?: string;
-    call_id?: string;
-    output?: string;
-  };
+interface CodexRolloutLine {
+  type?: string;
+  payload?: CodexPayload;
+}
+
+type CodexPayload = CodexSessionMeta & {
+  type?: string;
+  message?: unknown;
+  name?: string;
+  item?: CodexItem;
+};
+
+interface CodexItem {
+  type?: string;
+  content?: CodexContentBlock[];
+}
+
+interface CodexSessionMeta {
+  source?: unknown;
+}
+
+interface CodexContentBlock {
+  type?: string;
+  text?: string;
 }
 
 /**
- * Parse a Codex CLI JSONL transcript into normalized messages.
+ * Read a Codex rollout into normalized messages.
  *
- * Handles:
- * - user_message events (role: user)
- * - agent_message events — all phases: commentary + final_answer (role: assistant)
- * - function_call entries folded as [Tool: <name>] (role: assistant)
- * - function_call_output is skipped (tool results are noisy)
- * - No deduplication needed (Codex uses append-only events, not progressive updates)
- * - Malformed lines skipped gracefully
+ * Conversation text comes from `item_completed` UserMessage and AgentMessage
+ * items, or from the `user_message` and `agent_message` events of older
+ * rollouts. `response_item/message` records only mirror that text, alongside
+ * injected AGENTS.md, environment and developer context, so they are skipped.
+ * Tool calls fold to `[Tool: <name>]`; their arguments and outputs are noise.
+ * Prompts written by a harness or another agent are not user turns; when one
+ * opens the rollout, the session is delegated. Malformed lines are skipped.
  */
-export function parseCodexTranscript(jsonlContent: string): NormalizedMessage[] {
-  if (!jsonlContent.trim()) return [];
-
+export function readCodexTranscript(jsonlContent: string): SessionTranscript {
   const messages: NormalizedMessage[] = [];
+  let session: CodexSessionMeta | undefined;
+  let firstPrompt: string | undefined;
 
-  for (const line of jsonlContent.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-
-    let parsed: CodexLine;
-    try {
-      parsed = JSON.parse(trimmed);
-    } catch {
+  for (const parsed of jsonLines<CodexRolloutLine>(jsonlContent)) {
+    // A spawned child records its own session first, then its parent's.
+    if (parsed.type === "session_meta") {
+      session ??= parsed.payload;
       continue;
     }
 
-    const msg = normalizeCodexLine(parsed);
-    if (msg) messages.push(msg);
+    const message = normalizeCodexRolloutLine(parsed);
+    if (!message) continue;
+    if (message.role === "user") {
+      firstPrompt ??= message.content;
+      if (isMachinePrompt(message.content)) continue;
+    }
+    messages.push(message);
   }
 
-  return messages;
+  const relayed = firstPrompt !== undefined && isMachinePrompt(firstPrompt);
+  return { messages, delegated: relayed || isSpawnedCodexSession(session) };
 }
 
-function normalizeCodexLine(parsed: CodexLine): NormalizedMessage | null {
-  const payload = parsed.payload;
-  if (!payload?.type) return null;
+export function parseCodexTranscript(jsonlContent: string): NormalizedMessage[] {
+  return readCodexTranscript(jsonlContent).messages;
+}
 
-  if (payload.type === "user_message") {
-    if (!payload.message) return null;
-    return { role: "user", content: payload.message };
-  }
+/** An agent spawned the session; a session the user forked is still theirs. */
+function isSpawnedCodexSession(session: CodexSessionMeta | undefined): boolean {
+  const source = session?.source;
+  return typeof source === "object" && source !== null && "subagent" in source;
+}
 
-  if (payload.type === "agent_message") {
-    if (!payload.message) return null;
-    return { role: "assistant", content: payload.message };
-  }
-
-  if (payload.type === "function_call") {
-    if (!payload.name) return null;
-    return { role: "assistant", content: `[Tool: ${payload.name}]` };
-  }
-
-  // function_call_output and other types are skipped
+function normalizeCodexRolloutLine(line: CodexRolloutLine): NormalizedMessage | null {
+  if (!line.payload) return null;
+  if (line.type === "event_msg") return normalizeCodexEvent(line.payload);
+  if (line.type === "response_item") return normalizeCodexToolCall(line.payload);
   return null;
+}
+
+function normalizeCodexEvent(payload: CodexPayload): NormalizedMessage | null {
+  switch (payload.type) {
+    case "item_completed":
+      return normalizeCodexItem(payload.item);
+    case "user_message":
+      return legacyCodexText("user", payload.message);
+    case "agent_message":
+      return legacyCodexText("assistant", payload.message);
+    default:
+      return null;
+  }
+}
+
+function legacyCodexText(
+  role: NormalizedMessage["role"],
+  message: unknown,
+): NormalizedMessage | null {
+  return typeof message === "string" && message.trim() ? { role, content: message } : null;
+}
+
+function normalizeCodexItem(item: CodexItem | undefined): NormalizedMessage | null {
+  if (item?.type === "UserMessage") return codexText("user", item.content, "text");
+  if (item?.type === "AgentMessage") return codexText("assistant", item.content, "Text");
+  return null;
+}
+
+function normalizeCodexToolCall(payload: CodexPayload): NormalizedMessage | null {
+  const isToolCall = payload.type === "function_call" || payload.type === "custom_tool_call";
+  return isToolCall && payload.name
+    ? { role: "assistant", content: `[Tool: ${payload.name}]` }
+    : null;
+}
+
+function codexText(
+  role: NormalizedMessage["role"],
+  content: CodexContentBlock[] | undefined,
+  textBlockType: string,
+): NormalizedMessage | null {
+  if (!Array.isArray(content)) return null;
+  const text = content
+    .filter((block) => block?.type === textBlockType && typeof block.text === "string")
+    .map((block) => block.text)
+    .join("\n");
+  return text.trim() ? { role, content: text } : null;
 }
 
 // --- opencode Export JSON Parser ---
 
+// Arrays cross a JSON boundary, so any element may be malformed.
 interface OpencodeExport {
-  messages?: OpencodeMessage[];
+  messages?: (OpencodeMessage | null)[];
 }
 
 interface OpencodeMessage {
   info?: { role?: string };
-  parts?: OpencodePart[];
+  parts?: (OpencodePart | null)[];
 }
 
 interface OpencodePart {
@@ -258,18 +352,18 @@ export function parseOpencodeTranscript(exportJson: string): NormalizedMessage[]
   return messages;
 }
 
-function normalizeOpencodeMessage(msg: OpencodeMessage): NormalizedMessage | null {
-  const role = msg.info?.role;
+function normalizeOpencodeMessage(msg: OpencodeMessage | null): NormalizedMessage | null {
+  const role = msg?.info?.role;
   if (role !== "user" && role !== "assistant") return null;
-  if (!Array.isArray(msg.parts)) return null;
+  if (!Array.isArray(msg?.parts)) return null;
 
   const textParts: string[] = [];
   const toolParts: string[] = [];
 
   for (const part of msg.parts) {
-    if (part.type === "text" && part.text) {
+    if (part?.type === "text" && part.text) {
       textParts.push(part.text);
-    } else if (part.type === "tool" && part.tool) {
+    } else if (part?.type === "tool" && part.tool) {
       toolParts.push(`[Tool: ${part.tool}]`);
     }
     // step-start, step-finish are intentionally skipped
@@ -310,17 +404,7 @@ export function parsePiTranscript(jsonlContent: string): NormalizedMessage[] {
 
   const messages: NormalizedMessage[] = [];
 
-  for (const line of jsonlContent.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(trimmed);
-    } catch {
-      continue;
-    }
-
+  for (const parsed of jsonLines<unknown>(jsonlContent)) {
     const message = normalizePiLine(parsed);
     if (message) messages.push(message);
   }
@@ -398,53 +482,70 @@ function piContentToText(content: PiContentBlock[] | string | undefined): string
   return parts.join("\n");
 }
 
-// --- Truncation ---
+// --- Excerpting ---
+
+/** Longest message kept, its truncation marker included. */
+export const MAX_MESSAGE_CHARS = 20_000;
+
+/** Room kept for a truncation marker or a gap note. */
+const NOTE_CHARS = 64;
+
+/** A run of messages left out of an excerpt. */
+export interface OmittedMessages {
+  readonly omitted: number;
+}
+
+/** The transcript sent for summarization: its messages in order, with gaps where some were left out. */
+export interface TranscriptExcerpt {
+  readonly entries: readonly (NormalizedMessage | OmittedMessages)[];
+}
 
 /**
- * Truncate a transcript to fit within a character limit.
+ * Fit a transcript within a character budget for summarization.
  *
- * Keeps the most recent messages (tail). When truncated, prepends a note
- * indicating how many messages were dropped.
- *
- * Returns all messages unchanged if total character count is within the limit.
- * Returns empty array for empty input.
- * Always includes at least the last message (even if it exceeds the limit).
+ * Messages longer than MAX_MESSAGE_CHARS are cut. When the transcript is still
+ * too long, the excerpt keeps the first human turn (what the session was for)
+ * and the most recent messages that fit, noting each gap. The most recent
+ * message is always kept.
  */
-export function truncateTranscript(
+export function excerptTranscript(
   messages: NormalizedMessage[],
   maxChars: number,
-): NormalizedMessage[] {
-  if (messages.length === 0) return [];
+): TranscriptExcerpt {
+  const capped = messages.map(capMessage);
+  if (totalChars(capped) <= maxChars) return { entries: capped };
 
-  const totalChars = messages.reduce((sum, m) => sum + m.content.length, 0);
-  if (totalChars <= maxChars) return messages;
+  // The first human turn says what the session was for; without one, only recent messages remain.
+  const first = capped.findIndex(isHumanTurn);
+  const opening = first === -1 ? [] : capped.slice(first, first + 1);
+  const rest = first === -1 ? capped : capped.slice(first + 1);
 
-  // Walk backwards, accumulating messages until we exceed the limit
-  const kept: NormalizedMessage[] = [];
-  let charCount = 0;
-
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const msg = messages[i];
-    if (!msg) continue;
-    const newTotal = charCount + msg.content.length;
-
-    // Always include at least the last message
-    if (kept.length === 0 || newTotal <= maxChars) {
-      kept.unshift(msg);
-      charCount = newTotal;
-    } else {
-      break;
-    }
+  const recent: NormalizedMessage[] = [];
+  let budget = maxChars - totalChars(opening) - 2 * NOTE_CHARS;
+  for (const message of [...rest].reverse()) {
+    if (recent.length > 0 && message.content.length > budget) break;
+    recent.unshift(message);
+    budget -= message.content.length;
   }
 
-  // Prepend truncation note if we dropped any messages
-  if (kept.length < messages.length) {
-    const note: NormalizedMessage = {
-      role: "user",
-      content: `[Transcript truncated — showing last ${kept.length} of ${messages.length} messages]`,
-    };
-    kept.unshift(note);
-  }
+  const entries: (NormalizedMessage | OmittedMessages)[] = [];
+  if (first > 0) entries.push({ omitted: first });
+  entries.push(...opening);
+  if (rest.length > recent.length) entries.push({ omitted: rest.length - recent.length });
+  entries.push(...recent);
+  return { entries };
+}
 
-  return kept;
+function capMessage(message: NormalizedMessage): NormalizedMessage {
+  if (message.content.length <= MAX_MESSAGE_CHARS) return message;
+  const kept = MAX_MESSAGE_CHARS - NOTE_CHARS;
+  const excess = message.content.length - kept;
+  return {
+    ...message,
+    content: `${message.content.slice(0, kept)}\n[… ${excess} more characters omitted]`,
+  };
+}
+
+function totalChars(messages: readonly NormalizedMessage[]): number {
+  return messages.reduce((sum, message) => sum + message.content.length, 0);
 }

@@ -81,7 +81,19 @@ describe("claudeInference", () => {
       success: false,
       provider: "claude-cli",
       error: "Claude CLI error: OAuth token unavailable to hook child",
+      failure: { reason: "exit", exitCode: 1 },
     });
+  });
+
+  test("reports a run that hit its timeout as a timeout", async () => {
+    const result = await claudeInference.run(
+      { userPrompt: "summarize this", timeout: 10 },
+      {
+        processRunner: async () => ({ exitCode: 143, stdout: "", stderr: "", timedOut: true }),
+      },
+    );
+
+    expect(result).toMatchObject({ success: false, failure: { reason: "timeout" } });
   });
 
   test("bridges Shaka's hook-scoped Claude token into the child Claude CLI env", async () => {

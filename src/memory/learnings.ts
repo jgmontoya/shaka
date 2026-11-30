@@ -25,6 +25,7 @@ import {
   validateLearningScope,
 } from "./learning-scope";
 import { type DirectoryLockOptions, withDirectoryLock } from "./lock";
+import { markdownSections } from "./markdown-sections";
 import { arePathsRelated, hashSessionId } from "./utils";
 
 export type { Exposure, PromotionEvidence, PromotionReason } from "./learning-scope";
@@ -879,22 +880,12 @@ type LearningsSectionResult =
   | Extract<ExtractedLearningsResult, { readonly status: "missing" | "malformed" }>;
 
 function extractLearningsSection(raw: string): LearningsSectionResult {
-  const headings = [...raw.matchAll(/^## Learnings[ \t]*$/gm)];
-  if (headings.length === 0) return { status: "missing" };
-  if (headings.length !== 1) {
+  const [section, ...others] = markdownSections(raw).filter(({ name }) => name === "learnings");
+  if (!section) return { status: "missing" };
+  if (others.length > 0) {
     return { status: "malformed", issues: ["Expected exactly one Learnings section."] };
   }
-
-  const heading = headings[0];
-  if (!heading || heading.index === undefined) {
-    return { status: "malformed", issues: ["Learnings section position is unavailable."] };
-  }
-  const remainder = raw.slice(heading.index + heading[0].length);
-  const nextSectionOffset = remainder.search(/^##(?!#)(?:[ \t]+.*)?$/m);
-  return {
-    status: "found",
-    section: (nextSectionOffset === -1 ? remainder : remainder.slice(0, nextSectionOffset)).trim(),
-  };
+  return { status: "found", section: section.content.trim() };
 }
 
 type ParsedDraft =

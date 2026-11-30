@@ -12,9 +12,9 @@ import {
 } from "../../../src/memory/storage";
 import { buildSummarizationPrompt, parseSummaryOutput } from "../../../src/memory/summarize";
 import {
+  excerptTranscript,
   parseClaudeCodeTranscript,
   parseOpencodeTranscript,
-  truncateTranscript,
 } from "../../../src/memory/transcript";
 import { testCwd, testCwds } from "../../helpers/memory-path";
 import {
@@ -51,10 +51,10 @@ describe("Memory pipeline", () => {
 
     test("composes full cycle from transcript to searchable summary", async () => {
       const messages = parseClaudeCodeTranscript(CLAUDE_JSONL);
-      const truncated = truncateTranscript(messages, 100_000);
-      expect(truncated).toEqual(messages);
+      const excerpt = excerptTranscript(messages, 100_000);
+      expect(excerpt).toEqual({ entries: messages });
 
-      const prompt = buildSummarizationPrompt(truncated, CLAUDE_METADATA);
+      const prompt = buildSummarizationPrompt(excerpt, CLAUDE_METADATA);
       expect(prompt).toContain("rate limiting");
       expect(prompt).toContain("/projects/api-server");
 
@@ -95,10 +95,10 @@ describe("Memory pipeline", () => {
 
     test("composes full cycle from transcript to searchable summary", async () => {
       const messages = parseOpencodeTranscript(OPENCODE_EXPORT);
-      const truncated = truncateTranscript(messages, 100_000);
-      expect(truncated).toEqual(messages);
+      const excerpt = excerptTranscript(messages, 100_000);
+      expect(excerpt).toEqual({ entries: messages });
 
-      const prompt = buildSummarizationPrompt(truncated, OPENCODE_METADATA);
+      const prompt = buildSummarizationPrompt(excerpt, OPENCODE_METADATA);
       expect(prompt).toContain("CSS grid");
       expect(prompt).toContain("/projects/dashboard");
 
@@ -379,17 +379,18 @@ BODY: Use Bun.file() for all file I/O and bun:test for testing. These are Bun-na
     });
   });
 
-  describe("truncation", () => {
-    test("truncated transcript produces valid prompt", () => {
+  describe("excerpting", () => {
+    test("an over-budget transcript keeps its opening request and notes the omission", () => {
       const messages = parseClaudeCodeTranscript(CLAUDE_JSONL);
-      const truncated = truncateTranscript(messages, 200);
+      const excerpt = excerptTranscript(messages, 200);
 
-      expect(truncated.length).toBeLessThan(messages.length);
-      expect(truncated[0]?.content).toContain("truncated");
+      const gap = excerpt.entries.find((entry) => "omitted" in entry);
+      expect(excerpt.entries[0]).toEqual(messages[0]);
+      expect(gap).toBeDefined();
 
-      const prompt = buildSummarizationPrompt(truncated, CLAUDE_METADATA);
+      const prompt = buildSummarizationPrompt(excerpt, CLAUDE_METADATA);
       expect(prompt).toContain("<transcript>");
-      expect(prompt).toContain("truncated");
+      expect(prompt).toContain("messages omitted]");
     });
   });
 

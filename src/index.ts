@@ -48,19 +48,36 @@ export { type HookEvent, HOOK_EVENTS } from "./providers/hook-discovery";
 
 export {
   type NormalizedMessage,
+  type SessionTranscript,
   parseClaudeCodeTranscript,
   parseCodexTranscript,
   parseOpencodeTranscript,
   parsePiTranscript,
-  truncateTranscript,
+  readCodexTranscript,
+  transcriptSkipReason,
+  type TranscriptExcerpt,
+  excerptTranscript,
 } from "./memory/transcript";
+
+export {
+  type CaptureOrigin,
+  type CaptureRecord,
+  type CaptureResult,
+  type CaptureSkipReason,
+  type DownstreamStage,
+  type MemoryEvent,
+  appendMemoryEvent,
+} from "./memory/events";
 
 export {
   type SessionMetadata,
   type SessionSummary,
   type KnowledgeFragment,
   buildSummarizationPrompt,
+  parseGeneratedLearnings,
+  parseGeneratedSummary,
   parseSummaryOutput,
+  unwrapFencedOutput,
   parseExtractedKnowledge,
 } from "./memory/summarize";
 

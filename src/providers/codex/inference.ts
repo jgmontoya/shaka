@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseResponse } from "../inference-response";
+import { cliFailure, parseResponse } from "../inference-response";
 import type { ProviderInference } from "../types";
 
 function formatCliFailure(result: { stdout: string; stderr: string }): string {
@@ -39,11 +39,7 @@ export const codexInference = {
       });
 
       if (result.exitCode !== 0) {
-        return {
-          success: false,
-          error: `Codex CLI error: ${formatCliFailure(result)}`,
-          provider: "codex-cli",
-        };
+        return cliFailure(result, `Codex CLI error: ${formatCliFailure(result)}`, "codex-cli");
       }
 
       const outputFile = Bun.file(tmpOutput);
@@ -52,6 +48,7 @@ export const codexInference = {
           success: false,
           error: "Codex CLI produced no output file",
           provider: "codex-cli",
+          failure: { reason: "no_output" },
         };
       }
       const text = await outputFile.text();

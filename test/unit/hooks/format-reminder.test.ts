@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { chmod, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -208,6 +208,117 @@ describe("format-reminder hook", () => {
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toBe("");
   });
+});
+
+describe("format-reminder classification outcomes", () => {
+  let home: string;
+
+  beforeEach(async () => {
+    home = await makeShakaHome("shaka-test-format-outcome-");
+  });
+
+  afterEach(async () => {
+    await rm(home, { recursive: true, force: true });
+  });
+
+  async function classifyEvents(): Promise<unknown[]> {
+    const eventsDir = join(home, "memory", "events");
+    const ledgers = await Array.fromAsync(new Bun.Glob("*.jsonl").scan(eventsDir));
+    const text = (
+      await Promise.all(ledgers.map((name) => Bun.file(join(eventsDir, name)).text()))
+    ).join("");
+    return text
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+  }
+
+  test.skipIf(process.platform === "win32")("records a classification the model made", async () => {
+    await runHook(promptInput("tweak the padding"), home, {
+      classification: JSON.stringify({ depth: "ITERATION", capabilities: [], thinking: [] }),
+    });
+
+    expect(await classifyEvents()).toEqual([
+      expect.objectContaining({
+        operation: "classify",
+        outcome: "ok",
+        attempts: [expect.objectContaining({ provider: "claude", ok: true })],
+      }),
+    ]);
+  });
+
+  test("records which session the classification belongs to", async () => {
+    await runHook(
+      JSON.stringify({ prompt: "hello", session_id: "s-1", cwd: "/work/project" }),
+      home,
+    );
+
+    expect(await classifyEvents()).toEqual([
+      expect.objectContaining({ operation: "classify", sessionId: "s-1", cwd: "/work/project" }),
+    ]);
+  });
+
+  test("records the fallback when no inference provider answers", async () => {
+    await runHook(promptInput("hello"), home);
+
+    expect(await classifyEvents()).toEqual([
+      expect.objectContaining({ operation: "classify", outcome: "fallback_used", attempts: [] }),
+    ]);
+  });
+
+  test.skipIf(process.platform === "win32")(
+    "records the fallback when the model's reply is not JSON",
+    async () => {
+      await runHook(promptInput("hello"), home, { classification: "Sure! FULL depth." });
+
+      expect(await classifyEvents()).toEqual([
+        expect.objectContaining({ operation: "classify", outcome: "fallback_used" }),
+      ]);
+    },
+  );
+
+  test.skipIf(process.platform === "win32")("never records the prompt", async () => {
+    const secret = "sk-sentinel-0d1e2f";
+
+    await runHook(promptInput(`rotate the key ${secret}`), home, {
+      classification: JSON.stringify({ depth: "ITERATION", capabilities: [], thinking: [] }),
+    });
+
+    expect(JSON.stringify(await classifyEvents())).not.toContain(secret);
+  });
+
+  test("prints the same reminder when the ledger cannot be written", async () => {
+    const recorded = await runHook(promptInput("hello"), home);
+    expect(recorded.stdout).not.toBe("");
+    const blockedHome = await makeShakaHome("shaka-test-format-blocked-");
+    try {
+      // A file where the ledger directory belongs makes every append fail.
+      await Bun.write(join(blockedHome, "memory", "events"), "");
+
+      const blocked = await runHook(promptInput("hello"), blockedHome);
+
+      expect(blocked.stderr).toContain("failed to record the prompt classification outcome");
+      expect({ exitCode: blocked.exitCode, stdout: blocked.stdout }).toEqual({
+        exitCode: recorded.exitCode,
+        stdout: recorded.stdout,
+      });
+    } finally {
+      await rm(blockedHome, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(process.platform === "win32")(
+    "records the fallback when the model returns an unusable depth",
+    async () => {
+      await runHook(promptInput("hello"), home, {
+        classification: JSON.stringify({ depth: "BANANAS", capabilities: [], thinking: [] }),
+      });
+
+      expect(await classifyEvents()).toEqual([
+        expect.objectContaining({ operation: "classify", outcome: "fallback_used" }),
+      ]);
+    },
+  );
 });
 
 describe("format-reminder skill override", () => {

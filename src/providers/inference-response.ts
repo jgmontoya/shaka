@@ -1,10 +1,20 @@
 import type { InferenceResult } from "../inference";
+import type { ProcessResult } from "../platform/process-runner";
 
 export function parseResponse(
   text: string,
   expectJson?: boolean,
   provider?: string,
 ): InferenceResult {
+  if (!text.trim()) {
+    return {
+      success: false,
+      error: `${provider ?? "Provider"} returned no output`,
+      provider,
+      failure: { reason: "no_output" },
+    };
+  }
+
   if (!expectJson) {
     return { success: true, text, provider };
   }
@@ -27,4 +37,20 @@ export function parseResponse(
   }
 
   return { success: true, text, provider };
+}
+
+/** A CLI run that exited non-zero, or was stopped at its timeout. */
+export function cliFailure(
+  result: ProcessResult,
+  error: string,
+  provider: string,
+): InferenceResult {
+  return {
+    success: false,
+    error,
+    provider,
+    failure: result.timedOut
+      ? { reason: "timeout" }
+      : { reason: "exit", exitCode: result.exitCode },
+  };
 }
