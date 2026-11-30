@@ -6,6 +6,30 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 
 ## [Unreleased]
 
+### Added
+
+- Memory records how each session capture and prompt classification ended, one JSON line per event in `memory/events/<YYYY-MM>.jsonl`. A capture is published, skipped with a reason, or failed at a named stage, and carries each inference provider's attempt and failure reason. Events never hold prompts, model output, stderr or credentials. The ledger keeps the current and two previous UTC months, and on POSIX its files are readable only by their owner.
+
+### Changed
+
+- Inference treats an empty reply as a failed attempt and tries the next provider. `InferenceResult` lists every attempt in `attempts`, so a failed primary provider stays visible after a fallback succeeds.
+- Session summaries are accepted without the frontmatter the hook supplies anyway, after a preamble, and with numbered headings. Headings inside code fences are content, so a quoted example can no longer remove stored text, supply knowledge or learnings, or retract a session's earlier learnings.
+- A reply without a usable Learnings section, and a rollup or maintenance step whose inference fails, are recorded as failed steps instead of a clean success.
+- Long transcripts keep the session's opening request along with its most recent messages.
+- Custom hooks build summarization prompts from `excerptTranscript(messages, maxChars)`: `buildSummarizationPrompt` now takes its result instead of a message array. `updateRollups` returns whether every step succeeded, and `runMaintenance` reports `failedSteps`.
+
+### Fixed
+
+- Codex sessions are captured again. The reader follows current rollouts, compressed `.jsonl.zst` ones included, and skips sessions another agent spawned or relayed; sessions you fork yourself are kept.
+- Claude messages sent with attachments count as user turns. Sessions without a human turn are skipped instead of summarized from their tool activity.
+- When `SHAKA_CLAUDE_CODE_OAUTH_TOKEN` is set, Shaka's Claude inference uses it even if the parent environment holds a stale `CLAUDE_CODE_OAUTH_TOKEN`.
+- Topic-page citation checks ignore headings and bullets inside code fences.
+- On Windows, the session-end hook no longer exits silently partway through its work.
+
+### Removed
+
+- `truncateTranscript` is no longer exported from the package root. Use `excerptTranscript`.
+
 ## [0.16.0] - 2026-11-29
 
 ### Changed
