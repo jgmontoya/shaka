@@ -3,13 +3,18 @@
  *
  * buildSummarizationPrompt — creates the extraction prompt for inference.
  * parseGeneratedSummary — parses a freshly generated response, with session metadata from the caller.
+ * parseGeneratedLearnings — reads the learnings from that same response.
  * parseSummaryOutput — parses a stored summary, whose frontmatter carries its metadata.
  *
  * None of them performs I/O. The inference call lives in the hook (Commit 6).
  */
 
 import { parse as parseYaml } from "yaml";
-import { buildExtractionPromptSection } from "./learnings";
+import {
+  type ExtractedLearningsResult,
+  buildExtractionPromptSection,
+  parseExtractedLearnings,
+} from "./learnings";
 import {
   headingTitle,
   markdownLines,
@@ -191,6 +196,15 @@ export function parseGeneratedSummary(
 
   const body = stripExtractedSections((title ? rest.join("\n") : report).trim());
   return { metadata, tags, title: title ?? titleFromSummary(summary), body };
+}
+
+/**
+ * Parse the learnings in a reply the session-end summarizer just generated,
+ * reading the same report as parseGeneratedSummary.
+ */
+export function parseGeneratedLearnings(raw: string): ExtractedLearningsResult {
+  const generated = generatedReport(raw);
+  return generated ? parseExtractedLearnings(generated.report) : { status: "missing" };
 }
 
 /**

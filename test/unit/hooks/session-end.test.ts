@@ -391,6 +391,24 @@ describe("session-end capture outcomes", () => {
     },
   );
 
+  test.skipIf(process.platform === "win32")(
+    "records a learnings failure when the reply has no Learnings section",
+    async () => {
+      const events = await workerEvents(
+        handoff({
+          session_id: "session-no-learnings",
+          transcript_path: await claudeTranscript("Fix the login bug."),
+          provider: "claude",
+        }),
+        { reply: "# Fix the login bug\n\n## Summary\nFixed the login bug." },
+      );
+
+      expect(events).toEqual([
+        expect.objectContaining({ outcome: "published", downstreamFailures: ["learnings"] }),
+      ]);
+    },
+  );
+
   test("records a session whose hook input gives a null transcript path as missing one", async () => {
     // Pi sends `transcript_path: null` for a session it never saved.
     expect(
@@ -505,6 +523,10 @@ describe("session-end capture outcomes", () => {
 describe("session-end learning rewrite", () => {
   let memoryDir: string;
 
+  /** A generated reply whose Learnings section holds `learnings`. */
+  const reply = (learnings: string) =>
+    `# Session\n\n## Summary\nDid the work.\n\n## Learnings\n\n${learnings}`;
+
   beforeEach(async () => {
     memoryDir = await mkdtemp(join(tmpdir(), "shaka-session-end-learning-"));
   });
@@ -528,7 +550,7 @@ describe("session-end learning rewrite", () => {
     const { extractAndWriteLearnings } = await import("../../../defaults/system/hooks/session-end");
 
     const committed = await extractAndWriteLearnings(
-      "## Learnings\n\nNone.",
+      reply("None."),
       {
         date: "2026-07-21",
         cwd: testCwd("/work/project"),
@@ -543,7 +565,7 @@ describe("session-end learning rewrite", () => {
     expect(await loadLearnings(memoryDir)).toEqual([]);
   });
 
-  test("malformed extraction preserves prior session contributions", async () => {
+  test("malformed extraction preserves prior session contributions and fails the step", async () => {
     const sessionId = "session-malformed";
     const existing = {
       category: "fact" as const,
@@ -558,13 +580,11 @@ describe("session-end learning rewrite", () => {
     for (const malformedHeading of ["###", "###(pattern) Missing space"]) {
       await writeLearnings(memoryDir, [existing]);
       const committed = await extractAndWriteLearnings(
-        `## Learnings
-
-### (fact) Valid-looking draft
+        reply(`### (fact) Valid-looking draft
 
 Body.
 
-${malformedHeading}`,
+${malformedHeading}`),
         {
           date: "2026-07-21",
           cwd: testCwd("/work/project"),
@@ -575,10 +595,45 @@ ${malformedHeading}`,
         true,
       );
 
-      expect(committed).toEqual({ maintenanceEligible: 0, failed: false });
+      expect(committed).toEqual({ maintenanceEligible: 0, failed: true });
       expect(await loadLearnings(memoryDir)).toEqual([existing]);
     }
   });
+
+  test.each([
+    ["has no Learnings section", "# Session\n\n## Summary\nDid the work."],
+    [
+      "quotes a Learnings section only in an example",
+      "# Session\n\n## Summary\nDid the work.\n\n## Example\n```markdown\n## Learnings\nNone.\n```",
+    ],
+  ])(
+    "a reply that %s preserves prior session contributions and fails the step",
+    async (_case, output) => {
+      const sessionId = "session-missing";
+      const existing = {
+        category: "fact" as const,
+        cwds: testCwds("/work/project"),
+        exposures: [{ date: "2026-07-20", sessionHash: hashSessionId(sessionId) }],
+        nonglobal: false,
+        title: "Preserved learning",
+        body: "Keep this result.",
+      };
+      await writeLearnings(memoryDir, [existing]);
+      const { extractAndWriteLearnings } = await import(
+        "../../../defaults/system/hooks/session-end"
+      );
+
+      const committed = await extractAndWriteLearnings(
+        output,
+        { date: "2026-07-21", cwd: testCwd("/work/project"), provider: "test", sessionId },
+        memoryDir,
+        true,
+      );
+
+      expect(committed).toEqual({ maintenanceEligible: 0, failed: true });
+      expect(await loadLearnings(memoryDir)).toEqual([existing]);
+    },
+  );
 
   test("readiness failure supplies no titles and disables the final learning write", async () => {
     await Bun.write(join(memoryDir, ".learning-scope-migration-v1.json"), "not-json");
@@ -595,8 +650,8 @@ ${malformedHeading}`,
   });
 
   test.each([
-    ["with learnings to write", "## Learnings\n\n### (fact) Something\n\nBody."],
-    ["even when the output has no Learnings section", "## Summary\n\nDone."],
+    ["with learnings to write", reply("### (fact) Something\n\nBody.")],
+    ["even when the output has no Learnings section", "# Session\n\n## Summary\n\nDone."],
   ])(
     "unusable learning storage is reported as a failed learnings step %s",
     async (_case, output) => {
@@ -649,11 +704,9 @@ Body.
     const { extractAndWriteLearnings } = await import("../../../defaults/system/hooks/session-end");
 
     const committed = await extractAndWriteLearnings(
-      `## Learnings
+      reply(`### (fact) Valid draft
 
-### (fact) Valid draft
-
-Body.`,
+Body.`),
       {
         date: "2026-02-30",
         cwd: "relative/project",
@@ -664,7 +717,7 @@ Body.`,
       true,
     );
 
-    expect(committed).toEqual({ maintenanceEligible: 0, failed: false });
+    expect(committed).toEqual({ maintenanceEligible: 0, failed: true });
     expect(await Bun.file(join(memoryDir, ".learning-scope-migration-v1.json")).exists()).toBe(
       false,
     );

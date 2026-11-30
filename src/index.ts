@@ -74,6 +74,7 @@ export {
   type SessionSummary,
   type KnowledgeFragment,
   buildSummarizationPrompt,
+  parseGeneratedLearnings,
   parseGeneratedSummary,
   parseSummaryOutput,
   unwrapFencedOutput,

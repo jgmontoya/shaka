@@ -5,6 +5,7 @@ import {
   type SessionSummary,
   buildSummarizationPrompt,
   parseExtractedKnowledge,
+  parseGeneratedLearnings,
   parseGeneratedSummary,
   parseSummaryOutput,
 } from "../../../src/memory/summarize";
@@ -484,6 +485,56 @@ describe("Summarize", () => {
       expect(parseGeneratedSummary(output, sampleMetadata)).toMatchObject({
         title: "Added a health check.",
         body: output,
+      });
+    });
+  });
+
+  describe("parseGeneratedLearnings", () => {
+    const reply = (learnings: string) =>
+      `# Fix login\n\n## Summary\nFixed the login bug.\n\n## Learnings\n\n${learnings}`;
+
+    test("reads the report's Learnings section", () => {
+      expect(parseGeneratedLearnings(reply("### (fact) Tokens expire\n\nAfter an hour."))).toEqual({
+        status: "valid",
+        entries: [{ category: "fact", title: "Tokens expire", body: "After an hour." }],
+      });
+    });
+
+    test("reads a reply wrapped in a fence", () => {
+      expect(parseGeneratedLearnings(`\`\`\`markdown\n${reply("None.")}\n\`\`\``)).toEqual({
+        status: "valid",
+        entries: [],
+      });
+    });
+
+    test("reads a numbered Learnings heading", () => {
+      const output = "## 1. Summary\nFixed the login bug.\n\n## 7. Learnings\n\nNone.";
+
+      expect(parseGeneratedLearnings(output)).toEqual({ status: "valid", entries: [] });
+    });
+
+    test("finds no Learnings section in one that is only quoted in an example", () => {
+      const output = [
+        "# Document the format",
+        "",
+        "## Summary",
+        "Documented the report layout.",
+        "",
+        "## Example",
+        "```markdown",
+        "## Learnings",
+        "None.",
+        "",
+        "## Knowledge",
+        "```",
+      ].join("\n");
+
+      expect(parseGeneratedLearnings(output)).toEqual({ status: "missing" });
+    });
+
+    test("finds no Learnings section in a reply that is not a report", () => {
+      expect(parseGeneratedLearnings("I can't do that.\n\n```\n## Learnings\nNone.\n```")).toEqual({
+        status: "missing",
       });
     });
   });

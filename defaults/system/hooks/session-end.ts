@@ -41,7 +41,7 @@ import {
   loadConfig,
   mutateLearnings,
   parseClaudeCodeTranscript,
-  parseExtractedLearnings,
+  parseGeneratedLearnings,
   parseGeneratedSummary,
   parseOpencodeTranscript,
   parsePiTranscript,
@@ -53,7 +53,6 @@ import {
   rewriteSessionLearnings,
   runMaintenance,
   transcriptSkipReason,
-  unwrapFencedOutput,
   updateRollups,
   validateSessionRewriteInput,
   writeSummary,
@@ -552,7 +551,7 @@ async function captureSession(
   // Extract and write learnings (fail-open: summary already written)
   t = performance.now();
   const learnings = await extractAndWriteLearnings(
-    unwrapFencedOutput(result.text),
+    result.text,
     metadata,
     memoryDir,
     learningPreparation.learningWriteAllowed,
@@ -617,11 +616,15 @@ export async function prepareLearningExtraction(
 export interface LearningsWriteResult {
   /** Committed appends, rewrites and reinforcements, which gate maintenance. */
   readonly maintenanceEligible: number;
-  /** True when storage was unusable or the rewrite threw; an empty extraction is not a failure. */
+  /**
+   * True when the reply's learnings could not be written: its Learnings
+   * section is missing or malformed, storage was unusable, or the rewrite
+   * threw. A section that says `None.` is not a failure.
+   */
   readonly failed: boolean;
 }
 
-const NO_LEARNINGS: LearningsWriteResult = { maintenanceEligible: 0, failed: false };
+const LEARNINGS_FAILED: LearningsWriteResult = { maintenanceEligible: 0, failed: true };
 
 /**
  * Parse and commit the session's complete learning rewrite without affecting summary success.
@@ -634,19 +637,19 @@ export async function extractAndWriteLearnings(
 ): Promise<LearningsWriteResult> {
   if (!learningWriteAllowed) {
     console.error("Learnings write disabled because storage readiness failed");
-    return { maintenanceEligible: 0, failed: true };
+    return LEARNINGS_FAILED;
   }
 
   try {
     const sessionHash = hashSessionId(metadata.sessionId);
-    const extracted = parseExtractedLearnings(rawOutput);
+    const extracted = parseGeneratedLearnings(rawOutput);
     if (extracted.status === "missing") {
       console.error("Learnings extraction missing; preserving prior session contributions");
-      return NO_LEARNINGS;
+      return LEARNINGS_FAILED;
     }
     if (extracted.status === "malformed") {
       console.error(`Learnings extraction malformed: ${extracted.issues.join(" ")}`);
-      return NO_LEARNINGS;
+      return LEARNINGS_FAILED;
     }
 
     const validation = validateSessionRewriteInput(extracted.entries, {
@@ -658,7 +661,7 @@ export async function extractAndWriteLearnings(
       console.error(
         `Learnings extraction malformed: ${validation.issues.map((issue) => issue.message).join(" ")}`,
       );
-      return NO_LEARNINGS;
+      return LEARNINGS_FAILED;
     }
 
     let committedCounts: SessionRewriteCounts | undefined;
@@ -688,7 +691,7 @@ export async function extractAndWriteLearnings(
     console.error(
       `Learnings extraction failed: ${err instanceof Error ? err.message : String(err)}`,
     );
-    return { maintenanceEligible: 0, failed: true };
+    return LEARNINGS_FAILED;
   }
 }
 
