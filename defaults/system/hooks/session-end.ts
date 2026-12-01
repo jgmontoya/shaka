@@ -33,13 +33,12 @@ import {
   type SessionSummary,
   type SessionTranscript,
   buildSummarizationPrompt,
-  captureOrigin,
   compileKnowledge,
   excerptTranscript,
   hashSessionId,
   inference,
   isSubagent,
-  launchSessionEndHook,
+  launchSessionEndWorker,
   loadConfig,
   mutateLearnings,
   parseClaudeCodeTranscript,
@@ -331,7 +330,20 @@ async function dispatch() {
     input.provider = process.argv[providerArgIdx + 1];
   }
 
-  await launchSessionEndHook(memoryDir, import.meta.path, input, captureOrigin(input));
+  await launchSessionEndWorker(memoryDir, import.meta.path, input, {
+    origin: captureOrigin(input),
+  });
+}
+
+function captureOrigin(input: SessionEndInput): CaptureOrigin {
+  const { provider } = input;
+  return {
+    date: input.capture_date ?? new Date().toISOString().slice(0, 10),
+    cwd: input.cwd ?? process.cwd(),
+    provider:
+      provider === "claude" || provider === "codex" || provider === "pi" ? provider : "opencode",
+    sessionId: input.session_id ?? "unknown",
+  };
 }
 
 // ─── Worker ─────────────────────────────────────────────────────────────────

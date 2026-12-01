@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm, symlink, utimes } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, rmdir, symlink, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Eta } from "eta";
@@ -192,6 +192,40 @@ if (import.meta.main) {
       provider: "codex",
       cwd: captureDir,
       worker_cwd: captureDir,
+    });
+  });
+
+  test("recovers a Codex capture after its worktree is removed", async () => {
+    const memoryDir = join(shakaHome, "memory");
+    await mkdir(memoryDir);
+    const removedWorktree = join(testDir, "removed-worktree");
+    await mkdir(removedWorktree);
+    await rmdir(removedWorktree);
+    const transcript = join(projectDir, "rollout.jsonl");
+    await Bun.write(transcript, "");
+    const sessionId = "removed-worktree-session";
+    const markerPath = join(memoryDir, `.codex-pending-${sessionId}.json`);
+    const staleAt = new Date(Date.now() - 48 * 60 * 60 * 1000);
+    await Bun.write(
+      markerPath,
+      JSON.stringify({ session_id: sessionId, transcript_path: transcript, cwd: removedWorktree }),
+    );
+    await utimes(markerPath, staleAt, staleAt);
+
+    const worker = await recoverWorker();
+    expect(await worker?.exited).toBe(0);
+    expect(await Bun.file(markerPath).exists()).toBe(false);
+    const eventsDir = join(memoryDir, "events");
+    const ledgers = await Array.fromAsync(new Bun.Glob("*.jsonl").scan(eventsDir));
+    expect(ledgers).toHaveLength(1);
+    expect(await Bun.file(join(eventsDir, ledgers[0]!)).json()).toMatchObject({
+      operation: "capture",
+      outcome: "skipped",
+      reason: "empty",
+      provider: "codex",
+      sessionId,
+      cwd: removedWorktree,
+      date: staleAt.toISOString().slice(0, 10),
     });
   });
 

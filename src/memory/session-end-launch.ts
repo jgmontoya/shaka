@@ -1,4 +1,4 @@
-import { closeSync, fchmodSync, fstatSync, openSync } from "node:fs";
+import { constants, closeSync, fchmodSync, fstatSync, openSync } from "node:fs";
 import { mkdir, stat, unlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { type CaptureOrigin, recordCapture } from "./events";
@@ -12,34 +12,58 @@ export interface SessionEndInput {
   capture_date?: string;
 }
 
-export function captureOrigin(input: SessionEndInput): CaptureOrigin {
-  const { provider } = input;
-  return {
-    date: input.capture_date ?? new Date().toISOString().slice(0, 10),
-    cwd: input.cwd ?? process.cwd(),
-    provider:
-      provider === "claude" || provider === "codex" || provider === "pi" ? provider : "opencode",
-    sessionId: input.session_id ?? "unknown",
-  };
+interface SessionEndLaunchOptions {
+  origin?: CaptureOrigin;
+  workerCwd?: string;
 }
 
-function spawnWorker(hookPath: string, handoff: string, memoryDir: string, cwd?: string) {
+async function isMissingDirectory(path: string): Promise<boolean> {
+  try {
+    return !(await stat(path)).isDirectory();
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    return code === "ENOENT" || code === "ENOTDIR";
+  }
+}
+
+async function spawnWorker(
+  hookPath: string,
+  handoff: string,
+  memoryDir: string,
+  workerCwd?: string,
+) {
   const logPath = join(memoryDir, ".session-end-worker.log");
-  const stderr = openSync(logPath, "a", 0o600);
+  // On POSIX a FIFO can block at open, before the descriptor can be checked.
+  const flags =
+    process.platform === "win32"
+      ? "a"
+      : constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | constants.O_NONBLOCK;
+  const stderr = openSync(logPath, flags, 0o600);
   try {
     const log = fstatSync(stderr);
     if (!log.isFile()) throw new Error(`Worker log is not a regular file: ${logPath}`);
     if (process.platform !== "win32" && (log.mode & 0o777) !== 0o600) {
       fchmodSync(stderr, 0o600);
     }
-    const worker = Bun.spawn([process.execPath, hookPath, "--worker", handoff], {
-      cwd,
-      env: { ...process.env, SHAKA_HOME: dirname(memoryDir) },
-      detached: true,
-      stdin: "ignore",
-      stdout: "ignore",
-      stderr,
-    });
+    const shakaHome = dirname(memoryDir);
+    const spawn = (cwd?: string) =>
+      Bun.spawn([process.execPath, hookPath, "--worker", handoff], {
+        cwd,
+        env: { ...process.env, SHAKA_HOME: shakaHome },
+        detached: true,
+        stdin: "ignore",
+        stdout: "ignore",
+        stderr,
+      });
+
+    let worker: Bun.Subprocess;
+    try {
+      worker = spawn(workerCwd);
+    } catch (error) {
+      if (workerCwd === undefined || !(await isMissingDirectory(workerCwd))) throw error;
+      // The recorded project can be gone while its transcript is still readable.
+      worker = spawn(shakaHome);
+    }
     worker.unref();
     return worker;
   } finally {
@@ -52,12 +76,11 @@ function spawnWorker(hookPath: string, handoff: string, memoryDir: string, cwd?:
 }
 
 /** Return the detached worker, which owns the handoff file after launch. */
-export async function launchSessionEndHook(
+export async function launchSessionEndWorker(
   memoryDir: string,
   hookPath: string,
   input: SessionEndInput,
-  origin?: CaptureOrigin,
-  cwd?: string,
+  { origin, workerCwd }: SessionEndLaunchOptions = {},
 ): Promise<Bun.Subprocess | undefined> {
   const handoff = join(memoryDir, `.session-end-input-${crypto.randomUUID()}.json`);
   try {
@@ -65,7 +88,7 @@ export async function launchSessionEndHook(
       throw new Error(`Hook is not a regular file: ${hookPath}`);
     await mkdir(memoryDir, { recursive: true });
     await Bun.write(handoff, JSON.stringify(input));
-    return spawnWorker(hookPath, handoff, memoryDir, cwd);
+    return await spawnWorker(hookPath, handoff, memoryDir, workerCwd);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error(`Failed to launch session-end worker for ${basename(hookPath)}: ${message}`);

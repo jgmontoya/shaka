@@ -130,7 +130,7 @@ async function loadRollingSummaries(shakaHome: string): Promise<string> {
   }
 }
 
-/** Clean up stale session-end temp files (from crashed workers). */
+/** Discard abandoned worker handoffs. They have no completion state to replay. */
 async function cleanupStaleSessionEndInputs(memoryDir: string, oneHourAgo: number): Promise<void> {
   try {
     const glob = new Bun.Glob(".session-end-input-*.json");

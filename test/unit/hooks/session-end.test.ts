@@ -462,10 +462,18 @@ describe("session-end capture outcomes", () => {
     ]);
   });
 
-  test("records a failed launch and removes its handoff when the worker cannot start", async () => {
+  const unusableLogTypes = process.platform === "win32" ? ["directory"] : ["directory", "FIFO"];
+
+  test.each(unusableLogTypes)("fails launch when the worker log is a %s", async (type) => {
     const memoryDir = join(shakaHome, "memory");
-    // A directory where the worker log belongs stops the worker from starting.
-    await mkdir(join(memoryDir, ".session-end-worker.log"), { recursive: true });
+    const logPath = join(memoryDir, ".session-end-worker.log");
+    await mkdir(memoryDir);
+    if (type === "FIFO") {
+      const fifo = Bun.spawnSync(["mkfifo", logPath]);
+      expect(fifo.exitCode, fifo.stderr.toString()).toBe(0);
+    } else {
+      await mkdir(logPath);
+    }
 
     const hook = Bun.spawn(
       [process.execPath, "defaults/system/hooks/session-end.ts", "--provider", "codex"],
@@ -483,6 +491,8 @@ describe("session-end capture outcomes", () => {
         ]),
         stdout: "ignore",
         stderr: "ignore",
+        timeout: 2_000,
+        killSignal: "SIGKILL",
       },
     );
     expect(await hook.exited).toBe(0);

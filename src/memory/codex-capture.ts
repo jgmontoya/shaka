@@ -1,8 +1,9 @@
 import { mkdir, stat, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import type { CaptureOrigin } from "./events";
 import { replaceFileAtomically } from "./learning-file";
 import { withDirectoryLock } from "./lock";
-import { type SessionEndInput, captureOrigin, launchSessionEndHook } from "./session-end-launch";
+import { type SessionEndInput, launchSessionEndWorker } from "./session-end-launch";
 
 interface CodexMarker {
   session_id: string;
@@ -111,14 +112,20 @@ export async function dispatchCodexMarker(
     }
 
     const timestamp = marker.timestamp ?? stats.mtimeMs;
+    const origin: CaptureOrigin = {
+      sessionId: marker.session_id,
+      cwd: marker.cwd ?? process.cwd(),
+      provider: "codex",
+      date: new Date(timestamp).toISOString().slice(0, 10),
+    };
     const input: SessionEndInput = {
-      session_id: marker.session_id,
+      session_id: origin.sessionId,
       transcript_path: marker.transcript_path,
       cwd: marker.cwd,
-      provider: "codex",
-      capture_date: new Date(timestamp).toISOString().slice(0, 10),
+      provider: origin.provider,
+      capture_date: origin.date,
     };
-    const { retry, workers } = await launchCodexHooks(dirname(path), hooks, input);
+    const { retry, workers } = await launchCodexHooks(dirname(path), hooks, input, origin);
     if (retry) {
       // Update mtime for the retry delay while retaining the original capture date.
       await replaceFileAtomically(
@@ -126,6 +133,7 @@ export async function dispatchCodexMarker(
         JSON.stringify({ ...marker, timestamp, generation: crypto.randomUUID() }),
       );
     } else {
+      // Spawn hands the input to the worker. Recovery only retries launch failures.
       await removeMarker(path);
     }
     return workers;
@@ -140,18 +148,16 @@ async function launchCodexHooks(
   memoryDir: string,
   hooks: readonly CodexCaptureHook[],
   input: SessionEndInput,
+  origin: CaptureOrigin,
 ) {
   const workers: Bun.Subprocess[] = [];
   let retry = false;
   for (const hook of hooks) {
     const capture = hook.filename === "session-end.ts";
-    const worker = await launchSessionEndHook(
-      memoryDir,
-      hook.path,
-      input,
-      capture ? captureOrigin(input) : undefined,
-      input.cwd,
-    );
+    const worker = await launchSessionEndWorker(memoryDir, hook.path, input, {
+      origin: capture ? origin : undefined,
+      workerCwd: input.cwd,
+    });
     if (worker) workers.push(worker);
     else if (capture) retry = true;
   }

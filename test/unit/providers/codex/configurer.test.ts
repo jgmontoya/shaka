@@ -1305,7 +1305,7 @@ if (import.meta.main) {
       expect(status.installedSkills.ok).toBe(true);
     });
 
-    test("reports the missing runtime of a registered Stop hook", async () => {
+    test("reports a missing Stop runtime and lets Codex continue", async () => {
       await Bun.write(
         join(testShakaHome, "system", "hooks", "session-end.ts"),
         'export const TRIGGER = ["session.end"] as const;',
@@ -1318,6 +1318,20 @@ if (import.meta.main) {
         ok: false,
         issue: "shaka-capture-runtime.js not found",
       });
+
+      const stop = Bun.spawn([process.execPath, join(testCodexHome, "shaka-session-debounce.ts")], {
+        stdin: new Blob([JSON.stringify({ session_id: "missing-runtime" })]),
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [exit, stdout, stderr] = await Promise.all([
+        stop.exited,
+        stop.stdout.text(),
+        stop.stderr.text(),
+      ]);
+      expect(exit, stderr).toBe(0);
+      expect(JSON.parse(stdout)).toEqual({ continue: true });
+      expect(stderr).toContain("Failed to schedule Codex capture");
     });
   });
 

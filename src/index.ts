@@ -69,11 +69,7 @@ export {
   appendMemoryEvent,
   recordCapture,
 } from "./memory/events";
-export {
-  type SessionEndInput,
-  captureOrigin,
-  launchSessionEndHook,
-} from "./memory/session-end-launch";
+export { type SessionEndInput, launchSessionEndWorker } from "./memory/session-end-launch";
 export { dispatchCodexMarker } from "./memory/codex-capture";
 
 export {
