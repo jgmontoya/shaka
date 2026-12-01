@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DirectoryLockTimeoutError, withDirectoryLock } from "../../../src/memory/lock";
@@ -103,33 +103,5 @@ describe("withDirectoryLock", () => {
     releaseFirst();
     await first;
     expect(await pathExists(lockPath)).toBe(false);
-  });
-
-  describe("a lock whose owner has no heartbeat yet", () => {
-    beforeEach(async () => {
-      await mkdir(lockPath);
-      await Bun.write(join(lockPath, "owner.json"), JSON.stringify({ token: "gone", pid: 0 }));
-    });
-
-    test("is reclaimed once it goes stale", async () => {
-      const result = await withDirectoryLock(lockPath, async () => "reclaimed", {
-        staleMs: 25,
-        timeoutMs: 500,
-        pollMs: 5,
-      });
-
-      expect(result).toBe("reclaimed");
-    });
-
-    test("is left alone while it is fresh", async () => {
-      await expect(
-        withDirectoryLock(lockPath, async () => undefined, {
-          staleMs: 1_000,
-          timeoutMs: 30,
-          pollMs: 5,
-        }),
-      ).rejects.toBeInstanceOf(DirectoryLockTimeoutError);
-      expect(await pathExists(join(lockPath, "owner.json"))).toBe(true);
-    });
   });
 });

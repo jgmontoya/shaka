@@ -229,6 +229,39 @@ if (import.meta.main) {
     });
   });
 
+  test("uses the marker date when a stored timestamp is outside the capture date range", async () => {
+    const memoryDir = join(shakaHome, "memory");
+    await mkdir(memoryDir);
+    const transcript = join(projectDir, "rollout.jsonl");
+    await Bun.write(transcript, "");
+    const sessionId = "out-of-range-date";
+    const marker = join(memoryDir, `.codex-pending-${sessionId}.json`);
+    const staleAt = new Date(Date.now() - 48 * 60 * 60 * 1000);
+    await Bun.write(
+      marker,
+      JSON.stringify({
+        session_id: sessionId,
+        cwd: projectDir,
+        transcript_path: transcript,
+        timestamp: Date.UTC(10_000, 0, 1),
+      }),
+    );
+    await utimes(marker, staleAt, staleAt);
+
+    const worker = await recoverWorker();
+    expect(await worker?.exited).toBe(0);
+    const eventsDir = join(memoryDir, "events");
+    const ledgers = await Array.fromAsync(new Bun.Glob("*.jsonl").scan(eventsDir));
+    expect(ledgers).toHaveLength(1);
+    expect(await Bun.file(join(eventsDir, ledgers[0]!)).json()).toMatchObject({
+      operation: "capture",
+      outcome: "skipped",
+      reason: "empty",
+      sessionId,
+      date: staleAt.toISOString().slice(0, 10),
+    });
+  });
+
   test("budgets one stale capture per startup and keeps its original date", async () => {
     const memoryDir = join(shakaHome, "memory");
     await mkdir(memoryDir);

@@ -1,8 +1,9 @@
-import { mkdir, stat, unlink } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { stat, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { CodexCaptureLockTimeoutError, withCodexCaptureLock } from "./codex-capture-lock";
 import type { CaptureOrigin } from "./events";
 import { replaceFileAtomically } from "./learning-file";
-import { withDirectoryLock } from "./lock";
 import { type SessionEndInput, launchSessionEndWorker } from "./session-end-launch";
 
 interface CodexMarker {
@@ -11,6 +12,7 @@ interface CodexMarker {
   cwd?: string;
   timestamp?: number;
   generation?: string;
+  retryScheduled?: boolean;
 }
 
 export interface CodexCaptureHook {
@@ -25,14 +27,24 @@ function markerPath(memoryDir: string, sessionId: unknown): string | undefined {
   return join(memoryDir, `.codex-pending-${encodeURIComponent(sessionId.trim())}.json`);
 }
 
-function withMarkerLock<T>(path: string, operation: () => Promise<T>): Promise<T> {
-  return withDirectoryLock(`${path}.lock`, operation, { timeoutMs: 2_000 });
+function cancellationPath(memoryDir: string, marker: CodexMarker): string {
+  const key = createHash("sha256")
+    .update(marker.session_id)
+    .update("\0")
+    .update(markerGeneration(marker));
+  return join(memoryDir, `.codex-cancelled-${key.digest("hex")}`);
 }
 
-async function removeMarker(path: string): Promise<void> {
-  await unlink(path).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT") throw error;
-  });
+function ignoreMissing(error: NodeJS.ErrnoException): undefined {
+  if (error.code !== "ENOENT") throw error;
+}
+
+async function unlinkIfPresent(path: string): Promise<void> {
+  await unlink(path).catch(ignoreMissing);
+}
+
+function readMarkerText(path: string): Promise<string | undefined> {
+  return Bun.file(path).text().catch(ignoreMissing);
 }
 
 export async function queueCodexCapture(
@@ -53,20 +65,47 @@ export async function queueCodexCapture(
     timestamp: Date.now(),
     generation,
   };
-  await mkdir(memoryDir, { recursive: true });
-  await withMarkerLock(path, () => replaceFileAtomically(path, JSON.stringify(marker)));
+  await withCodexCaptureLock(path, async () => {
+    const previous = decodeMarker(await readMarkerText(path));
+    await replaceFileAtomically(path, JSON.stringify(marker));
+    if (previous) await unlinkIfPresent(cancellationPath(memoryDir, previous));
+  });
   return { path, generation };
 }
 
 export async function cancelCodexCapture(memoryDir: string, sessionId: unknown): Promise<void> {
   const path = markerPath(memoryDir, sessionId);
   if (!path) return;
-  await withMarkerLock(path, () => removeMarker(path)).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT") throw error;
-  });
+  const text = await readMarkerText(path);
+  if (text === undefined) return;
+  const marker = decodeMarker(text);
+  const cancellation = marker && cancellationPath(memoryDir, marker);
+  const matches = (current: string | undefined) => {
+    if (current === text) return true;
+    const pending = decodeMarker(current);
+    return pending && cancellation === cancellationPath(memoryDir, pending);
+  };
+
+  try {
+    await withCodexCaptureLock(
+      path,
+      async () => {
+        if (matches(await readMarkerText(path))) await unlinkIfPresent(path);
+        if (cancellation) await unlinkIfPresent(cancellation);
+      },
+      0,
+    );
+  } catch (error) {
+    if (!(error instanceof CodexCaptureLockTimeoutError)) throw error;
+    if (!cancellation) return;
+    // A receipt targets one Stop, including its retries, without waiting for launch I/O.
+    await Bun.write(cancellation, "");
+    if (!matches(await readMarkerText(path))) await unlinkIfPresent(cancellation);
+  }
 }
 
-function decodeMarker(text: string): CodexMarker | undefined {
+function decodeMarker(text: string | undefined): CodexMarker | undefined {
+  if (text === undefined) return;
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -82,6 +121,7 @@ function decodeMarker(text: string): CodexMarker | undefined {
     transcript_path:
       typeof fields.transcript_path === "string" ? fields.transcript_path : undefined,
     generation: typeof fields.generation === "string" ? fields.generation : undefined,
+    retryScheduled: fields.retryScheduled === true,
     timestamp:
       typeof fields.timestamp === "number" && Number.isFinite(new Date(fields.timestamp).getTime())
         ? fields.timestamp
@@ -95,23 +135,25 @@ export async function dispatchCodexMarker(
   eligibility: MarkerEligibility,
   hooks: readonly CodexCaptureHook[],
 ): Promise<Bun.Subprocess[] | undefined> {
-  return withMarkerLock(path, async () => {
-    const stats = await stat(path).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return undefined;
-      throw error;
-    });
+  const memoryDir = dirname(path);
+  return withCodexCaptureLock(path, async () => {
+    const stats = await stat(path).catch(ignoreMissing);
     if (!stats || ("before" in eligibility && stats.mtimeMs >= eligibility.before)) return;
 
-    const marker = decodeMarker(await Bun.file(path).text());
+    const marker = decodeMarker(await readMarkerText(path));
     if (!marker) {
-      await removeMarker(path);
+      await unlinkIfPresent(path);
       return;
     }
-    if ("generation" in eligibility && eligibility.generation !== markerGeneration(marker)) {
+    const cancellation = cancellationPath(memoryDir, marker);
+    if (await Bun.file(cancellation).exists()) {
+      await unlinkIfPresent(path);
+      await unlinkIfPresent(cancellation);
       return;
     }
+    if (!matchesGeneration(marker, eligibility)) return;
 
-    const timestamp = marker.timestamp ?? stats.mtimeMs;
+    const timestamp = captureTimestamp(marker.timestamp, stats.mtimeMs);
     const origin: CaptureOrigin = {
       sessionId: marker.session_id,
       cwd: marker.cwd ?? process.cwd(),
@@ -125,23 +167,42 @@ export async function dispatchCodexMarker(
       provider: origin.provider,
       capture_date: origin.date,
     };
-    const { retry, workers } = await launchCodexHooks(dirname(path), hooks, input, origin);
-    if (retry) {
-      // Update mtime for the retry delay while retaining the original capture date.
+    const { retry, workers } = await launchCodexHooks(memoryDir, hooks, input, origin);
+    if (retry && !(await Bun.file(cancellation).exists())) {
+      // Refresh the retry delay while keeping the Stop's identity and original date.
       await replaceFileAtomically(
         path,
-        JSON.stringify({ ...marker, timestamp, generation: crypto.randomUUID() }),
+        JSON.stringify({
+          ...marker,
+          timestamp,
+          generation: markerGeneration(marker),
+          retryScheduled: true,
+        }),
       );
     } else {
-      // Spawn hands the input to the worker. Recovery only retries launch failures.
-      await removeMarker(path);
+      // Spawn hands the input to the worker. Recovery only retries uncancelled launch failures.
+      await unlinkIfPresent(path);
+      await unlinkIfPresent(cancellation);
     }
     return workers;
   });
 }
 
+function captureTimestamp(stored: number | undefined, mtimeMs: number): number {
+  if (stored === undefined) return mtimeMs;
+  const year = new Date(stored).getUTCFullYear();
+  return year >= 0 && year <= 9999 ? stored : mtimeMs;
+}
+
 function markerGeneration(marker: CodexMarker): string {
   return marker.generation ?? String(marker.timestamp);
+}
+
+function matchesGeneration(marker: CodexMarker, eligibility: MarkerEligibility): boolean {
+  return (
+    "before" in eligibility ||
+    (!marker.retryScheduled && eligibility.generation === markerGeneration(marker))
+  );
 }
 
 async function launchCodexHooks(
