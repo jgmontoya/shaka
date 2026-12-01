@@ -301,6 +301,19 @@ describe("session-end capture outcomes", () => {
     ]);
   });
 
+  test("resolves a missing Codex rollout path to its compressed sibling", async () => {
+    const originalPath = join(shakaHome, "rollout.jsonl");
+    await Bun.write(`${originalPath}.zst`, Bun.zstdCompressSync(new Uint8Array()));
+
+    const events = await workerEvents(
+      handoff({ session_id: "session-old-path", transcript_path: originalPath, provider: "codex" }),
+    );
+
+    expect(events).toEqual([
+      expect.objectContaining({ provider: "codex", outcome: "skipped", reason: "empty" }),
+    ]);
+  });
+
   test.skipIf(process.platform === "win32")(
     "records a published capture once the summary is written",
     async () => {

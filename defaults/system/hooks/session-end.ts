@@ -140,7 +140,7 @@ async function loadTranscript(input: SessionEndInput): Promise<TranscriptLoad> {
         ownSession(parseClaudeCodeTranscript(content)),
       );
     case "codex":
-      return readTranscriptFile(input.transcript_path, readCodexTranscript);
+      return readTranscriptFile(input.transcript_path, readCodexTranscript, true);
     case "pi":
       return readTranscriptFile(input.transcript_path, (content) =>
         ownSession(parsePiTranscript(content)),
@@ -163,20 +163,37 @@ function ownSession(messages: NormalizedMessage[]): SessionTranscript {
 async function readTranscriptFile(
   transcriptPath: string | undefined,
   read: (content: string) => SessionTranscript,
+  findCompressedSibling = false,
 ): Promise<TranscriptLoad> {
   if (!transcriptPath) return { status: "missing_transcript" };
 
   let content: string;
   try {
-    const bytes = await Bun.file(transcriptPath).bytes();
+    const file = await readTranscriptBytes(transcriptPath, findCompressedSibling);
     // Codex compresses older rollouts to .jsonl.zst.
-    const plain = transcriptPath.endsWith(".zst") ? Bun.zstdDecompressSync(bytes) : bytes;
+    const plain = file.compressed ? Bun.zstdDecompressSync(file.bytes) : file.bytes;
     content = new TextDecoder().decode(plain);
   } catch {
     console.error(`Failed to read transcript: ${transcriptPath}`);
     return { status: "unreadable_transcript" };
   }
   return { status: "loaded", transcript: read(content) };
+}
+
+async function readTranscriptBytes(path: string, findCompressedSibling: boolean) {
+  const compressed = path.endsWith(".zst");
+  try {
+    return { bytes: await Bun.file(path).bytes(), compressed };
+  } catch (error) {
+    if (
+      !findCompressedSibling ||
+      compressed ||
+      (error as NodeJS.ErrnoException).code !== "ENOENT"
+    ) {
+      throw error;
+    }
+    return { bytes: await Bun.file(`${path}.zst`).bytes(), compressed: true };
+  }
 }
 
 async function loadOpencodeTranscript(sessionId: string | undefined): Promise<TranscriptLoad> {
