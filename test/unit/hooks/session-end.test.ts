@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeLearnings } from "../../../src/memory/learning-store";
@@ -42,19 +42,13 @@ describe("session-end hook", () => {
     expect(source).toContain("catch");
   });
 
-  test("source file implements fire-and-forget dispatch/worker pattern", async () => {
-    const source = await Bun.file("defaults/system/hooks/session-end.ts").text();
-    // Dispatch writes temp file and spawns detached worker
-    expect(source).toContain("--worker");
-    expect(source).toContain("proc.unref()");
-    // Worker reads temp file and deletes it
-    expect(source).toContain("unlink(tmpPath)");
-  });
-
-  test("successful dispatch runs the worker without writing console output", async () => {
+  test("successful dispatch appends worker diagnostics without writing console output", async () => {
     const shakaHome = await mkdtemp(join(tmpdir(), "shaka-session-end-dispatch-"));
     const transcriptPath = join(shakaHome, "empty-pi-transcript.jsonl");
-    const workerLogPath = join(shakaHome, "memory", ".session-end-worker.log");
+    const memoryDir = join(shakaHome, "memory");
+    const workerLogPath = join(memoryDir, ".session-end-worker.log");
+    const timingLogPath = join(memoryDir, ".timing-session-end.log");
+    const previousLog = "Previous worker finished.\n";
     const sessionId = "session-silent-dispatch";
     const env = {
       ...process.env,
@@ -68,6 +62,9 @@ describe("session-end hook", () => {
 
     try {
       await Bun.write(transcriptPath, "");
+      await mkdir(memoryDir);
+      await Bun.write(workerLogPath, previousLog);
+      if (process.platform !== "win32") await chmod(workerLogPath, 0o644);
       const proc = Bun.spawn(["bun", "defaults/system/hooks/session-end.ts"], {
         cwd: process.cwd(),
         env,
@@ -94,24 +91,24 @@ describe("session-end hook", () => {
       let workerLog = "";
       const workerDeadline = performance.now() + 10_000;
       while (performance.now() < workerDeadline) {
-        const file = Bun.file(workerLogPath);
-        if (await file.exists()) {
-          workerLog = await file.text();
-          if (workerLog.includes("Skipping summarization: empty")) break;
+        workerLog = await Bun.file(workerLogPath).text();
+        const timing = Bun.file(timingLogPath);
+        if ((await timing.exists()) && (await timing.text()).includes("Session-end worker total")) {
+          break;
         }
         await Bun.sleep(25);
       }
-      expect(workerLog).toContain(`Worker started: pi session ${sessionId}`);
+      expect(workerLog.startsWith(`${previousLog}Worker started: pi session ${sessionId}\n`)).toBe(
+        true,
+      );
       expect(workerLog).toContain("Skipping summarization: empty");
+      if (process.platform !== "win32") {
+        expect((await Bun.file(workerLogPath).stat()).mode & 0o777).toBe(0o600);
+      }
     } finally {
       await rm(shakaHome, { recursive: true, force: true });
     }
   }, 15_000);
-
-  test("SessionEndInput interface includes optional provider field", async () => {
-    const source = await Bun.file("defaults/system/hooks/session-end.ts").text();
-    expect(source).toContain("provider?: string");
-  });
 
   test("maintenance timing reports hierarchical generalization", async () => {
     const source = await Bun.file("defaults/system/hooks/session-end.ts").text();
@@ -340,6 +337,33 @@ describe("session-end capture outcomes", () => {
   );
 
   test.skipIf(process.platform === "win32")(
+    "publishes a recovered summary under its capture date without changing the current rollup",
+    async () => {
+      const date = "2025-01-15";
+      const cwd = testCwd("/work/project");
+      const events = await workerEvents(
+        handoff({
+          session_id: "session-old-date",
+          transcript_path: await claudeTranscript("Fix the login bug."),
+          provider: "claude",
+          cwd,
+          capture_date: date,
+        }),
+        { reply: LOGIN_FIX_SUMMARY },
+      );
+
+      expect(events).toEqual([expect.objectContaining({ outcome: "published", date })]);
+      const summaries = new Bun.Glob(`${date}-*.md`);
+      expect(
+        await Array.fromAsync(summaries.scan(join(shakaHome, "memory", "sessions"))),
+      ).toHaveLength(1);
+      await expect(stat(join(shakaHome, "memory", "rollups"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    },
+  );
+
+  test.skipIf(process.platform === "win32")(
     "never records what the user or the model said",
     async () => {
       const secret = "sk-sentinel-0d1e2f";
@@ -471,7 +495,8 @@ describe("session-end capture outcomes", () => {
         stage: "launch",
       }),
     ]);
-    expect(await Array.fromAsync(new Bun.Glob(".session-end-input-*").scan(memoryDir))).toEqual([]);
+    const handoffs = new Bun.Glob(".session-end-input-*");
+    expect(await Array.fromAsync(handoffs.scan({ cwd: memoryDir, dot: true }))).toEqual([]);
   });
 
   test("records a failed capture when no inference provider answers", async () => {

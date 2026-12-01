@@ -5,9 +5,11 @@
  * Outputs additionalContext for the session.
  */
 
-import { mkdir, unlink } from "node:fs/promises";
+import { unlink } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  discoverAllHooks,
+  dispatchCodexMarker,
   getAssistantName,
   getPrincipalName,
   isSubagent,
@@ -25,7 +27,6 @@ import {
   selectLearnings,
   selectRecentSummaries,
 } from "shaka";
-import { spawnSessionEndWorker } from "./session-end";
 
 /** Hook trigger events - Shaka canonical names (provider configurers handle conversion) */
 export const TRIGGER = ["session.start"] as const;
@@ -133,7 +134,7 @@ async function loadRollingSummaries(shakaHome: string): Promise<string> {
 async function cleanupStaleSessionEndInputs(memoryDir: string, oneHourAgo: number): Promise<void> {
   try {
     const glob = new Bun.Glob(".session-end-input-*.json");
-    for await (const file of glob.scan({ cwd: memoryDir })) {
+    for await (const file of glob.scan({ cwd: memoryDir, dot: true })) {
       try {
         const filePath = join(memoryDir, file);
         const stat = await Bun.file(filePath).stat();
@@ -149,61 +150,24 @@ async function cleanupStaleSessionEndInputs(memoryDir: string, oneHourAgo: numbe
   }
 }
 
-/**
- * Recover stale Codex debounce markers (crash recovery).
- * For each stale marker: read session data, write a temp file for the
- * session-end worker, and spawn a detached worker to process it.
- */
-async function recoverStaleCodexMarkers(memoryDir: string, oneHourAgo: number): Promise<void> {
+/** Attempt at most one stale capture per startup, through the effective capture hook. */
+async function recoverStaleCodexMarker(shakaHome: string, memoryDir: string, before: number) {
   try {
-    const codexGlob = new Bun.Glob(".codex-pending-*.json");
-    for await (const file of codexGlob.scan({ cwd: memoryDir })) {
-      try {
-        const filePath = join(memoryDir, file);
-        const stat = await Bun.file(filePath).stat();
-        if (stat && stat.mtimeMs < oneHourAgo) {
-          // Read marker data for crash recovery
-          let marker: { session_id?: string; transcript_path?: string; cwd?: string } | null = null;
-          try {
-            marker = await Bun.file(filePath).json();
-          } catch {
-            // Corrupted marker — just delete it
-            await unlink(filePath).catch(() => {});
-            continue;
-          }
-
-          if (marker?.session_id && marker?.transcript_path) {
-            // Write a session-end input file and spawn a worker
-            await mkdir(memoryDir, { recursive: true });
-            const tmpPath = join(
-              memoryDir,
-              `.session-end-input-${marker.session_id.slice(0, 8)}-${process.pid}.json`,
-            );
-            const sessionEndInput = {
-              session_id: marker.session_id,
-              transcript_path: marker.transcript_path,
-              cwd: marker.cwd ?? process.cwd(),
-              provider: "codex",
-            };
-            await Bun.write(tmpPath, JSON.stringify(sessionEndInput));
-
-            const logPath = join(memoryDir, ".session-end-worker.log");
-            await spawnSessionEndWorker(tmpPath, logPath);
-
-            console.error(
-              `[session-start] Recovered stale Codex marker for session ${marker.session_id}`,
-            );
-          }
-
-          // Delete the stale marker
-          await unlink(filePath).catch(() => {});
-        }
-      } catch {
-        /* file may have been deleted between scan and stat */
-      }
+    const markers = new Bun.Glob(".codex-pending-*.json");
+    for await (const path of markers.scan({ cwd: memoryDir, dot: true, absolute: true })) {
+      const stats = await Bun.file(path)
+        .stat()
+        .catch(() => null);
+      if (!stats || stats.mtimeMs >= before) continue;
+      const hook = (await discoverAllHooks(shakaHome, "session-end.ts")).find(
+        (entry) => entry.event === "session.end",
+      );
+      if (!hook || (await dispatchCodexMarker(path, { before }, [hook]))) return;
     }
-  } catch {
-    /* memory dir might not exist yet */
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      console.error("Failed to recover a pending Codex capture:", error);
+    }
   }
 }
 
@@ -269,7 +233,7 @@ async function main() {
   await cleanupStaleSessionEndInputs(memoryDir, oneHourAgo);
 
   // Recover stale Codex debounce markers (crash recovery).
-  await recoverStaleCodexMarkers(memoryDir, oneHourAgo);
+  await recoverStaleCodexMarker(shakaHome, memoryDir, oneHourAgo);
 
   const contextParts: string[] = [];
 

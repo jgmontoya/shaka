@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Eta } from "eta";
@@ -9,28 +9,9 @@ const repoRoot = join(import.meta.dir, "../../..");
 const defaultsDir = join(repoRoot, "defaults");
 const hookPath = join(defaultsDir, "system/hooks/session-start.ts");
 
-describe("session-start hook", () => {
-  test("exports TRIGGER with session.start", async () => {
-    const mod = await import("../../../defaults/system/hooks/session-start.ts");
-    expect(mod.TRIGGER).toEqual(["session.start"]);
-  });
-
-  test("source file cleans up stale session-end-input files", async () => {
-    const source = await Bun.file(hookPath).text();
-    expect(source).toContain(".session-end-input-*.json");
-  });
-
-  test("source file cleans up stale codex pending marker files", async () => {
-    const source = await Bun.file(hookPath).text();
-    expect(source).toContain(".codex-pending-*.json");
-  });
-
-  test("source file recovers stale codex markers by spawning session-end workers", async () => {
-    const source = await Bun.file(hookPath).text();
-    expect(source).toContain("session_id");
-    expect(source).toContain("transcript_path");
-    expect(source).toContain("spawnSessionEndWorker(tmpPath, logPath)");
-  });
+test("exports TRIGGER with session.start", async () => {
+  const mod = await import("../../../defaults/system/hooks/session-start.ts");
+  expect(mod.TRIGGER).toEqual(["session.start"]);
 });
 
 describe("emitted session context", () => {
@@ -101,6 +82,172 @@ describe("emitted session context", () => {
     expect(exitCode, stderr).toBe(0);
     return stdout;
   }
+
+  test("session start removes stale handoffs and keeps recent ones", async () => {
+    const memoryDir = join(shakaHome, "memory");
+    await mkdir(memoryDir);
+    const stalePath = join(memoryDir, ".session-end-input-stale.json");
+    const recentPath = join(memoryDir, ".session-end-input-recent.json");
+    await Promise.all([Bun.write(stalePath, "{}"), Bun.write(recentPath, "{}")]);
+    const staleAt = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    await utimes(stalePath, staleAt, staleAt);
+
+    await runHook();
+
+    expect(await Bun.file(stalePath).exists()).toBe(false);
+    expect(await Bun.file(recentPath).exists()).toBe(true);
+  });
+
+  test("failed Codex recovery records the launch failure and keeps the marker for retry", async () => {
+    const memoryDir = join(shakaHome, "memory");
+    await mkdir(join(memoryDir, ".session-end-worker.log"), { recursive: true });
+    const sessionId = "stale-codex-session";
+    const markerPath = join(memoryDir, `.codex-pending-${sessionId}.json`);
+    const staleAt = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    await Bun.write(
+      markerPath,
+      JSON.stringify({
+        session_id: sessionId,
+        transcript_path: join(projectDir, "rollout.jsonl"),
+        cwd: projectDir,
+        timestamp: staleAt.getTime(),
+      }),
+    );
+    await utimes(markerPath, staleAt, staleAt);
+
+    await runHook();
+
+    expect(await Bun.file(markerPath).exists()).toBe(true);
+    expect((await Bun.file(markerPath).stat()).mtimeMs).toBeGreaterThan(staleAt.getTime());
+    const handoffs = new Bun.Glob(".session-end-input-*");
+    expect(await Array.fromAsync(handoffs.scan({ cwd: memoryDir, dot: true }))).toEqual([]);
+    const eventsDir = join(memoryDir, "events");
+    const ledgers = await Array.fromAsync(new Bun.Glob("*.jsonl").scan(eventsDir));
+    expect(ledgers).toHaveLength(1);
+    const ledger = await Bun.file(join(eventsDir, ledgers[0]!)).text();
+    expect(
+      ledger
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line)),
+    ).toEqual([
+      expect.objectContaining({
+        operation: "capture",
+        outcome: "failed",
+        stage: "launch",
+        provider: "codex",
+        sessionId,
+        cwd: projectDir,
+      }),
+    ]);
+  });
+
+  test("stale Codex recovery invokes the session-end override selected by hook discovery", async () => {
+    const memoryDir = join(shakaHome, "memory");
+    const overrideDir = join(shakaHome, "customizations", "hooks");
+    await mkdir(overrideDir, { recursive: true });
+    const captureDir = join(testDir, "capture-project");
+    await mkdir(captureDir);
+    const overrideOutput = join(projectDir, "override-handoff.json");
+    await Bun.write(
+      join(overrideDir, "session-end.ts"),
+      `import { unlink } from "node:fs/promises";
+export const TRIGGER = ["session.end"] as const;
+if (import.meta.main) {
+  const handoff = process.argv[3];
+  const input = await Bun.file(handoff).json();
+  await unlink(handoff);
+  await Bun.write(${JSON.stringify(overrideOutput)}, JSON.stringify({ ...input, worker_cwd: process.cwd() }));
+}`,
+    );
+    await mkdir(memoryDir);
+    const transcript = join(projectDir, "empty.jsonl");
+    await Bun.write(transcript, "");
+    const marker = join(memoryDir, ".codex-pending-override.json");
+    const staleAt = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    await Bun.write(
+      marker,
+      JSON.stringify({ session_id: "override", transcript_path: transcript, cwd: captureDir }),
+    );
+    await utimes(marker, staleAt, staleAt);
+
+    await runHook();
+    const deadline = Date.now() + 2_000;
+    while (!(await Bun.file(overrideOutput).exists()) && Date.now() < deadline) await Bun.sleep(25);
+    expect(await Bun.file(overrideOutput).exists()).toBe(true);
+    expect(await Bun.file(overrideOutput).json()).toMatchObject({
+      session_id: "override",
+      transcript_path: transcript,
+      provider: "codex",
+      cwd: captureDir,
+      worker_cwd: captureDir,
+    });
+  });
+
+  test("budgets one stale capture per startup and keeps its original date", async () => {
+    const memoryDir = join(shakaHome, "memory");
+    await mkdir(memoryDir);
+    const transcript = join(projectDir, "empty.jsonl");
+    await Bun.write(transcript, "");
+    const staleAt = new Date(Date.now() - 48 * 60 * 60 * 1000);
+    const sessions = ["same-ids-one", "same-ids-two"];
+    for (const sessionId of [...sessions, "recent"]) {
+      const path = join(memoryDir, `.codex-pending-${sessionId}.json`);
+      await Bun.write(
+        path,
+        JSON.stringify({ session_id: sessionId, transcript_path: transcript, cwd: projectDir }),
+      );
+      if (sessionId !== "recent") await utimes(path, staleAt, staleAt);
+    }
+    const logPath = join(memoryDir, ".session-end-worker.log");
+    const previousLog = "Previous worker finished.\n";
+    await Bun.write(logPath, previousLog);
+
+    const markers = new Bun.Glob(".codex-pending-*.json");
+    const pending = () => Array.fromAsync(markers.scan({ cwd: memoryDir, dot: true }));
+    await runHook();
+    expect(await pending()).toHaveLength(2);
+    expect(await pending()).toContain(".codex-pending-recent.json");
+    // Multiple startup hooks may encounter the same last stale marker.
+    await Promise.all([runHook(), runHook()]);
+    expect(await pending()).toEqual([".codex-pending-recent.json"]);
+
+    const deadline = Date.now() + 5_000;
+    let workerLog = "";
+    do {
+      workerLog = await Bun.file(logPath).text();
+      const completions = workerLog.match(/Session-end worker total \(codex\)/g);
+      if (completions?.length === sessions.length) break;
+      await Bun.sleep(25);
+    } while (Date.now() < deadline);
+
+    expect(workerLog.startsWith(previousLog)).toBe(true);
+    const eventsDir = join(memoryDir, "events");
+    const ledgerFiles = await Array.fromAsync(new Bun.Glob("*.jsonl").scan(eventsDir));
+    const events = (
+      await Promise.all(
+        ledgerFiles.map(async (file) =>
+          (
+            await Bun.file(join(eventsDir, file)).text()
+          )
+            .trimEnd()
+            .split("\n")
+            .map((line) => JSON.parse(line)),
+        ),
+      )
+    ).flat();
+    expect(events.sort((a, b) => a.sessionId.localeCompare(b.sessionId))).toEqual(
+      sessions.map((sessionId) =>
+        expect.objectContaining({
+          sessionId,
+          provider: "codex",
+          outcome: "skipped",
+          reason: "empty",
+          date: staleAt.toISOString().slice(0, 10),
+        }),
+      ),
+    );
+  }, 10_000);
 
   async function writeUserFiles(files: Record<string, string>): Promise<void> {
     for (const [name, content] of Object.entries(files)) {

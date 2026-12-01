@@ -12,6 +12,7 @@
 import { mkdir, rename, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { type Result, err, ok } from "../../domain/result";
 import {
   installAssetSymlink,
@@ -37,11 +38,20 @@ import {
 } from "./cli";
 import { checkCodexCommands, installCodexCommands, uninstallCodexCommands } from "./commands";
 import {
+  CODEX_CAPTURE_RUNTIME,
   renderCodexDebounce,
   renderCodexDebounceWorker,
   renderCodexHooksJson,
   renderCodexWrapper,
 } from "./runtime-templates";
+
+async function bundleCaptureRuntime(): Promise<string> {
+  const entrypoint = fileURLToPath(new URL("../../memory/codex-capture.ts", import.meta.url));
+  const bundle = await Bun.build({ entrypoints: [entrypoint], target: "bun", throw: true });
+  const artifact = bundle.outputs[0];
+  if (!artifact) throw new Error("Could not build the Codex capture runtime");
+  return artifact.text();
+}
 
 interface CodexHookHandler {
   command?: unknown;
@@ -193,6 +203,13 @@ export class CodexProviderConfigurer implements ProviderConfigurer {
         renderCodexHooksJson(discoveredHooks, wrapperPath, debouncePath),
       );
 
+      if (debouncePath) {
+        await writeAtomically(
+          join(this.codexHome, CODEX_CAPTURE_RUNTIME),
+          await bundleCaptureRuntime(),
+        );
+      }
+
       // 3. Generate hook wrapper script (includes marker deletion for UserPromptSubmit)
       await writeAtomically(
         wrapperPath,
@@ -203,10 +220,7 @@ export class CodexProviderConfigurer implements ProviderConfigurer {
       if (debouncePath) {
         const workerPath = join(this.codexHome, "shaka-debounce-worker.ts");
         await writeAtomically(debouncePath, renderCodexDebounce(config.shakaHome, workerPath));
-        await writeAtomically(
-          workerPath,
-          renderCodexDebounceWorker(config.shakaHome, sessionEndHooks),
-        );
+        await writeAtomically(workerPath, renderCodexDebounceWorker(sessionEndHooks));
       }
 
       // 5. Write hooks.json
@@ -262,6 +276,10 @@ export class CodexProviderConfigurer implements ProviderConfigurer {
       const debounceWorkerPath = join(this.codexHome, "shaka-debounce-worker.ts");
       if (await Bun.file(debounceWorkerPath).exists()) {
         await unlink(debounceWorkerPath);
+      }
+      const captureRuntimePath = join(this.codexHome, CODEX_CAPTURE_RUNTIME);
+      if (await Bun.file(captureRuntimePath).exists()) {
+        await unlink(captureRuntimePath);
       }
 
       // Remove agent symlinks
@@ -335,10 +353,16 @@ export class CodexProviderConfigurer implements ProviderConfigurer {
       return { ok: false, issue: "hooks.json not found" };
     }
 
+    let hasShakaStop = false;
     try {
       const hooksJson = (await hooksFile.json()) as Record<string, unknown>;
-      if (!hooksJson.hooks || typeof hooksJson.hooks !== "object") {
+      if (!isRecord(hooksJson.hooks)) {
         return { ok: false, issue: "hooks.json missing hooks key" };
+      }
+      if (hooksJson.hooks.Stop !== undefined) {
+        hasShakaStop = parseHookEntries("Stop", hooksJson.hooks.Stop).some((entry) =>
+          entry.hooks.some((hook) => isShakaHookCommand(hook.command)),
+        );
       }
     } catch {
       return { ok: false, issue: "Failed to parse hooks.json" };
@@ -348,6 +372,17 @@ export class CodexProviderConfigurer implements ProviderConfigurer {
     const wrapperPath = join(this.codexHome, "shaka-hook-wrapper.ts");
     if (!(await Bun.file(wrapperPath).exists())) {
       return { ok: false, issue: "shaka-hook-wrapper.ts not found" };
+    }
+    if (hasShakaStop) {
+      for (const name of [
+        "shaka-session-debounce.ts",
+        "shaka-debounce-worker.ts",
+        CODEX_CAPTURE_RUNTIME,
+      ]) {
+        if (!(await Bun.file(join(this.codexHome, name)).exists())) {
+          return { ok: false, issue: `${name} not found` };
+        }
+      }
     }
 
     return { ok: true };
