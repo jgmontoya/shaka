@@ -50,8 +50,11 @@ async function readOwner(lockPath: string): Promise<LockOwner | null> {
 
 async function lockAgeMs(lockPath: string): Promise<number | null> {
   const owner = await readOwner(lockPath);
-  const target = owner ? heartbeatPath(lockPath, owner.token) : lockPath;
-  const targetStat = await stat(target).catch(() => null);
+  const heartbeatStat = owner
+    ? await stat(heartbeatPath(lockPath, owner.token)).catch(() => null)
+    : null;
+  // A lock has no heartbeat while it is being taken or released: age it from its directory.
+  const targetStat = heartbeatStat ?? (await stat(lockPath).catch(() => null));
   return targetStat ? Date.now() - targetStat.mtimeMs : null;
 }
 
