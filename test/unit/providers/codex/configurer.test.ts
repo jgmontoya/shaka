@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { isBuiltin } from "node:module";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { CodexProviderConfigurer } from "../../../../src/providers/codex/configurer";
 
 describe("CodexProviderConfigurer", () => {
@@ -52,6 +54,42 @@ describe("CodexProviderConfigurer", () => {
   function requireTestRoot(): string {
     if (!testRoot) throw new Error("testRoot not initialized");
     return testRoot;
+  }
+
+  async function runDebounceWorker(sessionId: string) {
+    const memoryDir = join(testShakaHome, "memory");
+    const markerPath = join(memoryDir, `.codex-pending-${sessionId}.json`);
+    const timestamp = Date.now();
+    await mkdir(memoryDir, { recursive: true });
+    await Bun.write(
+      markerPath,
+      JSON.stringify({ timestamp, session_id: sessionId, cwd: requireTestRoot() }),
+    );
+    return runPendingWorker(markerPath, String(timestamp));
+  }
+
+  async function runPendingWorker(markerPath: string, generation: string) {
+    const worker = Bun.spawn(
+      [
+        process.execPath,
+        join(testCodexHome, "shaka-debounce-worker.ts"),
+        markerPath,
+        generation,
+        "0",
+      ],
+      {
+        env: {
+          ...process.env,
+          SHAKA_HOME: testShakaHome,
+          PATH: dirname(process.execPath),
+        },
+        stdin: "ignore",
+        stdout: "ignore",
+        stderr: "pipe",
+      },
+    );
+    const [code, stderr] = await Promise.all([worker.exited, worker.stderr.text()]);
+    return { code, stderr };
   }
 
   describe("name", () => {
@@ -267,75 +305,186 @@ describe("CodexProviderConfigurer", () => {
       }
     });
 
-    test("generates debounce script when session.end hooks exist", async () => {
+    test("installs the Stop hook with a runtime that imports only native modules", async () => {
       await Bun.write(
         join(testShakaHome, "system", "hooks", "session-end.ts"),
-        `export const TRIGGER = ["session.end"] as const;\nconsole.log("end");\n`,
+        'export const TRIGGER = ["session.end"] as const;',
       );
+      expect((await makeConfigurer().install({ shakaHome: testShakaHome })).ok).toBe(true);
 
-      const configurer = makeConfigurer();
-      await configurer.install({ shakaHome: testShakaHome });
-
-      // Debounce script should exist
-      const debouncePath = join(testCodexHome, "shaka-session-debounce.ts");
-      expect(await Bun.file(debouncePath).exists()).toBe(true);
-
-      const content = await Bun.file(debouncePath).text();
-      // Should read stdin
-      expect(content).toContain("Bun.stdin.text()");
-      // Should write marker file
-      expect(content).toContain(".codex-pending-");
-      // Should spawn a detached Bun worker without depending on a POSIX shell.
-      expect(content).toContain(
-        'Bun.spawn(["bun", workerPath, markerPath, String(timestamp), String(debounceMs)]',
-      );
-      expect(content).not.toContain('"sh", "-c"');
-      // Should return continue: true
-      expect(content).toContain('"continue": true');
+      const runtime = await Bun.file(join(testCodexHome, "shaka-capture-runtime.js")).text();
+      const imports = new Bun.Transpiler({ loader: "js" }).scanImports(runtime);
+      expect(imports.length).toBeGreaterThan(0);
+      expect(imports.every((entry) => isBuiltin(entry.path))).toBe(true);
+      const proc = Bun.spawn([process.execPath, join(testCodexHome, "shaka-session-debounce.ts")], {
+        stdin: new Blob(["not JSON"]),
+        stdout: "pipe",
+        stderr: "ignore",
+      });
+      const [exit, output] = await Promise.all([proc.exited, proc.stdout.text()]);
+      expect(exit).toBe(0);
+      expect(JSON.parse(output)).toEqual({ continue: true });
     });
 
-    test("generates debounce worker script when session.end hooks exist", async () => {
+    test("Codex idle workers keep earlier diagnostics and each other's output", async () => {
+      await Bun.write(
+        join(testShakaHome, "system", "hooks", "custom-end.ts"),
+        `import { unlink } from "node:fs/promises";
+import { join } from "node:path";
+export const TRIGGER = ["session.end"] as const;
+if (import.meta.main && process.argv[2] === "--worker") {
+  const handoff = process.argv[3];
+  const input = await Bun.file(handoff).json();
+  if (input.provider !== "codex") throw new Error("Missing Codex provider");
+  await unlink(handoff);
+  console.error("Worker diagnostics for " + input.session_id);
+  await Bun.write(join(input.cwd, input.session_id + ".done"), "");
+}`,
+      );
+      expect((await makeConfigurer().install({ shakaHome: testShakaHome })).ok).toBe(true);
+
+      const memoryDir = join(testShakaHome, "memory");
+      await mkdir(memoryDir);
+      const log = Bun.file(join(memoryDir, ".session-end-worker.log"));
+      const previousLog = "Previous worker finished.\n";
+      await Bun.write(log, previousLog);
+
+      const sessions = ["codex-idle-one", "codex-idle-two"];
+      const launches = await Promise.all(sessions.map(runDebounceWorker));
+      expect(launches).toEqual(sessions.map(() => ({ code: 0, stderr: "" })));
+      const completed = new Bun.Glob("codex-idle-*.done");
+      const deadline = Date.now() + 5_000;
+      let finished = [];
+      do {
+        finished = await Array.fromAsync(completed.scan(requireTestRoot()));
+        if (finished.length === sessions.length) break;
+        await Bun.sleep(25);
+      } while (Date.now() < deadline);
+      expect(finished.sort()).toEqual(sessions.map((session) => `${session}.done`));
+      expect((await log.text()).trimEnd().split("\n").sort()).toEqual([
+        "Previous worker finished.",
+        ...sessions.map((session) => `Worker diagnostics for ${session}`),
+      ]);
+    }, 10_000);
+
+    test("a failed effective Codex capture launch is recorded and stays pending for retry", async () => {
+      for (const hook of ["session-end.ts", "custom-end.ts"]) {
+        await Bun.write(
+          join(testShakaHome, "system", "hooks", hook),
+          'export const TRIGGER = ["session.end"] as const;',
+        );
+      }
+      const overrideDir = join(testShakaHome, "customizations", "hooks");
+      await mkdir(overrideDir, { recursive: true });
+      await Bun.write(
+        join(overrideDir, "session-end.ts"),
+        'export const TRIGGER = ["session.end"] as const;',
+      );
+      expect((await makeConfigurer().install({ shakaHome: testShakaHome })).ok).toBe(true);
+
+      const memoryDir = join(testShakaHome, "memory");
+      await mkdir(join(memoryDir, ".session-end-worker.log"), { recursive: true });
+      const sessionId = "codex-launch-failure";
+
+      const result = await runDebounceWorker(sessionId);
+      expect(result.code, result.stderr).toBe(0);
+      for (const hook of ["custom-end.ts", "session-end.ts"]) {
+        expect(result.stderr).toContain(`Failed to launch session-end worker for ${hook}`);
+      }
+      expect(await Bun.file(join(memoryDir, `.codex-pending-${sessionId}.json`)).exists()).toBe(
+        true,
+      );
+      const handoffs = new Bun.Glob(".session-end-input-*");
+      expect(await Array.fromAsync(handoffs.scan({ cwd: memoryDir, dot: true }))).toEqual([]);
+
+      const eventsDir = join(memoryDir, "events");
+      const ledgers = await Array.fromAsync(new Bun.Glob("*.jsonl").scan(eventsDir));
+      expect(ledgers).toHaveLength(1);
+      const ledger = await Bun.file(join(eventsDir, ledgers[0]!)).text();
+      expect(
+        ledger
+          .trimEnd()
+          .split("\n")
+          .map((line) => JSON.parse(line)),
+      ).toEqual([
+        expect.objectContaining({
+          operation: "capture",
+          outcome: "failed",
+          stage: "launch",
+          provider: "codex",
+          sessionId,
+          cwd: requireTestRoot(),
+        }),
+      ]);
+    });
+
+    test("a missing capture hook still lets a sibling session-end hook run", async () => {
+      const hooks = join(testShakaHome, "system", "hooks");
+      const captureHook = join(hooks, "session-end.ts");
+      const done = join(requireTestRoot(), "sibling-ran.txt");
+      await Bun.write(captureHook, 'export const TRIGGER = ["session.end"] as const;');
+      await Bun.write(
+        join(hooks, "z-sibling.ts"),
+        `import { unlink } from "node:fs/promises";
+export const TRIGGER = ["session.end"] as const;
+if (import.meta.main) {
+  await unlink(process.argv[3]);
+  await Bun.write(${JSON.stringify(done)}, "ran");
+}`,
+      );
+      expect((await makeConfigurer().install({ shakaHome: testShakaHome })).ok).toBe(true);
+      await rm(captureHook);
+
+      const result = await runDebounceWorker("missing-capture-hook");
+      expect(result.code, result.stderr).toBe(0);
+      expect(result.stderr).toContain("Failed to launch session-end worker for session-end.ts");
+      const deadline = Date.now() + 5_000;
+      while (!(await Bun.file(done).exists()) && Date.now() < deadline) await Bun.sleep(25);
+      expect(await Bun.file(done).text()).toBe("ran");
+    }, 10_000);
+
+    test("an older idle worker leaves a replacement generation pending", async () => {
+      const output = join(requireTestRoot(), "captured.txt");
       await Bun.write(
         join(testShakaHome, "system", "hooks", "session-end.ts"),
-        `export const TRIGGER = ["session.end"] as const;\nconsole.log("end");\n`,
+        `import { unlink } from "node:fs/promises";
+export const TRIGGER = ["session.end"] as const;
+if (import.meta.main) {
+  const path = process.argv[3];
+  const input = await Bun.file(path).json();
+  await unlink(path);
+  await Bun.write(${JSON.stringify(output)}, input.transcript_path);
+}`,
       );
-
-      const configurer = makeConfigurer();
-      await configurer.install({ shakaHome: testShakaHome });
-
-      // Worker script should exist
-      const workerPath = join(testCodexHome, "shaka-debounce-worker.ts");
-      expect(await Bun.file(workerPath).exists()).toBe(true);
-
-      const content = await Bun.file(workerPath).text();
-      // Should read marker path from argv
-      expect(content).toContain("process.argv");
-      // Should validate marker JSON
-      expect(content).toContain("try");
-      // Should check timestamp
-      expect(content).toContain("timestamp");
-      // Should reference session-end hook paths
-      expect(content).toContain("session-end.ts");
-      // Should spawn session-end worker
-      expect(content).toContain("--worker");
-      // Should delete marker after firing
-      expect(content).toContain("unlink");
-    });
-
-    test("debounce worker derives hook temp-file names from path basename", async () => {
-      await Bun.write(
-        join(testShakaHome, "system", "hooks", "session-end.ts"),
-        `export const TRIGGER = ["session.end"] as const;\nconsole.log("end");\n`,
+      expect((await makeConfigurer().install({ shakaHome: testShakaHome })).ok).toBe(true);
+      const runtime = await import(
+        pathToFileURL(join(testCodexHome, "shaka-capture-runtime.js")).href
       );
+      const memoryDir = join(testShakaHome, "memory");
+      const older = await runtime.queueCodexCapture(memoryDir, {
+        session_id: "replacement",
+        transcript_path: "older.jsonl",
+      });
+      const newer = await runtime.queueCodexCapture(memoryDir, {
+        session_id: "replacement",
+        transcript_path: "newer.jsonl",
+      });
+      expect(older.path).toBe(newer.path);
+      expect(older.generation).not.toBe(newer.generation);
+      expect((await runPendingWorker(older.path, older.generation)).code).toBe(0);
+      expect(await Bun.file(newer.path).json()).toMatchObject({ generation: newer.generation });
+      expect(await Bun.file(output).exists()).toBe(false);
 
-      const configurer = makeConfigurer();
-      await configurer.install({ shakaHome: testShakaHome });
-
-      const content = await Bun.file(join(testCodexHome, "shaka-debounce-worker.ts")).text();
-      expect(content).toContain('import { basename, join } from "node:path";');
-      expect(content).toContain("basename(hookPath)");
-      expect(content).not.toContain('hookPath.split("/")');
-    });
+      expect((await runPendingWorker(newer.path, newer.generation)).code).toBe(0);
+      const deadline = Date.now() + 5_000;
+      do {
+        if ((await Bun.file(output).exists()) && (await Bun.file(output).text()) === "newer.jsonl")
+          break;
+        await Bun.sleep(25);
+      } while (Date.now() < deadline);
+      expect(await Bun.file(output).text()).toBe("newer.jsonl");
+      expect(await Bun.file(newer.path).exists()).toBe(false);
+    }, 10_000);
 
     test("hooks.json registers debounce script under Stop event", async () => {
       await Bun.write(
@@ -386,66 +535,38 @@ describe("CodexProviderConfigurer", () => {
       ).toBe(true);
     });
 
-    test("debounce script includes provider: codex in session-end payload", async () => {
+    test("UserPromptSubmit cancels an encoded pending session without touching other sessions", async () => {
+      const promptHook = join(testShakaHome, "system", "hooks", "format-reminder.ts");
+      await Bun.write(promptHook, 'export const TRIGGER = ["prompt.submit"] as const;');
       await Bun.write(
         join(testShakaHome, "system", "hooks", "session-end.ts"),
-        `export const TRIGGER = ["session.end"] as const;\nconsole.log("end");\n`,
+        'export const TRIGGER = ["session.end"] as const;',
       );
+      expect((await makeConfigurer().install({ shakaHome: testShakaHome })).ok).toBe(true);
+      const memoryDir = join(testShakaHome, "memory");
+      await mkdir(memoryDir);
+      const sessionId = "nested/id: 1";
+      const marker = join(memoryDir, `.codex-pending-${encodeURIComponent(sessionId)}.json`);
+      const otherMarker = join(memoryDir, ".codex-pending-other.json");
+      await Promise.all([Bun.write(marker, "{}"), Bun.write(otherMarker, "{}")]);
 
-      const configurer = makeConfigurer();
-      await configurer.install({ shakaHome: testShakaHome });
-
-      const workerContent = await Bun.file(join(testCodexHome, "shaka-debounce-worker.ts")).text();
-      // Worker should include provider: "codex" in the session-end input
-      expect(workerContent).toContain('"codex"');
-      expect(workerContent).toContain("provider");
-    });
-
-    test("UserPromptSubmit wrapper deletes pending marker file", async () => {
-      // Need both a prompt.submit and session.end hook
-      await Bun.write(
-        join(testShakaHome, "system", "hooks", "format-reminder.ts"),
-        `export const TRIGGER = ["prompt.submit"] as const;\nconsole.log("reminder");\n`,
+      const proc = Bun.spawn(
+        [
+          process.execPath,
+          join(testCodexHome, "shaka-hook-wrapper.ts"),
+          "UserPromptSubmit",
+          promptHook,
+        ],
+        {
+          stdin: new Blob([JSON.stringify({ session_id: sessionId })]),
+          stdout: "ignore",
+          stderr: "pipe",
+        },
       );
-      await Bun.write(
-        join(testShakaHome, "system", "hooks", "session-end.ts"),
-        `export const TRIGGER = ["session.end"] as const;\nconsole.log("end");\n`,
-      );
-
-      const configurer = makeConfigurer();
-      await configurer.install({ shakaHome: testShakaHome });
-
-      const wrapperContent = await Bun.file(join(testCodexHome, "shaka-hook-wrapper.ts")).text();
-      // Wrapper should delete pending marker on UserPromptSubmit
-      expect(wrapperContent).toContain(".codex-pending-");
-      expect(wrapperContent).toContain("UserPromptSubmit");
-    });
-
-    test("Codex debounce scripts encode session IDs before constructing marker paths", async () => {
-      await Bun.write(
-        join(testShakaHome, "system", "hooks", "format-reminder.ts"),
-        `export const TRIGGER = ["prompt.submit"] as const;\nconsole.log("reminder");\n`,
-      );
-      await Bun.write(
-        join(testShakaHome, "system", "hooks", "session-end.ts"),
-        `export const TRIGGER = ["session.end"] as const;\nconsole.log("end");\n`,
-      );
-
-      const configurer = makeConfigurer();
-      await configurer.install({ shakaHome: testShakaHome });
-
-      const wrapperContent = await Bun.file(join(testCodexHome, "shaka-hook-wrapper.ts")).text();
-      const debounceContent = await Bun.file(
-        join(testCodexHome, "shaka-session-debounce.ts"),
-      ).text();
-      const workerContent = await Bun.file(join(testCodexHome, "shaka-debounce-worker.ts")).text();
-
-      expect(wrapperContent).toContain("safeSessionMarkerPath");
-      expect(debounceContent).toContain("safeSessionMarkerPath");
-      expect(workerContent).toContain("safeSessionFilePart");
-      expect(wrapperContent).toContain("encodeURIComponent");
-      expect(debounceContent).toContain("encodeURIComponent");
-      expect(workerContent).toContain("encodeURIComponent");
+      const [exit, stderr] = await Promise.all([proc.exited, proc.stderr.text()]);
+      expect(exit, stderr).toBe(0);
+      expect(await Bun.file(marker).exists()).toBe(false);
+      expect(await Bun.file(otherMarker).exists()).toBe(true);
     });
 
     test("hooks.json uses matchers for tool hooks", async () => {
@@ -1044,10 +1165,12 @@ describe("CodexProviderConfigurer", () => {
       await configurer.install({ shakaHome: testShakaHome });
       expect(await Bun.file(join(testCodexHome, "shaka-session-debounce.ts")).exists()).toBe(true);
       expect(await Bun.file(join(testCodexHome, "shaka-debounce-worker.ts")).exists()).toBe(true);
+      expect(await Bun.file(join(testCodexHome, "shaka-capture-runtime.js")).exists()).toBe(true);
 
       await configurer.uninstall({ shakaHome: testShakaHome });
       expect(await Bun.file(join(testCodexHome, "shaka-session-debounce.ts")).exists()).toBe(false);
       expect(await Bun.file(join(testCodexHome, "shaka-debounce-worker.ts")).exists()).toBe(false);
+      expect(await Bun.file(join(testCodexHome, "shaka-capture-runtime.js")).exists()).toBe(false);
     });
 
     test("removes agent symlinks", async () => {
@@ -1180,6 +1303,35 @@ describe("CodexProviderConfigurer", () => {
       expect(status.skills.ok).toBe(true);
       expect(status.commands.ok).toBe(true);
       expect(status.installedSkills.ok).toBe(true);
+    });
+
+    test("reports a missing Stop runtime and lets Codex continue", async () => {
+      await Bun.write(
+        join(testShakaHome, "system", "hooks", "session-end.ts"),
+        'export const TRIGGER = ["session.end"] as const;',
+      );
+      const configurer = makeConfigurer();
+      expect((await configurer.install({ shakaHome: testShakaHome })).ok).toBe(true);
+      await rm(join(testCodexHome, "shaka-capture-runtime.js"));
+
+      expect((await configurer.checkInstallation({ shakaHome: testShakaHome })).hooks).toEqual({
+        ok: false,
+        issue: "shaka-capture-runtime.js not found",
+      });
+
+      const stop = Bun.spawn([process.execPath, join(testCodexHome, "shaka-session-debounce.ts")], {
+        stdin: new Blob([JSON.stringify({ session_id: "missing-runtime" })]),
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [exit, stdout, stderr] = await Promise.all([
+        stop.exited,
+        stop.stdout.text(),
+        stop.stderr.text(),
+      ]);
+      expect(exit, stderr).toBe(0);
+      expect(JSON.parse(stdout)).toEqual({ continue: true });
+      expect(stderr).toContain("Failed to schedule Codex capture");
     });
   });
 

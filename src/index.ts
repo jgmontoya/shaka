@@ -44,7 +44,7 @@ export {
   flatMap,
 } from "./domain/result";
 
-export { type HookEvent, HOOK_EVENTS } from "./providers/hook-discovery";
+export { type HookEvent, HOOK_EVENTS, discoverAllHooks } from "./providers/hook-discovery";
 
 export {
   type NormalizedMessage,
@@ -67,7 +67,10 @@ export {
   type DownstreamStage,
   type MemoryEvent,
   appendMemoryEvent,
+  recordCapture,
 } from "./memory/events";
+export { type SessionEndInput, launchSessionEndWorker } from "./memory/session-end-launch";
+export { dispatchCodexMarker } from "./memory/codex-capture";
 
 export {
   type SessionMetadata,

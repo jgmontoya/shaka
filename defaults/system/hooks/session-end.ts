@@ -22,22 +22,23 @@ import { mkdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type CaptureOrigin,
-  type CaptureRecord,
   type CaptureResult,
   type CaptureSkipReason,
   type DownstreamStage,
   type NormalizedMessage,
   type ProviderName,
+  type SessionEndInput,
   type SessionMetadata,
   type SessionRewriteCounts,
+  type SessionSummary,
   type SessionTranscript,
-  appendMemoryEvent,
   buildSummarizationPrompt,
   compileKnowledge,
   excerptTranscript,
   hashSessionId,
   inference,
   isSubagent,
+  launchSessionEndWorker,
   loadConfig,
   mutateLearnings,
   parseClaudeCodeTranscript,
@@ -48,10 +49,12 @@ import {
   prepareLearningStoreForMutation,
   readCodexTranscript,
   readExistingTopicTitles,
+  recordCapture,
   resolveKnowledgeProjectDir,
   resolveShakaHome,
   rewriteSessionLearnings,
   runMaintenance,
+  todayDateString,
   transcriptSkipReason,
   updateRollups,
   validateSessionRewriteInput,
@@ -67,14 +70,6 @@ const MAX_TRANSCRIPT_CHARS = 100_000;
 
 /** CLI flag that switches to worker mode */
 const WORKER_FLAG = "--worker";
-
-interface SessionEndInput {
-  session_id?: string;
-  transcript_path?: string;
-  reason?: string;
-  cwd?: string;
-  provider?: string;
-}
 
 /**
  * The hook input in `text`, or null when it is missing, not JSON or mistyped.
@@ -94,14 +89,16 @@ function parseSessionEndInput(text: string): SessionEndInput | null {
 function isSessionEndInput(value: unknown): value is SessionEndInput {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const fields = value as Record<keyof SessionEndInput, unknown>;
+  if (fields.capture_date !== undefined) {
+    if (typeof fields.capture_date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(fields.capture_date))
+      return false;
+    const date = new Date(fields.capture_date);
+    if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== fields.capture_date)
+      return false;
+  }
   return (["session_id", "transcript_path", "reason", "cwd", "provider"] as const).every(
     (field) => fields[field] === undefined || typeof fields[field] === "string",
   );
-}
-
-/** Type guard narrowing the on-wire `provider` string to ProviderName. */
-function isProviderName(value: unknown): value is ProviderName {
-  return value === "claude" || value === "opencode" || value === "codex" || value === "pi";
 }
 
 /**
@@ -140,7 +137,7 @@ async function loadTranscript(input: SessionEndInput): Promise<TranscriptLoad> {
         ownSession(parseClaudeCodeTranscript(content)),
       );
     case "codex":
-      return readTranscriptFile(input.transcript_path, readCodexTranscript);
+      return readTranscriptFile(input.transcript_path, readCodexTranscript, true);
     case "pi":
       return readTranscriptFile(input.transcript_path, (content) =>
         ownSession(parsePiTranscript(content)),
@@ -163,20 +160,37 @@ function ownSession(messages: NormalizedMessage[]): SessionTranscript {
 async function readTranscriptFile(
   transcriptPath: string | undefined,
   read: (content: string) => SessionTranscript,
+  findCompressedSibling = false,
 ): Promise<TranscriptLoad> {
   if (!transcriptPath) return { status: "missing_transcript" };
 
   let content: string;
   try {
-    const bytes = await Bun.file(transcriptPath).bytes();
+    const file = await readTranscriptBytes(transcriptPath, findCompressedSibling);
     // Codex compresses older rollouts to .jsonl.zst.
-    const plain = transcriptPath.endsWith(".zst") ? Bun.zstdDecompressSync(bytes) : bytes;
+    const plain = file.compressed ? Bun.zstdDecompressSync(file.bytes) : file.bytes;
     content = new TextDecoder().decode(plain);
   } catch {
     console.error(`Failed to read transcript: ${transcriptPath}`);
     return { status: "unreadable_transcript" };
   }
   return { status: "loaded", transcript: read(content) };
+}
+
+async function readTranscriptBytes(path: string, findCompressedSibling: boolean) {
+  const compressed = path.endsWith(".zst");
+  try {
+    return { bytes: await Bun.file(path).bytes(), compressed };
+  } catch (error) {
+    if (
+      !findCompressedSibling ||
+      compressed ||
+      (error as NodeJS.ErrnoException).code !== "ENOENT"
+    ) {
+      throw error;
+    }
+    return { bytes: await Bun.file(`${path}.zst`).bytes(), compressed: true };
+  }
 }
 
 async function loadOpencodeTranscript(sessionId: string | undefined): Promise<TranscriptLoad> {
@@ -293,55 +307,6 @@ async function runKnowledgeStep(
   }
 }
 
-/**
- * Spawn a session-end worker that can outlive the hook process.
- *
- * Bun cannot currently detach a child from its Windows job object
- * (oven-sh/bun#31603), so unref alone kills the worker when the dispatch
- * process exits. `cmd start` provides the required process breakaway.
- */
-export async function spawnSessionEndWorker(tmpPath: string, logPath: string): Promise<void> {
-  const stderr = Bun.file(logPath);
-
-  if (process.platform === "win32") {
-    const bootstrap = Bun.spawn(
-      [
-        "cmd.exe",
-        "/d",
-        "/c",
-        "start",
-        "",
-        "/b",
-        process.execPath,
-        import.meta.path,
-        WORKER_FLAG,
-        tmpPath,
-        "2>>",
-        logPath,
-      ],
-      {
-        stdin: "ignore",
-        stdout: "ignore",
-        stderr: "ignore",
-        windowsHide: true,
-      },
-    );
-    const exitCode = await bootstrap.exited;
-    if (exitCode !== 0) {
-      throw new Error(`Failed to launch detached session-end worker (exit ${exitCode})`);
-    }
-    return;
-  }
-
-  const proc = Bun.spawn([process.execPath, import.meta.path, WORKER_FLAG, tmpPath], {
-    detached: true,
-    stdin: "ignore",
-    stdout: "ignore",
-    stderr,
-  });
-  proc.unref();
-}
-
 // ─── Dispatch (parent) ──────────────────────────────────────────────────────
 
 /**
@@ -365,34 +330,18 @@ async function dispatch() {
     input.provider = process.argv[providerArgIdx + 1];
   }
 
-  const origin = captureOrigin(input);
-  const tmpPath = join(
-    memoryDir,
-    `.session-end-input-${origin.sessionId.slice(0, 8)}-${process.pid}.json`,
-  );
-  try {
-    // Write enriched payload to temp file so the worker can read it
-    await mkdir(memoryDir, { recursive: true });
-    await Bun.write(tmpPath, JSON.stringify(input));
-
-    // Spawn detached worker — stderr goes to log file for diagnostics
-    await spawnSessionEndWorker(tmpPath, join(memoryDir, ".session-end-worker.log"));
-  } catch (err) {
-    // The worker never started, so the handoff is dispatch's to clean up and report.
-    console.error(
-      `Failed to launch session-end worker: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    await unlink(tmpPath).catch(() => {});
-    await recordCapture(memoryDir, { ...origin, outcome: "failed", stage: "launch" });
-  }
+  await launchSessionEndWorker(memoryDir, import.meta.path, input, {
+    origin: captureOrigin(input),
+  });
 }
 
-/** The session a hook input belongs to, with defaults for what it leaves out. */
 function captureOrigin(input: SessionEndInput): CaptureOrigin {
+  const { provider } = input;
   return {
-    date: new Date().toISOString().slice(0, 10),
+    date: input.capture_date ?? new Date().toISOString().slice(0, 10),
     cwd: input.cwd ?? process.cwd(),
-    provider: isProviderName(input.provider) ? input.provider : "opencode",
+    provider:
+      provider === "claude" || provider === "codex" || provider === "pi" ? provider : "opencode",
     sessionId: input.session_id ?? "unknown",
   };
 }
@@ -456,22 +405,6 @@ async function readHandoff(tmpPath: string): Promise<SessionEndInput | null> {
     return null;
   } finally {
     await unlink(tmpPath).catch(() => {});
-  }
-}
-
-/** Record how this capture attempt ended, so fail-open failures stay visible. */
-async function recordCapture(memoryDir: string, record: CaptureRecord): Promise<void> {
-  try {
-    await appendMemoryEvent(memoryDir, {
-      v: 1,
-      at: new Date().toISOString(),
-      operation: "capture",
-      ...record,
-    });
-  } catch (err) {
-    console.error(
-      `Failed to record capture outcome: ${err instanceof Error ? err.message : String(err)}`,
-    );
   }
 }
 
@@ -559,18 +492,7 @@ async function captureSession(
   if (learnings.failed) downstreamFailures.push("learnings");
   mark("Learnings extraction", t, `${learnings.maintenanceEligible} new`);
 
-  // Update rolling summaries (fail-open: session summary already written)
-  t = performance.now();
-  const summaryText = `### ${summary.title}\n\n${summary.body}`;
-  try {
-    if (!(await updateRollups(memoryDir, summaryText, cwd, provider))) {
-      downstreamFailures.push("rollups");
-    }
-  } catch (err) {
-    console.error(`Rollups update failed: ${err instanceof Error ? err.message : String(err)}`);
-    downstreamFailures.push("rollups");
-  }
-  mark("Rollups update", t);
+  if (!(await runRollupStep(session, summary, mark))) downstreamFailures.push("rollups");
 
   // Maintenance: consolidation, hierarchical generalization, and bounded auto-prune (fail-open)
   if (!(await runMaintenanceStep(memoryDir, cwd, learnings.maintenanceEligible, provider, mark))) {
@@ -585,6 +507,30 @@ async function captureSession(
   return downstreamFailures.length > 0
     ? { outcome: "published", attempts, downstreamFailures }
     : { outcome: "published", attempts };
+}
+
+async function runRollupStep(
+  { memoryDir, metadata }: CaptureSession,
+  summary: SessionSummary,
+  mark: Mark,
+): Promise<boolean> {
+  // Skip known historical captures before taking the rollup lock.
+  if (metadata.date !== todayDateString()) return true;
+  const t = performance.now();
+  try {
+    return await updateRollups(
+      memoryDir,
+      `### ${summary.title}\n\n${summary.body}`,
+      metadata.cwd,
+      metadata.provider,
+      metadata.date,
+    );
+  } catch (err) {
+    console.error(`Rollups update failed: ${err instanceof Error ? err.message : String(err)}`);
+    return false;
+  } finally {
+    mark("Rollups update", t);
+  }
 }
 
 /** Existing-title snapshot plus the write decision established before inference. */

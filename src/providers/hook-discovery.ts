@@ -93,7 +93,10 @@ export async function parseHookTrigger(filePath: string): Promise<ParsedHook> {
  * Hooks with multiple triggers create multiple entries.
  * A missing directory yields no hooks; a hook file that fails to load throws.
  */
-export async function discoverHooks(hooksDir: string): Promise<DiscoveredHook[]> {
+export async function discoverHooks(
+  hooksDir: string,
+  filename?: string,
+): Promise<DiscoveredHook[]> {
   let entries: string[];
   try {
     entries = await readdir(hooksDir);
@@ -104,7 +107,7 @@ export async function discoverHooks(hooksDir: string): Promise<DiscoveredHook[]>
 
   const hooks: DiscoveredHook[] = [];
   for (const entry of entries) {
-    if (!entry.endsWith(".ts")) continue;
+    if (!entry.endsWith(".ts") || (filename !== undefined && entry !== filename)) continue;
 
     const filePath = join(hooksDir, entry);
     const { events, matchers } = await parseHookTrigger(filePath);
@@ -130,16 +133,19 @@ export async function discoverHooks(hooksDir: string): Promise<DiscoveredHook[]>
  * Throws when system hook files exist but none parse as hooks: installing an
  * empty hook set would strip every provider's wiring, so refuse instead.
  */
-export async function discoverAllHooks(shakaHome: string): Promise<DiscoveredHook[]> {
+export async function discoverAllHooks(
+  shakaHome: string,
+  filename?: string,
+): Promise<DiscoveredHook[]> {
   const systemDir = join(shakaHome, "system", "hooks");
-  const systemHooks = await discoverHooks(systemDir);
-  if (systemHooks.length === 0 && (await hasHookFiles(systemDir))) {
+  const systemHooks = await discoverHooks(systemDir, filename);
+  if (!filename && systemHooks.length === 0 && (await hasHookFiles(systemDir))) {
     throw new Error(
       `No hooks discovered in ${systemDir} despite hook files being present — refusing to install an empty hook set`,
     );
   }
 
-  const customHooks = await discoverHooks(join(shakaHome, "customizations", "hooks"));
+  const customHooks = await discoverHooks(join(shakaHome, "customizations", "hooks"), filename);
 
   // Customization filenames that override system counterparts
   const overridden = new Set(customHooks.map((h) => h.filename));

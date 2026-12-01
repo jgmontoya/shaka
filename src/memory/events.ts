@@ -97,6 +97,22 @@ export async function appendMemoryEvent(memoryDir: string, event: MemoryEvent): 
   });
 }
 
+/** Record how a capture ended and report any ledger error on stderr. */
+export async function recordCapture(memoryDir: string, record: CaptureRecord): Promise<void> {
+  try {
+    await appendMemoryEvent(memoryDir, {
+      v: 1,
+      at: new Date().toISOString(),
+      operation: "capture",
+      ...record,
+    });
+  } catch (err) {
+    console.error(
+      `Failed to record capture outcome: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
+
 /** Delete the ledgers of months older than the retention window ending at `now`. */
 export async function pruneMemoryEvents(memoryDir: string, now = new Date()): Promise<void> {
   const oldestKept = new Date(

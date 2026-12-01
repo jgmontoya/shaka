@@ -697,6 +697,7 @@ date: "2026-W08"
 
 describe("updateRollups outcome", () => {
   const repoRoot = join(import.meta.dir, "../../..");
+  const rollups = JSON.stringify(join(repoRoot, "src/memory/rollups.ts"));
   let root: string;
 
   beforeEach(async () => {
@@ -707,22 +708,33 @@ describe("updateRollups outcome", () => {
     await rm(root, { recursive: true, force: true });
   });
 
-  /** Run updateRollups in a process whose PATH has no provider CLI. */
-  async function updateWithoutInference(memoryDir: string, cwd: string): Promise<string> {
+  /** Isolate the fixture clock and keep real provider CLIs unavailable. */
+  async function runWithoutInference(source: string, ...args: string[]): Promise<string> {
     const emptyPath = join(root, "empty-path");
     await mkdir(emptyPath, { recursive: true });
     const script = join(root, "update.ts");
-    const rollups = JSON.stringify(join(repoRoot, "src/memory/rollups.ts"));
-    await Bun.write(
-      script,
-      `import { updateRollups } from ${rollups};\nconsole.log(await updateRollups(process.argv[2], "### Session\\n\\nBody.", process.argv[3]));\n`,
-    );
-    const proc = Bun.spawn([process.execPath, script, memoryDir, cwd], {
+    await Bun.write(script, source);
+    const proc = Bun.spawn([process.execPath, script, ...args], {
       env: { ...process.env, PATH: emptyPath },
       stdout: "pipe",
-      stderr: "ignore",
+      stderr: "pipe",
+      timeout: 4_000,
     });
-    return (await new Response(proc.stdout).text()).trim();
+    const [exit, output, stderr] = await Promise.all([
+      proc.exited,
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+    ]);
+    expect(exit, stderr).toBe(0);
+    return output.trim();
+  }
+
+  async function updateWithoutInference(memoryDir: string, cwd: string): Promise<string> {
+    return runWithoutInference(
+      `import { updateRollups } from ${rollups};\nconsole.log(await updateRollups(process.argv[2], "### Session\\n\\nBody.", process.argv[3]));\n`,
+      memoryDir,
+      cwd,
+    );
   }
 
   test("reports success when there is nothing to roll up", async () => {
@@ -742,5 +754,42 @@ describe("updateRollups outcome", () => {
     });
 
     expect(await updateWithoutInference(memoryDir, cwd)).toBe("false");
+  });
+
+  test("keeps a capture out of the next day's rollup after waiting across UTC midnight", async () => {
+    const memoryDir = join(root, "memory");
+    const cwd = join(root, "project");
+    const dir = projectDir(join(memoryDir, "rollups"), cwd);
+    const daily = makeRollup({ cwd, date: "2026-12-01", body: "The next day's sessions." });
+    await mkdir(dir, { recursive: true });
+
+    const result = await runWithoutInference(
+      `import { todayDateString, updateRollups, withRollupLock, writeRollup } from ${rollups};
+const [memoryDir, cwd, dir, daily] = process.argv.slice(2);
+const RealDate = Date;
+let instant = "2026-11-30T23:59:59.990Z";
+globalThis.Date = class extends RealDate {
+  constructor(...args) { super(...(args.length ? args : [instant])); }
+};
+const waiting = Promise.withResolvers();
+const sleep = Bun.sleep;
+Bun.sleep = (ms) => { waiting.resolve(); return sleep(ms); };
+
+const pending = await withRollupLock(dir, async () => {
+  const update = updateRollups(memoryDir, "Older session", cwd, undefined, todayDateString());
+  await waiting.promise;
+  instant = "2026-12-01T00:00:00.010Z";
+  await writeRollup(dir, "daily", JSON.parse(daily));
+  return { update };
+});
+console.log(await pending.update);`,
+      memoryDir,
+      cwd,
+      dir,
+      JSON.stringify(daily),
+    );
+
+    expect(result).toBe("true");
+    expect(await loadRollup(join(dir, "daily.md"))).toEqual(daily);
   });
 });

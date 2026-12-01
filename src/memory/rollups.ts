@@ -514,9 +514,10 @@ async function foldDailyIntoWeekly(
 async function createNewWeekly(
   projDir: string,
   cwd: string,
+  now: Date,
   provider?: ProviderName,
 ): Promise<boolean> {
-  const isoWeek = currentIsoWeek();
+  const isoWeek = currentIsoWeek(now);
   const dailies = await gatherWeekDailies(projDir, isoWeek);
   if (dailies.length === 0) return true;
 
@@ -536,11 +537,12 @@ async function foldWeeklyIntoMonthly(
   projDir: string,
   cwd: string,
   weekly: Rollup,
+  now: Date,
   provider?: ProviderName,
 ): Promise<boolean> {
   const monthlyPath = join(projDir, "monthly.md");
   const existingMonthly = await loadRollup(monthlyPath);
-  const month = monthOfIsoWeek(weekly.date) ?? currentMonth();
+  const month = monthOfIsoWeek(weekly.date) ?? currentMonth(now);
 
   const prompt = buildFoldPrompt("monthly", existingMonthly?.body ?? null, [
     { label: weekly.date, body: weekly.body },
@@ -555,9 +557,10 @@ async function foldWeeklyIntoMonthly(
 async function createNewMonthly(
   projDir: string,
   cwd: string,
+  now: Date,
   provider?: ProviderName,
 ): Promise<boolean> {
-  const month = currentMonth();
+  const month = currentMonth(now);
   const weeklies = await gatherMonthWeeklies(projDir, month);
   if (weeklies.length === 0) return true;
 
@@ -592,18 +595,19 @@ async function handleMonthlyRollover(
   projDir: string,
   cwd: string,
   weekly: Rollup,
+  now: Date,
   provider?: ProviderName,
 ): Promise<boolean> {
   const monthlyPath = join(projDir, "monthly.md");
 
   // Fold the outgoing weekly into its monthly first
-  const folded = await foldWeeklyIntoMonthly(projDir, cwd, weekly, provider);
+  const folded = await foldWeeklyIntoMonthly(projDir, cwd, weekly, now, provider);
 
   // Re-read monthly after fold (may have just been created)
   const updatedMonthly = await loadRollup(monthlyPath);
-  if (updatedMonthly && needsRollover(updatedMonthly)) {
+  if (updatedMonthly && needsRollover(updatedMonthly, now)) {
     await archiveRollup(projDir, "monthly", updatedMonthly.date);
-    return (await createNewMonthly(projDir, cwd, provider)) && folded;
+    return (await createNewMonthly(projDir, cwd, now, provider)) && folded;
   }
   return folded;
 }
@@ -613,6 +617,7 @@ async function processRolloverChain(
   projDir: string,
   cwd: string,
   daily: Rollup,
+  now: Date,
   provider?: ProviderName,
 ): Promise<boolean> {
   const weeklyPath = join(projDir, "weekly.md");
@@ -621,14 +626,14 @@ async function processRolloverChain(
   // Always fold the outgoing daily into its weekly before any archiving
   let ok = await foldDailyIntoWeekly(projDir, cwd, daily, provider);
 
-  if (weekly && needsRollover(weekly)) {
+  if (weekly && needsRollover(weekly, now)) {
     // Weekly now contains the final daily — fold into monthly, then archive
     const updatedWeekly = await loadRollup(weeklyPath);
     if (updatedWeekly) {
-      ok = (await handleMonthlyRollover(projDir, cwd, updatedWeekly, provider)) && ok;
+      ok = (await handleMonthlyRollover(projDir, cwd, updatedWeekly, now, provider)) && ok;
     }
     await archiveRollup(projDir, "weekly", weekly.date);
-    ok = (await createNewWeekly(projDir, cwd, provider)) && ok;
+    ok = (await createNewWeekly(projDir, cwd, now, provider)) && ok;
   }
 
   await archiveRollup(projDir, "daily", daily.date);
@@ -639,6 +644,8 @@ async function processRolloverChain(
  * Update rolling summaries after a session ends.
  * Single entry point called from session-end hook.
  * Handles rollover detection, archiving, and inference calls.
+ * A capture with a date outside the UTC day when the lock is acquired stays
+ * in its standalone session summary.
  * Fail-open: inference failures are logged, not thrown. Returns false when a
  * rollup could not be written or the rollup lock timed out.
  */
@@ -647,25 +654,29 @@ export async function updateRollups(
   summaryText: string,
   cwd: string,
   provider?: ProviderName,
+  captureDate?: string,
 ): Promise<boolean> {
   const rollupsDir = join(memoryDir, "rollups");
   const projDir = projectDir(rollupsDir, cwd);
   await mkdir(projDir, { recursive: true });
 
   const result = await withRollupLock(projDir, async () => {
+    const now = new Date();
+    const today = todayDateString(now);
+    if (captureDate !== undefined && captureDate !== today) return true;
+
     const daily = await loadRollup(join(projDir, "daily.md"));
-    const today = todayDateString();
 
     if (!daily) {
       const sessionTexts = await gatherSessionTexts(memoryDir, cwd, today);
       return createFreshDaily(projDir, cwd, today, sessionTexts, provider);
     }
 
-    if (!needsRollover(daily)) {
+    if (!needsRollover(daily, now)) {
       return mergeDailySession(projDir, daily, summaryText, provider);
     }
 
-    const rolledOver = await processRolloverChain(projDir, cwd, daily, provider);
+    const rolledOver = await processRolloverChain(projDir, cwd, daily, now, provider);
     const sessionTexts = await gatherSessionTexts(memoryDir, cwd, today);
     return (await createFreshDaily(projDir, cwd, today, sessionTexts, provider)) && rolledOver;
   });
