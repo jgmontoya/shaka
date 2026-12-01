@@ -514,7 +514,7 @@ async function runRollupStep(
   summary: SessionSummary,
   mark: Mark,
 ): Promise<boolean> {
-  // Rollups follow the current day, so a session captured after its day ended stays out of them.
+  // Skip known historical captures before taking the rollup lock.
   if (metadata.date !== todayDateString()) return true;
   const t = performance.now();
   try {
@@ -523,6 +523,7 @@ async function runRollupStep(
       `### ${summary.title}\n\n${summary.body}`,
       metadata.cwd,
       metadata.provider,
+      metadata.date,
     );
   } catch (err) {
     console.error(`Rollups update failed: ${err instanceof Error ? err.message : String(err)}`);
