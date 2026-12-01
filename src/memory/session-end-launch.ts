@@ -23,7 +23,7 @@ export function captureOrigin(input: SessionEndInput): CaptureOrigin {
   };
 }
 
-function spawnWorker(hookPath: string, handoff: string, memoryDir: string, cwd?: string): void {
+function spawnWorker(hookPath: string, handoff: string, memoryDir: string, cwd?: string) {
   const logPath = join(memoryDir, ".session-end-worker.log");
   const stderr = openSync(logPath, "a", 0o600);
   try {
@@ -32,14 +32,16 @@ function spawnWorker(hookPath: string, handoff: string, memoryDir: string, cwd?:
     if (process.platform !== "win32" && (log.mode & 0o777) !== 0o600) {
       fchmodSync(stderr, 0o600);
     }
-    Bun.spawn([process.execPath, hookPath, "--worker", handoff], {
+    const worker = Bun.spawn([process.execPath, hookPath, "--worker", handoff], {
       cwd,
       env: { ...process.env, SHAKA_HOME: dirname(memoryDir) },
       detached: true,
       stdin: "ignore",
       stdout: "ignore",
       stderr,
-    }).unref();
+    });
+    worker.unref();
+    return worker;
   } finally {
     try {
       closeSync(stderr);
@@ -49,27 +51,25 @@ function spawnWorker(hookPath: string, handoff: string, memoryDir: string, cwd?:
   }
 }
 
-/** A successful launch hands ownership of the JSON file to the worker. */
+/** Return the detached worker, which owns the handoff file after launch. */
 export async function launchSessionEndHook(
   memoryDir: string,
   hookPath: string,
   input: SessionEndInput,
   origin?: CaptureOrigin,
   cwd?: string,
-): Promise<boolean> {
+): Promise<Bun.Subprocess | undefined> {
   const handoff = join(memoryDir, `.session-end-input-${crypto.randomUUID()}.json`);
   try {
     if (!(await stat(hookPath)).isFile())
       throw new Error(`Hook is not a regular file: ${hookPath}`);
     await mkdir(memoryDir, { recursive: true });
     await Bun.write(handoff, JSON.stringify(input));
-    spawnWorker(hookPath, handoff, memoryDir, cwd);
-    return true;
+    return spawnWorker(hookPath, handoff, memoryDir, cwd);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error(`Failed to launch session-end worker for ${basename(hookPath)}: ${message}`);
     await unlink(handoff).catch(() => {});
     if (origin) await recordCapture(memoryDir, { ...origin, outcome: "failed", stage: "launch" });
-    return false;
   }
 }

@@ -88,26 +88,26 @@ function decodeMarker(text: string): CodexMarker | undefined {
   };
 }
 
-/** Serialize claim, launch and cleanup with Stop writes and prompt cancellation. */
+/** Serialize claim, launch and cleanup. Undefined means no capture was attempted. */
 export async function dispatchCodexMarker(
   path: string,
   eligibility: MarkerEligibility,
   hooks: readonly CodexCaptureHook[],
-): Promise<boolean> {
+): Promise<Bun.Subprocess[] | undefined> {
   return withMarkerLock(path, async () => {
     const stats = await stat(path).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return undefined;
       throw error;
     });
-    if (!stats || ("before" in eligibility && stats.mtimeMs >= eligibility.before)) return false;
+    if (!stats || ("before" in eligibility && stats.mtimeMs >= eligibility.before)) return;
 
     const marker = decodeMarker(await Bun.file(path).text());
     if (!marker) {
       await removeMarker(path);
-      return false;
+      return;
     }
     if ("generation" in eligibility && eligibility.generation !== markerGeneration(marker)) {
-      return false;
+      return;
     }
 
     const timestamp = marker.timestamp ?? stats.mtimeMs;
@@ -118,7 +118,7 @@ export async function dispatchCodexMarker(
       provider: "codex",
       capture_date: new Date(timestamp).toISOString().slice(0, 10),
     };
-    const retry = await launchCodexHooks(dirname(path), hooks, input);
+    const { retry, workers } = await launchCodexHooks(dirname(path), hooks, input);
     if (retry) {
       // Update mtime for the retry delay while retaining the original capture date.
       await replaceFileAtomically(
@@ -128,7 +128,7 @@ export async function dispatchCodexMarker(
     } else {
       await removeMarker(path);
     }
-    return true;
+    return workers;
   });
 }
 
@@ -140,18 +140,20 @@ async function launchCodexHooks(
   memoryDir: string,
   hooks: readonly CodexCaptureHook[],
   input: SessionEndInput,
-): Promise<boolean> {
+) {
+  const workers: Bun.Subprocess[] = [];
   let retry = false;
   for (const hook of hooks) {
     const capture = hook.filename === "session-end.ts";
-    const launched = await launchSessionEndHook(
+    const worker = await launchSessionEndHook(
       memoryDir,
       hook.path,
       input,
       capture ? captureOrigin(input) : undefined,
       input.cwd,
     );
-    if (capture && !launched) retry = true;
+    if (worker) workers.push(worker);
+    else if (capture) retry = true;
   }
-  return retry;
+  return { retry, workers };
 }

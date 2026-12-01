@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink, utimes } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Eta } from "eta";
+import { recoverStaleCodexMarker } from "../../../defaults/system/hooks/session-start";
 import { writeSummary } from "../../../src/memory/storage";
 
 const repoRoot = join(import.meta.dir, "../../..");
@@ -18,6 +19,7 @@ describe("emitted session context", () => {
   let testDir: string;
   let shakaHome: string;
   let projectDir: string;
+  const workers: Bun.Subprocess[] = [];
 
   async function writeConfig(sessionsBudget = 5000): Promise<void> {
     await Bun.write(
@@ -45,8 +47,19 @@ describe("emitted session context", () => {
   });
 
   afterEach(async () => {
+    for (const worker of workers) {
+      if (worker.exitCode === null) worker.kill("SIGKILL");
+    }
+    await Promise.all(workers.splice(0).map((worker) => worker.exited));
     await rm(testDir, { recursive: true, force: true });
   });
+
+  async function recoverWorker() {
+    const before = Date.now() - 60 * 60 * 1000;
+    const worker = await recoverStaleCodexMarker(shakaHome, before);
+    if (worker) workers.push(worker);
+    return worker;
+  }
 
   async function runHook(): Promise<string> {
     const userHome = join(testDir, "user-home");
@@ -171,10 +184,8 @@ if (import.meta.main) {
     );
     await utimes(marker, staleAt, staleAt);
 
-    await runHook();
-    const deadline = Date.now() + 2_000;
-    while (!(await Bun.file(overrideOutput).exists()) && Date.now() < deadline) await Bun.sleep(25);
-    expect(await Bun.file(overrideOutput).exists()).toBe(true);
+    const worker = await recoverWorker();
+    expect(await worker?.exited).toBe(0);
     expect(await Bun.file(overrideOutput).json()).toMatchObject({
       session_id: "override",
       transcript_path: transcript,
@@ -205,22 +216,18 @@ if (import.meta.main) {
 
     const markers = new Bun.Glob(".codex-pending-*.json");
     const pending = () => Array.fromAsync(markers.scan({ cwd: memoryDir, dot: true }));
-    await runHook();
+    const first = await recoverWorker();
+    expect(first).toBeDefined();
     expect(await pending()).toHaveLength(2);
     expect(await pending()).toContain(".codex-pending-recent.json");
     // Multiple startup hooks may encounter the same last stale marker.
-    await Promise.all([runHook(), runHook()]);
+    const concurrent = (await Promise.all([recoverWorker(), recoverWorker()])).filter(Boolean);
+    expect(concurrent).toHaveLength(1);
     expect(await pending()).toEqual([".codex-pending-recent.json"]);
 
-    const deadline = Date.now() + 5_000;
-    let workerLog = "";
-    do {
-      workerLog = await Bun.file(logPath).text();
-      const completions = workerLog.match(/Session-end worker total \(codex\)/g);
-      if (completions?.length === sessions.length) break;
-      await Bun.sleep(25);
-    } while (Date.now() < deadline);
+    expect(await Promise.all(workers.map((worker) => worker.exited))).toEqual([0, 0]);
 
+    const workerLog = await Bun.file(logPath).text();
     expect(workerLog.startsWith(previousLog)).toBe(true);
     const eventsDir = join(memoryDir, "events");
     const ledgerFiles = await Array.fromAsync(new Bun.Glob("*.jsonl").scan(eventsDir));

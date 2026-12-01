@@ -151,7 +151,11 @@ async function cleanupStaleSessionEndInputs(memoryDir: string, oneHourAgo: numbe
 }
 
 /** Attempt at most one stale capture per startup, through the effective capture hook. */
-async function recoverStaleCodexMarker(shakaHome: string, memoryDir: string, before: number) {
+export async function recoverStaleCodexMarker(
+  shakaHome: string,
+  before: number,
+): Promise<Bun.Subprocess | undefined> {
+  const memoryDir = join(shakaHome, "memory");
   try {
     const markers = new Bun.Glob(".codex-pending-*.json");
     for await (const path of markers.scan({ cwd: memoryDir, dot: true, absolute: true })) {
@@ -162,7 +166,9 @@ async function recoverStaleCodexMarker(shakaHome: string, memoryDir: string, bef
       const hook = (await discoverAllHooks(shakaHome, "session-end.ts")).find(
         (entry) => entry.event === "session.end",
       );
-      if (!hook || (await dispatchCodexMarker(path, { before }, [hook]))) return;
+      if (!hook) return;
+      const workers = await dispatchCodexMarker(path, { before }, [hook]);
+      if (workers) return workers[0];
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
@@ -233,7 +239,7 @@ async function main() {
   await cleanupStaleSessionEndInputs(memoryDir, oneHourAgo);
 
   // Recover stale Codex debounce markers (crash recovery).
-  await recoverStaleCodexMarker(shakaHome, memoryDir, oneHourAgo);
+  await recoverStaleCodexMarker(shakaHome, oneHourAgo);
 
   const contextParts: string[] = [];
 
