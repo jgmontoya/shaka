@@ -32,6 +32,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 - When `SHAKA_CLAUDE_CODE_OAUTH_TOKEN` is set, Shaka's Claude inference uses it even if the parent environment holds a stale `CLAUDE_CODE_OAUTH_TOKEN`.
 - Topic-page citation checks ignore headings and bullets inside code fences.
 - On Windows, the session-end hook no longer exits silently partway through its work.
+- Pi sessions are captured. The extension read a session id and transcript path that Pi's session manager doesn't have, so every Pi session reached Shaka's hooks as `unknown` and session-end found no transcript. It now asks the session manager for both.
 
 ### Removed
 

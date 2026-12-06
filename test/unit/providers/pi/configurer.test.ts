@@ -393,7 +393,7 @@ describe("PiProviderConfigurer", () => {
           const { handlers, tools } = await loadInstalledExtension(extensionPath);
           await handlers.tool_call?.(
             { toolName: "bash", input: {} },
-            { sessionManager: { id: "s" } },
+            { sessionManager: { getSessionId: () => "s", getSessionFile: () => undefined } },
           );
 
           const memorySearch = tools.find((tool) => tool.name === "memory-search");

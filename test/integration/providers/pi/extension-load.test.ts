@@ -144,6 +144,18 @@ function hookEventCount(text: string, eventName: string): number {
   return (text.match(new RegExp(`hook ${escaped}`, "g")) ?? []).length;
 }
 
+/** The JSON a stub that logs `<argv> <stdin>` lines received for `eventName`. */
+function hookPayload(text: string, eventName: string): unknown {
+  const prefix = `hook ${eventName} `;
+  const line = text.split("\n").find((entry) => entry.startsWith(prefix));
+  return line ? JSON.parse(line.slice(prefix.length)) : undefined;
+}
+
+/** A context whose session manager has the shape Pi hands extensions (experiment 99). */
+function piContext(sessionId: string, sessionFile?: string) {
+  return { sessionManager: { getSessionId: () => sessionId, getSessionFile: () => sessionFile } };
+}
+
 async function readEventLogWhen(
   path: string,
   predicate: (text: string) => boolean,
@@ -269,11 +281,42 @@ describe.skipIf(process.platform === "win32")("Pi extension — generated extens
 
     const result = await handlers.before_agent_start?.(
       { type: "before_agent_start", prompt: "hello", systemPrompt: "base prompt" },
-      { sessionManager: { id: "real-cli-session" } },
+      piContext("real-cli-session"),
     );
 
     expect(result).toEqual({
       systemPrompt: "base prompt\n\ncontext from real hook dispatch",
+    });
+  });
+
+  test("hooks receive the session id and transcript file from Pi's session manager", async () => {
+    const eventsLog = nextEventsLog();
+    await Bun.write(
+      SHAKA_BIN,
+      [
+        "#!/bin/sh",
+        `{ printf '%s ' "$*"; cat; printf '\\n'; } >> ${shellEscape(eventsLog)}`,
+        "exit 0",
+        "",
+      ].join("\n"),
+    );
+    await chmod(SHAKA_BIN, 0o755);
+    const { handlers } = await loadExtension();
+    const ctx = piContext("pi-session-1", "/tmp/pi-session-1.jsonl");
+
+    await handlers.before_agent_start?.(
+      { type: "before_agent_start", prompt: "hello", systemPrompt: "" },
+      ctx,
+    );
+    handlers.session_shutdown?.({ type: "session_shutdown" }, ctx);
+
+    const events = await readEventLogWhen(eventsLog, (text) =>
+      /hook session\.end \{.*\}\n/.test(text),
+    );
+    expect(hookPayload(events, "session.start")).toMatchObject({ session_id: "pi-session-1" });
+    expect(hookPayload(events, "session.end")).toMatchObject({
+      session_id: "pi-session-1",
+      transcript_path: "/tmp/pi-session-1.jsonl",
     });
   });
 
@@ -296,7 +339,7 @@ describe.skipIf(process.platform === "win32")("Pi extension — generated extens
 
     const result = await handlers.tool_call?.(
       { type: "tool_call", toolName: "bash", toolCallId: "c1", input: { command: "rm -rf /" } },
-      { sessionManager: { id: "real-cli-security" } },
+      piContext("real-cli-security"),
     );
 
     expect(result).toEqual({
@@ -311,7 +354,7 @@ describe.skipIf(process.platform === "win32")("Pi extension — generated extens
 
     const result = await handlers.tool_call?.(
       { type: "tool_call", toolName: "bash", toolCallId: "c1", input: { command: "rm -rf /" } },
-      { sessionManager: { id: "sess-1" } },
+      piContext("sess-1"),
     );
 
     expect(result).toEqual({ block: true, reason: "dangerous bash blocked by policy" });
@@ -323,7 +366,7 @@ describe.skipIf(process.platform === "win32")("Pi extension — generated extens
 
     const result = await handlers.tool_call?.(
       { type: "tool_call", toolName: "read", toolCallId: "c1", input: { path: "/etc/hosts" } },
-      { sessionManager: { id: "sess-1" } },
+      piContext("sess-1"),
     );
 
     expect(result).toBeUndefined();
@@ -336,15 +379,15 @@ describe.skipIf(process.platform === "win32")("Pi extension — generated extens
 
     const toolCall = await handlers.tool_call?.(
       { type: "tool_call", toolName: "bash", toolCallId: "c1", input: { command: "ls" } },
-      { sessionManager: { id: "sess-1" } },
+      piContext("sess-1"),
     );
     const beforeAgent = await handlers.before_agent_start?.(
       { type: "before_agent_start", prompt: "hi", systemPrompt: "" },
-      { sessionManager: { id: "sess-1" } },
+      piContext("sess-1"),
     );
     const toolResult = await handlers.tool_result?.(
       { type: "tool_result", toolName: "bash", toolCallId: "c1", input: {}, content: [] },
-      { sessionManager: { id: "sess-1" } },
+      piContext("sess-1"),
     );
 
     expect(toolCall).toBeUndefined();
@@ -480,7 +523,7 @@ describe.skipIf(process.platform === "win32")("Pi extension — generated extens
 
     await handlers.tool_call?.(
       { type: "tool_call", toolName: "bash", toolCallId: "c1", input: { command: "ls" } },
-      { sessionManager: { id: "sess-1" } },
+      piContext("sess-1"),
     );
 
     const stdin = await Bun.file(STDIN_LOG).text();
@@ -502,7 +545,7 @@ describe.skipIf(process.platform === "win32")("Pi extension — generated extens
     await chmod(SHAKA_BIN, 0o755);
 
     const { handlers } = await loadExtension();
-    const ctxNoId = { sessionManager: {} }; // no .id
+    const ctxNoId = {}; // no session manager, so no id
 
     // First id-less session.
     await handlers.before_agent_start?.(
@@ -533,7 +576,7 @@ describe.skipIf(process.platform === "win32")("Pi extension — generated extens
     // we never retry. Pin the contract: a failed session.start must NOT
     // prevent later turns from re-attempting it.
     const sid = "sess-retry";
-    const ctx = { sessionManager: { id: sid } };
+    const ctx = piContext(sid);
     process.env.SHAKA_BIN = join(ROOT, "definitely-not-a-binary");
     const { handlers } = await loadExtension();
 
@@ -574,7 +617,7 @@ describe.skipIf(process.platform === "win32")("Pi extension — generated extens
     await chmod(SHAKA_BIN, 0o755);
 
     const { handlers } = await loadExtension();
-    const ctx = { sessionManager: { id: "sess-end-once", path: "/tmp/transcript.jsonl" } };
+    const ctx = piContext("sess-end-once", "/tmp/transcript.jsonl");
 
     handlers.agent_end?.({ type: "agent_end" }, ctx);
     await Bun.sleep(3_200);
@@ -598,7 +641,7 @@ describe.skipIf(process.platform === "win32")("Pi extension — generated extens
     await chmod(SHAKA_BIN, 0o755);
 
     const { handlers } = await loadExtension();
-    const ctxNoId = { sessionManager: { path: "/tmp/transcript.jsonl" } };
+    const ctxNoId = {}; // no session manager, so no id
 
     handlers.session_shutdown?.({ type: "session_shutdown" }, ctxNoId);
     handlers.session_shutdown?.({ type: "session_shutdown" }, ctxNoId);
@@ -621,7 +664,7 @@ describe.skipIf(process.platform === "win32")("Pi extension — generated extens
     await chmod(SHAKA_BIN, 0o755);
 
     const { handlers } = await loadExtension();
-    const ctx = { sessionManager: { id: "sess-continued", path: "/tmp/transcript.jsonl" } };
+    const ctx = piContext("sess-continued", "/tmp/transcript.jsonl");
 
     await handlers.before_agent_start?.(
       { type: "before_agent_start", prompt: "first", systemPrompt: "" },
@@ -655,7 +698,7 @@ describe.skipIf(process.platform === "win32")("Pi extension — generated extens
 
     const result = await handlers.tool_call?.(
       { type: "tool_call", toolName: "bash", toolCallId: "c1", input: { command: "rm -rf /" } },
-      { sessionManager: { id: "sess-1" } },
+      piContext("sess-1"),
     );
 
     expect(result).toMatchObject({ block: true });

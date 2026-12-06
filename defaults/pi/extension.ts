@@ -21,9 +21,10 @@ import { dirname, join } from "node:path";
 // of a `@earendil-works/pi-coding-agent` devDependency just to type-check this
 // template. The real types are resolved by jiti at the install destination
 // (`~/.pi/agent/extensions/shaka.ts`) when Pi loads the extension at runtime.
-// Event payload shapes empirically verified in experiments 45 + 48.
+// Event payload shapes empirically verified in experiments 45 + 48; the
+// session manager's accessors in experiment 99.
 interface ExtensionContext {
-  sessionManager?: { id?: string; path?: string };
+  sessionManager?: { getSessionId(): string; getSessionFile(): string | undefined };
   ui?: { notify?: (message: string, level: "info" | "warning" | "error" | "success") => void };
 }
 interface BeforeAgentStartEvent {
@@ -449,7 +450,7 @@ export default function (pi: ExtensionAPI) {
       runHookDetached("session.end", {
         session_id: sid,
         provider: "pi",
-        transcript_path: ctx.sessionManager?.path ?? null,
+        transcript_path: ctx.sessionManager?.getSessionFile() ?? null,
       });
     } catch (err) {
       writeSidecarErrorLog("session.end", err);
@@ -464,5 +465,5 @@ export default function (pi: ExtensionAPI) {
 }
 
 function sessionId(ctx: ExtensionContext): string {
-  return ctx.sessionManager?.id ?? "unknown";
+  return ctx.sessionManager?.getSessionId() ?? "unknown";
 }
