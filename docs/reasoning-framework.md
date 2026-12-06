@@ -62,16 +62,24 @@ startup and prompt-submit hooks ignore this setting.
 
 ## Customization
 
-To customize the framework:
+Session start loads `system/reasoning-core.md`, a summary of the framework,
+and points the agent to the full `base-reasoning-framework.md`. Providers
+truncate large hook output, so the full framework stays on disk as reference.
 
-1. Copy `system/base-reasoning-framework.md` to `customizations/base-reasoning-framework.md`
-2. Edit your copy
-3. Keep any shipped sections you want in your copy. The default startup hook
-   uses the entire custom file in place of the shipped file.
+To customize what the agent sees at session start:
 
-Upgrades replace the shipped version and leave your custom file intact.
-If you use a customized framework or startup hook, adopt the new guidance in
-your own copy.
+1. Copy `system/reasoning-core.md` to `customizations/reasoning-core.md`
+2. Edit your copy. Session start gives it and the framework pointer 2,700
+   bytes of a 9,000-byte budget shared with memory. A longer core is replaced
+   by a pointer to your file, and one close to that limit leaves out the
+   framework pointer. Keep it near the shipped size (about 2.3 KB). An empty
+   file loads no core.
 
-Run `shaka doctor --context` to see which framework file the built-in startup
-loader selects and whether it is empty or missing.
+A customized `base-reasoning-framework.md` is no longer loaded at session
+start. The startup pointer still leads to your copy, so move the guidance the
+agent needs up front into `customizations/reasoning-core.md`.
+
+Upgrades replace the shipped versions and leave your custom files intact.
+
+Run `shaka doctor --context` to see how many bytes each startup section uses
+and what was left out.

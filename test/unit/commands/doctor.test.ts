@@ -9,7 +9,8 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { logProviderStatus } from "../../../src/commands/doctor";
+import { findConfigMismatches, logProviderStatus } from "../../../src/commands/doctor";
+import type { ShakaConfig } from "../../../src/domain/config";
 import { PiProviderConfigurer } from "../../../src/providers/pi/configurer";
 import type { InstallationStatus, ProviderConfigurer } from "../../../src/providers/types";
 
@@ -163,5 +164,33 @@ describe("logProviderStatus — provider health checks", () => {
     const output = captured.join("\n");
     expect(hasIssues).toBe(true);
     expect(output).toMatch(/Health:.*credential probe crashed/);
+  });
+});
+
+describe("logProviderStatus — standing instructions", () => {
+  test("reports an out-of-date instructions file as an issue", () => {
+    const status = { ...OK_STATUS, instructions: { ok: false, issue: "run `shaka reload`" } };
+
+    const hasIssues = logProviderStatus(createProvider(), true, status, true);
+
+    expect(hasIssues).toBe(true);
+    expect(captured.join("\n")).toMatch(/Instructions:.*run `shaka reload`/);
+  });
+
+  test("prints no instructions line for a provider without an instructions file", () => {
+    const hasIssues = logProviderStatus(createProvider(), true, OK_STATUS, true);
+
+    expect(hasIssues).toBe(false);
+    expect(captured.join("\n")).not.toContain("Instructions:");
+  });
+});
+
+describe("findConfigMismatches", () => {
+  test("an out-of-date instructions file does not make an enabled provider look uninstalled", () => {
+    const provider = createProvider({ name: "claude" });
+    const status = { ...OK_STATUS, instructions: { ok: false, issue: "out of date" } };
+    const config = { providers: { claude: { enabled: true } } } as unknown as ShakaConfig;
+
+    expect(findConfigMismatches(config, [{ provider, cliInstalled: true, status }])).toEqual([]);
   });
 });

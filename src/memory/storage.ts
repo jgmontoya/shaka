@@ -12,7 +12,7 @@ import { mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { stringify as stringifyYaml } from "yaml";
 import { type SessionSummary, parseSummaryOutput } from "./summarize";
-import { arePathsRelated, hashSessionId } from "./utils";
+import { hashSessionId } from "./utils";
 
 export interface SummaryIndex {
   readonly filePath: string;
@@ -90,55 +90,6 @@ export async function loadSummary(filePath: string): Promise<SessionSummary | nu
   } catch {
     return null;
   }
-}
-
-/**
- * Select the most relevant recent summaries for context loading.
- *
- * Includes only summaries matching the current working directory.
- * Returns up to `limit` summaries (default 3).
- */
-export function selectRecentSummaries(
-  summaries: SummaryIndex[],
-  cwd: string,
-  limit = 3,
-): SummaryIndex[] {
-  if (summaries.length === 0) return [];
-
-  return summaries.filter((summary) => arePathsRelated(summary.cwd, cwd)).slice(0, limit);
-}
-
-/**
- * Render selected session summaries into a markdown section, respecting a character budget.
- *
- * Loads each summary from disk, renders it, and accumulates sections until the
- * budget is exhausted. Returns the full "## Recent Sessions" section, or empty
- * string if no summaries fit.
- */
-export async function renderSessionSection(
-  selected: SummaryIndex[],
-  budget: number,
-): Promise<string> {
-  if (selected.length === 0) return "";
-
-  const sections: string[] = [];
-  let totalChars = 0;
-
-  for (const index of selected) {
-    const summary = await loadSummary(index.filePath);
-    if (!summary) continue;
-
-    const section = `### ${summary.title}\n*${summary.metadata.date} | ${summary.metadata.provider}*\n\n${summary.body}`;
-
-    if (totalChars + section.length > budget && sections.length > 0) break;
-
-    sections.push(section);
-    totalChars += section.length;
-  }
-
-  if (sections.length === 0) return "";
-
-  return `## Recent Sessions\n\n${sections.join("\n\n---\n\n")}`;
 }
 
 // --- Helpers ---

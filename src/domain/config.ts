@@ -43,8 +43,6 @@ export interface ShakaConfig {
     readonly name: string;
   };
   readonly memory?: {
-    readonly learnings_budget?: number;
-    readonly sessions_budget?: number;
     readonly recency_window_days?: number;
     readonly search_max_results?: number;
     readonly knowledge_enabled?: boolean;
@@ -282,15 +280,17 @@ export async function ensureConfigComplete(shakaHome: string): Promise<boolean> 
   }
 
   const memoryDefaults = {
-    learnings_budget: 6000,
-    sessions_budget: 5000,
     recency_window_days: 90,
     search_max_results: 10,
     knowledge_enabled: true,
     maintenance: { enabled: true },
   };
   const before = JSON.stringify(config.memory);
-  const existingMemory = (config.memory ?? {}) as Record<string, unknown>;
+  // The session-start byte budget replaced these; leaving them would suggest they still work.
+  const { learnings_budget, sessions_budget, ...existingMemory } = (config.memory ?? {}) as Record<
+    string,
+    unknown
+  >;
   config.memory = {
     ...memoryDefaults,
     ...existingMemory,

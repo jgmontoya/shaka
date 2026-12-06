@@ -47,7 +47,7 @@ describe("shouldRunMaintenance", () => {
     const now = new Date("2026-03-30T12:00:00Z");
     const state = { lastRun: "2026-03-29T11:00:00Z", entryCountAtLastRun: 30 };
 
-    // Create many entries for /projects/myapp so selectLearnings can't fit them all
+    // Create enough /projects/myapp entries to exceed the prune-pressure threshold
     const entries = Array.from({ length: 40 }, (_, i) =>
       makeEntry({
         title: `Long Learning Entry Number ${i} That Takes Up Budget Space`,

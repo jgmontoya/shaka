@@ -1,7 +1,8 @@
 /**
  * Claude Code provider configuration.
  * Installs hooks in ~/.claude/settings.json, agents in ~/.claude/agents/,
- * skills in ~/.claude/skills/, and commands in ~/.claude/skills/.
+ * skills in ~/.claude/skills/, commands in ~/.claude/skills/, and a ~/.claude/rules/shaka/
+ * link to the standing instructions rendered in ${shakaHome}/memory/claude-rules/.
  *
  * Hooks are discovered from ${shakaHome}/system/hooks/*.ts and ${shakaHome}/customizations/hooks/*.ts
  * Agents are discovered from ${shakaHome}/system/agents/*.md
@@ -30,12 +31,31 @@ import {
 import { CLAUDE_PERMISSION_DEFAULTS, mergeClaudePermissions } from "../permissions";
 import type {
   CommandInstallConfig,
+  ComponentStatus,
   InstallConfig,
   InstallationStatus,
+  InstructionChannelStatus,
   PermissionMode,
   ProviderConfigurer,
 } from "../types";
 import { checkClaudeCommands, installClaudeCommands, uninstallClaudeCommands } from "./commands";
+import { checkClaudeRules, installClaudeRules, uninstallClaudeRules } from "./instructions";
+
+/**
+ * Hooks told which provider runs them: session.start checks whether Claude's rules
+ * already carry the standing instructions; session.end picks the transcript parser.
+ */
+const PROVIDER_AWARE_EVENTS: ReadonlySet<HookEvent> = new Set(["session.start", "session.end"]);
+
+const RULES_STATUS: Record<InstructionChannelStatus, ComponentStatus> = {
+  current: { ok: true },
+  stale: { ok: false, issue: "rules/shaka is out of date; run `shaka reload`" },
+  absent: { ok: false, issue: "rules/shaka link not found; run `shaka reload`" },
+  blocked: {
+    ok: false,
+    issue: "rules/shaka is not Shaka's link; move it aside, then run `shaka reload`",
+  },
+};
 
 /** Default command runner using Bun.spawn. */
 async function defaultRunCommand(args: string[]): Promise<{ exitCode: number; stderr: string }> {
@@ -233,6 +253,8 @@ export class ClaudeProviderConfigurer implements ProviderConfigurer {
       const skillsTarget = join(this.claudeHome, "skills");
       await installPerSkillSymlinks(join(config.shakaHome, "skills"), skillsTarget);
 
+      await installClaudeRules(config.shakaHome, this.claudeHome);
+
       return ok(undefined);
     } catch (e) {
       return err(e instanceof Error ? e : new Error(String(e)));
@@ -353,8 +375,7 @@ export class ClaudeProviderConfigurer implements ProviderConfigurer {
       registerHooksWithMatchers(eventHooks, hooksWithMatchers);
       registerHooksWithoutMatchers(eventHooks, hooksWithoutMatchers);
 
-      // session.end hooks get --provider claude so the worker uses the right transcript parser
-      if (shakaEvent === "session.end") {
+      if (PROVIDER_AWARE_EVENTS.has(shakaEvent)) {
         appendProviderArg(eventHooks, "claude");
       }
     }
@@ -402,6 +423,8 @@ export class ClaudeProviderConfigurer implements ProviderConfigurer {
       // Remove commands
       await this.uninstallCommands(config);
 
+      await uninstallClaudeRules(config.shakaHome, this.claudeHome);
+
       return ok(undefined);
     } catch (e) {
       return err(e instanceof Error ? e : new Error(String(e)));
@@ -426,8 +449,24 @@ export class ClaudeProviderConfigurer implements ProviderConfigurer {
       "installed skills",
     );
     const commands = await this.checkCommands(config);
+    const instructions = await this.checkInstructions(config);
 
-    return { hooks, agents, skills, installedSkills, commands };
+    return { hooks, agents, skills, installedSkills, commands, instructions };
+  }
+
+  private async checkInstructions(config: InstallConfig): Promise<ComponentStatus> {
+    try {
+      return RULES_STATUS[await this.instructionChannelStatus(config)];
+    } catch (e) {
+      return {
+        ok: false,
+        issue: `rules/shaka could not be checked: ${e instanceof Error ? e.message : String(e)}`,
+      };
+    }
+  }
+
+  instructionChannelStatus(config: InstallConfig): Promise<InstructionChannelStatus> {
+    return checkClaudeRules(config.shakaHome, this.claudeHome);
   }
 
   private async checkHooks(): Promise<{ ok: boolean; issue?: string }> {

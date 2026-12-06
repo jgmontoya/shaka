@@ -8,10 +8,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 
 ### Added
 
+- Standing orders: rules you write in `user/standing-orders.md` reach every session, and the agent follows them over a conflicting memory note. On Claude Code, Shaka renders them with the memory protocol into `memory/claude-rules/shaka.md` in its own home and links `~/.claude/rules/shaka/` to that directory, the way it links agents. Claude loads the rule into main sessions and subagents and re-reads it at compaction. Where the rule is current, session-start leaves the instructions out of its budget. opencode, Codex and Pi receive them in the session-start payload; standing orders longer than about 750 bytes arrive there as a pointer to the file. `shaka doctor` reports a rule that is out of date, a missing link, a directory of yours in the link's place (which Shaka keeps), or a source it can't read; `shaka reload` renders it again and `shaka uninstall` removes both.
+
 - Memory records how each session capture and prompt classification ended, one JSON line per event in `memory/events/<YYYY-MM>.jsonl`. A capture is published, skipped with a reason, or failed at a named stage, and carries each inference provider's attempt and failure reason. Events never hold prompts, model output, stderr or credentials. The ledger keeps the current and two previous UTC months, and on POSIX its files are readable only by their owner.
 
 ### Changed
 
+- The session-start payload now fits in 9,000 bytes. Claude Code previously showed the model only its first 2,000 characters, and Codex only its beginning and end, so most of Shaka's context never reached the model. The payload carries `reasoning-core.md` (a 2.3 KB summary of the framework), a memory protocol telling the agent when to consult memory, the most relevant learnings, knowledge topics with one-line summaries, and recent work as one line per rollup or session with its path. Entries are never cut mid-way: a section that can't fit everything ends with a pointer to the rest, a reasoning core or memory protocol too long to include is replaced by a pointer to its file, and room is kept for every section's pointer. `shaka doctor --context` reports each section's bytes and omissions from the same code the hook runs.
+- Session start loads `reasoning-core.md` instead of the full `base-reasoning-framework.md`, which stays on disk and is linked from the payload. A customized framework is no longer loaded at startup; put startup guidance in `customizations/reasoning-core.md`.
+- Recent work and rollups come from this exact directory. Sessions and rollups of parent and nested directories are no longer listed.
+- Learnings scoped nearer to the current directory are delivered first, then broader ancestors, then global ones; an oversized learning is skipped instead of always admitted.
+- Codex runs the session-start hook on every session source, so context returns after `/clear` and compaction.
 - Inference treats an empty reply as a failed attempt and tries the next provider. `InferenceResult` lists every attempt in `attempts`, so a failed primary provider stays visible after a fallback succeeds.
 - Session summaries are accepted without the frontmatter the hook supplies anyway, after a preamble, and with numbered headings. Headings inside code fences are content, so a quoted example can no longer remove stored text, supply knowledge or learnings, or retract a session's earlier learnings.
 - A reply without a usable Learnings section, and a rollup or maintenance step whose inference fails, are recorded as failed steps instead of a clean success.
@@ -25,10 +32,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 - When `SHAKA_CLAUDE_CODE_OAUTH_TOKEN` is set, Shaka's Claude inference uses it even if the parent environment holds a stale `CLAUDE_CODE_OAUTH_TOKEN`.
 - Topic-page citation checks ignore headings and bullets inside code fences.
 - On Windows, the session-end hook no longer exits silently partway through its work.
+- Pi sessions are captured. The extension read a session id and transcript path that Pi's session manager doesn't have, so every Pi session reached Shaka's hooks as `unknown` and session-end found no transcript. It now asks the session manager for both.
+- Pi sessions keep Shaka's session context, standing orders included, after the first turn. Pi rebuilds the system prompt on every turn, so the extension now adds the context to each turn instead of only the first. A session start that fails without output is tried again on the next turn.
 
 ### Removed
 
 - `truncateTranscript` is no longer exported from the package root. Use `excerptTranscript`.
+- `memory.learnings_budget` and `memory.sessions_budget`: the session-start byte budget replaces them, and `shaka reload` removes them from `config.json`. Weekly and monthly rollups are no longer injected at startup.
+- `selectLearnings`, `loadRollups`, `loadKnowledgeIndex`, `selectRecentSummaries` and `renderSessionSection` are no longer exported. Use `assembleSessionContext`.
 
 ## [0.16.0] - 2026-11-29
 

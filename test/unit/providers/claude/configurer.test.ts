@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeLink } from "../../../../src/platform/paths";
@@ -222,6 +222,15 @@ console.log("test");
       const shakaEntry = settings.hooks.SessionEnd.find((h: { matcher?: string }) => !h.matcher);
       expect(shakaEntry).toBeDefined();
       expect(shakaEntry.hooks[0].command).toContain("session-end.ts");
+    });
+
+    test("tells session-start hooks they run under Claude", async () => {
+      const configurer = new ClaudeProviderConfigurer({ claudeHome: testClaudeHome });
+
+      await configurer.install({ shakaHome: testShakaHome });
+
+      const settings = await Bun.file(`${testClaudeHome}/settings.json`).json();
+      expect(settings.hooks.SessionStart[0].hooks[0].command).toEndWith(" --provider claude");
     });
 
     test("installs multiple hooks for different events", async () => {
@@ -590,6 +599,112 @@ console.log("custom");
 
       expect(result.agents.ok).toBe(false);
       expect(result.agents.issue).toContain("wrong location");
+    });
+  });
+
+  describe("standing instructions", () => {
+    const rulesDir = () => join(testClaudeHome, "rules");
+
+    beforeEach(async () => {
+      await Bun.write(join(testShakaHome, "system/memory-protocol.md"), "PROTOCOL-MARKER");
+      await Bun.write(
+        join(testShakaHome, "user/standing-orders.md"),
+        "# Standing orders\n\n- ORDER",
+      );
+    });
+
+    test("install keeps them in Shaka's home, reached through one link in Claude's rules", async () => {
+      const configurer = new ClaudeProviderConfigurer({ claudeHome: testClaudeHome });
+
+      await configurer.install({ shakaHome: testShakaHome });
+
+      expect(await readdir(rulesDir())).toEqual(["shaka"]);
+      const rule = join(rulesDir(), "shaka", "shaka.md");
+      const rules = await Bun.file(rule).text();
+      expect(rules).toContain("PROTOCOL-MARKER");
+      expect(rules).toContain("# Standing orders\n\n- ORDER");
+      expect(await realpath(rule)).toStartWith(await realpath(testShakaHome));
+    });
+
+    test("the rule is current after install and stale once the standing orders change", async () => {
+      const configurer = new ClaudeProviderConfigurer({ claudeHome: testClaudeHome });
+      await configurer.install({ shakaHome: testShakaHome });
+      expect(await configurer.instructionChannelStatus({ shakaHome: testShakaHome })).toBe(
+        "current",
+      );
+      expect(
+        (await configurer.checkInstallation({ shakaHome: testShakaHome })).instructions,
+      ).toEqual({
+        ok: true,
+      });
+
+      await Bun.write(join(testShakaHome, "user/standing-orders.md"), "# Standing orders\n\n- NEW");
+
+      expect(await configurer.instructionChannelStatus({ shakaHome: testShakaHome })).toBe("stale");
+      const { instructions } = await configurer.checkInstallation({ shakaHome: testShakaHome });
+      expect(instructions?.ok).toBe(false);
+      expect(instructions?.issue).toContain("shaka reload");
+    });
+
+    test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+      "a standing-orders file that can't be read is reported, and the other checks still run",
+      async () => {
+        const configurer = new ClaudeProviderConfigurer({ claudeHome: testClaudeHome });
+        await configurer.install({ shakaHome: testShakaHome });
+        const standingOrders = join(testShakaHome, "user/standing-orders.md");
+        await chmod(standingOrders, 0o000);
+
+        const status = await configurer.checkInstallation({ shakaHome: testShakaHome });
+
+        expect(status.instructions?.ok).toBe(false);
+        expect(status.instructions?.issue).toContain(standingOrders);
+        expect(status.agents.ok).toBe(true);
+      },
+    );
+
+    test("uninstall removes the link and Shaka's rendered rule", async () => {
+      const configurer = new ClaudeProviderConfigurer({ claudeHome: testClaudeHome });
+      await configurer.install({ shakaHome: testShakaHome });
+
+      await configurer.uninstall({ shakaHome: testShakaHome });
+
+      expect(await readdir(rulesDir())).toEqual([]);
+      expect(await readdir(join(testShakaHome, "memory"))).not.toContain("claude-rules");
+      expect(await configurer.instructionChannelStatus({ shakaHome: testShakaHome })).toBe(
+        "absent",
+      );
+    });
+
+    test("a link to anywhere but Shaka's rendered rule is stale", async () => {
+      const configurer = new ClaudeProviderConfigurer({ claudeHome: testClaudeHome });
+      await configurer.install({ shakaHome: testShakaHome });
+      const elsewhere = join(testShakaHome, "elsewhere");
+      await mkdir(elsewhere, { recursive: true });
+      await removeLink(join(rulesDir(), "shaka"));
+      await symlink(elsewhere, join(rulesDir(), "shaka"), "junction");
+
+      expect(await configurer.instructionChannelStatus({ shakaHome: testShakaHome })).toBe("stale");
+
+      await configurer.install({ shakaHome: testShakaHome });
+      expect(await configurer.instructionChannelStatus({ shakaHome: testShakaHome })).toBe(
+        "current",
+      );
+    });
+
+    test("a directory of the user's in the link's place is kept and reported as blocking it", async () => {
+      const own = join(rulesDir(), "shaka", "own.md");
+      await Bun.write(own, "OWN-RULE");
+      const configurer = new ClaudeProviderConfigurer({ claudeHome: testClaudeHome });
+
+      await configurer.install({ shakaHome: testShakaHome });
+
+      expect(await Bun.file(own).text()).toBe("OWN-RULE");
+      expect(await configurer.instructionChannelStatus({ shakaHome: testShakaHome })).toBe(
+        "blocked",
+      );
+      const { instructions } = await configurer.checkInstallation({ shakaHome: testShakaHome });
+      expect(instructions?.ok).toBe(false);
+      expect(instructions?.issue).toContain("move it aside");
     });
   });
 

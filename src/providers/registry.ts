@@ -38,6 +38,10 @@ export function getEnabledProviderNames(config: ShakaConfig): ProviderName[] {
   return getProviderNames().filter((name) => config.providers[name]?.enabled);
 }
 
+export function isProviderName(value: unknown): value is ProviderName {
+  return typeof value === "string" && Object.hasOwn(PROVIDER_MODULE_BY_NAME, value);
+}
+
 export function getProviderModule(name: ProviderName): ProviderModule {
   return PROVIDER_MODULE_BY_NAME[name];
 }

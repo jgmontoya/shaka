@@ -508,6 +508,11 @@ function parseTopicMeta(slug: string, content: string): TopicPageMeta | null {
   };
 }
 
+/** Frontmatter text as a table cell, which must stay on one line. */
+function tableCell(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
 /**
  * Rebuild _index.md deterministically from topic page frontmatter.
  * No LLM call — reads all topic pages and generates the index table.
@@ -533,7 +538,7 @@ export async function rebuildIndex(knowledgeDir: string): Promise<void> {
 
   const rows = metas.map(
     (m) =>
-      `| [${m.title}](${topicFilePath(knowledgeDir, m.slug)}) | ${m.confidence} | ${m.updated} | ${m.summary} |`,
+      `| [${tableCell(m.title)}](${topicFilePath(knowledgeDir, m.slug)}) | ${m.confidence} | ${m.updated} | ${tableCell(m.summary)} |`,
   );
 
   const content = `${header}\n${tableHeader}\n${rows.join("\n")}\n`;
@@ -868,24 +873,29 @@ async function updateManifest(
 
 // --- Session-start injection ---
 
-/**
- * Load the knowledge index for context injection at session start.
- * Returns the _index.md content with a header, or empty string if none available.
- *
- * The index contains one-line summaries and absolute file paths for each topic.
- * The LLM can read individual topic pages on demand if it needs deeper context.
- */
-export async function loadKnowledgeIndex(memoryDir: string, cwd: string): Promise<string> {
-  const knowledgeDir = await resolveKnowledgeProjectDir(memoryDir, cwd);
-  const indexPath = join(knowledgeDir, "_index.md");
+export interface KnowledgeIndexListing {
+  readonly indexPath: string;
+  /** One line per topic, in index order (most recently updated first). */
+  readonly topics: readonly string[];
+}
+
+/** Matches a topic row written by `rebuildIndex`; the summary may itself contain pipes. */
+const INDEX_ROW = /^\| (\[.+?\]\(.+?\)) \| [^|]+ \| ([^|]+?) \| (.*) \|$/;
+
+/** List the compiled topics for a CWD as one line each: link, update date and summary. */
+export async function listKnowledgeTopics(
+  memoryDir: string,
+  cwd: string,
+): Promise<KnowledgeIndexListing> {
+  const indexPath = join(await resolveKnowledgeProjectDir(memoryDir, cwd), "_index.md");
   const file = Bun.file(indexPath);
+  if (!(await file.exists())) return { indexPath, topics: [] };
 
-  if (!(await file.exists())) return "";
-
-  const content = await file.text();
-  if (!content.trim()) return "";
-
-  return `## Project Knowledge Base\n\nThe following topics have been compiled from past sessions.\nRead individual topic pages when you need deeper context.\n\n${content}`;
+  const topics = (await file.text()).split("\n").flatMap((line) => {
+    const row = INDEX_ROW.exec(line);
+    return row ? [`- ${row[1]} (updated ${row[2]}): ${row[3]}`] : [];
+  });
+  return { indexPath, topics };
 }
 
 // --- Bootstrap types ---

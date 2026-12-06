@@ -10,13 +10,11 @@ import {
   buildFoldPrompt,
   currentIsoWeek,
   currentMonth,
-  findMatchingProjects,
   gatherMonthWeeklies,
   gatherTodaySessions,
   gatherWeekDailies,
   isoWeekString,
   loadRollup,
-  loadRollups,
   needsRollover,
   parseRollupFile,
   projectDir,
@@ -552,145 +550,6 @@ date: "2026-W08"
       expect(result).toHaveLength(2);
       expect(result[0]!.date).toBe("2026-W06");
       expect(result[1]!.date).toBe("2026-W09");
-    });
-  });
-
-  // --- findMatchingProjects ---
-
-  describe("findMatchingProjects", () => {
-    test("finds exact CWD match", async () => {
-      const rollupsDir = join(testDir, "rollups");
-      const projDir = join(rollupsDir, "-Users-j-Documents-shaka");
-      await mkdir(projDir, { recursive: true });
-      await Bun.write(
-        join(projDir, "daily.md"),
-        serializeRollup(makeRollup({ cwd: "/Users/j/Documents/shaka" })),
-      );
-
-      const result = await findMatchingProjects(rollupsDir, "/Users/j/Documents/shaka");
-      expect(result).toHaveLength(1);
-    });
-
-    test("finds subdirectory match", async () => {
-      const rollupsDir = join(testDir, "rollups");
-      const projDir = join(rollupsDir, "-Users-j-Documents-shaka");
-      await mkdir(projDir, { recursive: true });
-      await Bun.write(
-        join(projDir, "daily.md"),
-        serializeRollup(makeRollup({ cwd: "/Users/j/Documents/shaka" })),
-      );
-
-      const result = await findMatchingProjects(rollupsDir, "/Users/j/Documents/shaka/src");
-      expect(result).toHaveLength(1);
-    });
-
-    test("does not match unrelated projects", async () => {
-      const rollupsDir = join(testDir, "rollups");
-      const projDir = join(rollupsDir, "-Users-j-Documents-other");
-      await mkdir(projDir, { recursive: true });
-      await Bun.write(
-        join(projDir, "daily.md"),
-        serializeRollup(makeRollup({ cwd: "/Users/j/Documents/other" })),
-      );
-
-      const result = await findMatchingProjects(rollupsDir, "/Users/j/Documents/shaka");
-      expect(result).toHaveLength(0);
-    });
-
-    test("does not false-match path prefixes (repo vs repo-old)", async () => {
-      const rollupsDir = join(testDir, "rollups");
-      const projDir = join(rollupsDir, "-Users-j-repo");
-      await mkdir(projDir, { recursive: true });
-      await Bun.write(
-        join(projDir, "daily.md"),
-        serializeRollup(makeRollup({ cwd: "/Users/j/repo" })),
-      );
-
-      const result = await findMatchingProjects(rollupsDir, "/Users/j/repo-old");
-      expect(result).toHaveLength(0);
-    });
-
-    test("returns empty for nonexistent rollups dir", async () => {
-      const result = await findMatchingProjects(join(testDir, "nope"), "/any/path");
-      expect(result).toHaveLength(0);
-    });
-  });
-
-  // --- loadRollups (session-start) ---
-
-  describe("loadRollups", () => {
-    test("returns empty string when no rollups exist", async () => {
-      const result = await loadRollups(testDir, "/Users/j/Documents/shaka");
-      expect(result).toBe("");
-    });
-
-    test("returns formatted markdown with all available periods", async () => {
-      const rollupsDir = join(testDir, "rollups");
-      const projDir = join(rollupsDir, "-Users-j-Documents-shaka");
-      await mkdir(projDir, { recursive: true });
-
-      await Bun.write(
-        join(projDir, "daily.md"),
-        serializeRollup(makeRollup({ period: "daily", date: "2026-02-22", body: "- Daily work" })),
-      );
-      await Bun.write(
-        join(projDir, "weekly.md"),
-        serializeRollup(
-          makeRollup({ period: "weekly", date: "2026-W08", body: "- Weekly themes" }),
-        ),
-      );
-      await Bun.write(
-        join(projDir, "monthly.md"),
-        serializeRollup(
-          makeRollup({ period: "monthly", date: "2026-02", body: "- Monthly direction" }),
-        ),
-      );
-
-      const result = await loadRollups(testDir, "/Users/j/Documents/shaka");
-      expect(result).toContain("## Rolling Summaries");
-      expect(result).toContain("### Monthly Summary (2026-02)");
-      expect(result).toContain("### Weekly Summary (2026-W08)");
-      expect(result).toContain("### Daily Summary (2026-02-22)");
-      // Monthly should come before weekly, weekly before daily
-      const monthlyIdx = result.indexOf("Monthly Summary");
-      const weeklyIdx = result.indexOf("Weekly Summary");
-      const dailyIdx = result.indexOf("Daily Summary");
-      expect(monthlyIdx).toBeLessThan(weeklyIdx);
-      expect(weeklyIdx).toBeLessThan(dailyIdx);
-    });
-
-    test("skips rollups with empty body", async () => {
-      const rollupsDir = join(testDir, "rollups");
-      const projDir = join(rollupsDir, "-Users-j-Documents-shaka");
-      await mkdir(projDir, { recursive: true });
-
-      await Bun.write(
-        join(projDir, "daily.md"),
-        serializeRollup(makeRollup({ period: "daily", body: "" })),
-      );
-      await Bun.write(
-        join(projDir, "weekly.md"),
-        serializeRollup(makeRollup({ period: "weekly", date: "2026-W08", body: "- Has content" })),
-      );
-
-      const result = await loadRollups(testDir, "/Users/j/Documents/shaka");
-      expect(result).not.toContain("Daily Summary");
-      expect(result).toContain("Weekly Summary");
-    });
-
-    test("matches CWD prefix for subdirectory sessions", async () => {
-      const rollupsDir = join(testDir, "rollups");
-      const projDir = join(rollupsDir, "-Users-j-Documents-shaka");
-      await mkdir(projDir, { recursive: true });
-
-      await Bun.write(
-        join(projDir, "daily.md"),
-        serializeRollup(makeRollup({ cwd: "/Users/j/Documents/shaka", body: "- Some work" })),
-      );
-
-      // CWD is a subdirectory of the rollup's CWD
-      const result = await loadRollups(testDir, "/Users/j/Documents/shaka/src");
-      expect(result).toContain("## Rolling Summaries");
     });
   });
 });

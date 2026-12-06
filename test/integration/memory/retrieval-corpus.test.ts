@@ -5,7 +5,7 @@ import { basename, join, relative, resolve, sep } from "node:path";
 import memorySearchTool from "../../../defaults/system/tools/memory-search";
 import { createMemoryCommand } from "../../../src/commands/memory/index";
 import { findKnowledgeSourceImpact, inspectKnowledge } from "../../../src/memory/inspection";
-import { loadKnowledgeIndex, rebuildIndex } from "../../../src/memory/knowledge";
+import { listKnowledgeTopics, rebuildIndex } from "../../../src/memory/knowledge";
 import { appendToArchive, writeLearnings } from "../../../src/memory/learning-store";
 import type { LearningCategory, LearningEntry } from "../../../src/memory/learnings";
 import { projectSlug } from "../../../src/memory/rollups";
@@ -379,7 +379,7 @@ Deterministic context fixture.
       await rebuildIndex(knowledgeDir);
       const beforeLoad = await hashDirectory(contextMemoryDir);
 
-      const rendered = await loadKnowledgeIndex(contextMemoryDir, cwd);
+      const rendered = (await listKnowledgeTopics(contextMemoryDir, cwd)).topics.join("\n");
 
       for (const title of expectedTitles) expect(rendered).toContain(title);
       expect(rendered.length).toBeLessThanOrEqual(contextCase.maxCharacters);

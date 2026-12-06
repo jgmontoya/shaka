@@ -61,16 +61,12 @@ function buildEventEntries(
   }
 
   if (withoutMatchers.length > 0) {
-    const entry: CodexHookEntry = {
+    entries.push({
       hooks: withoutMatchers.map((h) => ({
         type: "command" as const,
         command: `bun ${shellQuotePosix(wrapperPath)} ${codexEvent} ${shellQuotePosix(h.path)}`,
       })),
-    };
-    if (codexEvent === "SessionStart") {
-      entry.matcher = "startup|resume";
-    }
-    entries.push(entry);
+    });
   }
 
   return entries;

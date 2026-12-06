@@ -52,7 +52,7 @@ bun run src/index.ts --help
 
 After `shaka init`, Shaka works through provider hooks:
 
-1. **You start a session** (Claude Code, opencode, Codex, or Pi). The `session-start` hook loads the reasoning framework, edited top-level user files, selected learnings, the project knowledge index, rollups, and recent session summaries into the conversation context.
+1. **You start a session** (Claude Code, opencode, Codex, or Pi). The `session-start` hook loads the reasoning core, the memory protocol and your standing orders, the most relevant learnings, the project knowledge index, pointers to recent work, and edited top-level user files. The payload stays under 9,000 bytes because providers truncate larger hook output; whatever doesn't fit is replaced by a pointer to where it lives. Claude Code loads the memory protocol and standing orders as a user rule instead, which also reaches subagents and survives compaction. The rule is rendered into `memory/claude-rules/` in Shaka's home, and `~/.claude/rules/shaka/` links to it.
 
 2. **You work normally.** Type prompts, ask questions, write code. Shaka is transparent.
 
@@ -95,11 +95,12 @@ For the rationale behind key structural decisions, see [Architecture Decisions](
 │   ├── goals.md              # Specific objectives
 │   ├── projects.md           # Active projects and paths
 │   ├── tech-stack.md         # Preferred technologies
+│   ├── standing-orders.md    # Rules every session and subagent follows
 │   └── <your-folders>/       # Subdirectories are NOT auto-loaded
 │       └── ...
 │
 ├── memory/                   # What Shaka learns about you (dynamic)
-│   └── ...                   # Summaries, learnings, rollups, security logs
+│   └── ...                   # Summaries, learnings, rollups, security logs, rendered Claude rules
 │
 ├── customizations/           # Your OVERRIDES for system/
 │   ├── base-reasoning-framework.md  # (example) Your reasoning variant
@@ -110,7 +111,9 @@ For the rationale behind key structural decisions, see [Architecture Decisions](
 ├── skills.json               # Tracks installed skills (source, provider, version)
 │
 ├── system/ → <repo>/defaults/system  # Symlink to framework (replaced on upgrade)
-│   ├── base-reasoning-framework.md   # Default reasoning framework
+│   ├── reasoning-core.md     # Reasoning summary loaded at session start
+│   ├── base-reasoning-framework.md   # Full reasoning framework (reference)
+│   ├── memory-protocol.md    # When and how the agent consults memory
 │   ├── hooks/                # Event-driven automation
 │   ├── commands/             # Slash commands (markdown)
 │   ├── workflows/            # Multi-step pipelines (yaml)
@@ -121,7 +124,7 @@ For the rationale behind key structural decisions, see [Architecture Decisions](
 └── config.json               # Configuration file
 ```
 
-> **User file loading:** Edited `.md` files directly under `user/` are injected into the AI's context at session start; unchanged default templates are skipped. **Keep this level lean** — only files that are useful in every session, such as profile, assistant behavior, missions, goals, active projects, and tech stack. For detailed reference material (style guides, API docs, project specifics), create subdirectories. Subdirectory files are **not** auto-loaded — the model can read them on demand when relevant.
+> **User file loading:** Edited `.md` files directly under `user/` are injected into the AI's context at session start; unchanged default templates are skipped. **Keep this level lean** — only files that are useful in every session, such as profile, assistant behavior, missions, goals, active projects, and tech stack. For detailed reference material (style guides, API docs, project specifics), create subdirectories. `standing-orders.md` is the exception: it holds rules that override memory, and travels with the memory protocol (to subagents too, on Claude Code). Run `shaka reload` after editing it. Subdirectory files are **not** auto-loaded — the model can read them on demand when relevant.
 >
 > **Index pattern:** If you add subdirectories, create a `user/index.md` to help the model discover them. Since it lives at the top level, it gets auto-loaded and acts as a routing guide:
 >
@@ -210,7 +213,7 @@ shaka memory check            # Check knowledge and learning storage integrity
 2. Prompts for provider selection (or use `--claude`/`--opencode`/`--codex`/`--pi`/`--all`)
 3. Creates `user/`, `memory/`, `customizations/` directories
 4. Symlinks `system/` to the repo's `defaults/system/`
-5. Copies user file templates (`user.md`, `assistant.md`, `missions.md`, `goals.md`, `projects.md`, `tech-stack.md`)
+5. Copies user file templates (`user.md`, `assistant.md`, `missions.md`, `goals.md`, `projects.md`, `tech-stack.md`, `standing-orders.md`)
 6. Registers the `shaka` package globally via `bun link`
 7. Installs hooks for selected providers
 8. Tracks version in `.shaka-version`
@@ -226,9 +229,9 @@ shaka memory check            # Check knowledge and learning storage integrity
 
 ## Base Reasoning Framework
 
-Shaka uses a structured reasoning framework inspired by [PAI's Algorithm](https://github.com/danielmiessler/TheAlgorithm), loaded at session start. The default framework asks the AI to work through 7 phases — OBSERVE, THINK, PLAN, BUILD, EXECUTE, VERIFY, LEARN — and define testable success criteria (ISC) before acting.
+Shaka uses a structured reasoning framework inspired by [PAI's Algorithm](https://github.com/danielmiessler/TheAlgorithm). The default framework asks the AI to work through 7 phases — OBSERVE, THINK, PLAN, BUILD, EXECUTE, VERIFY, LEARN — and define testable success criteria (ISC) before acting. Session start loads `reasoning-core.md`, a summary of about 2.3 KB, with a pointer to the full framework.
 
-To customize, copy `system/base-reasoning-framework.md` to `customizations/` and edit. For details, see [Reasoning Framework](docs/reasoning-framework.md).
+To customize what loads at session start, copy `system/reasoning-core.md` to `customizations/` and edit. For details, see [Reasoning Framework](docs/reasoning-framework.md).
 
 ## Core Concepts
 
@@ -560,8 +563,8 @@ Persistent context that survives sessions. The memory system captures what happe
 
 - **Session summarization** — The `session-end` hook parses transcripts (Claude Code JSONL, opencode export JSON, Codex JSONL, or Pi JSONL) and generates structured summaries using AI inference
 - **Summary storage** — Summaries are stored as markdown with YAML frontmatter in `memory/sessions/`
-- **Session context** - The `session-start` hook loads recent summaries from the current project scope
-- **Rolling summaries** — Daily, weekly, and monthly rollups compress session history into persistent per-project digests, loaded into context at session start
+- **Session context** - The `session-start` hook lists this directory's daily rollup and newest session summaries, one line each with the file path, so the agent can open the ones that matter
+- **Rolling summaries** — Daily, weekly, and monthly rollups compress session history into persistent per-project digests
 - **Search** - `shaka memory search <query>` searches the current project's summaries, active and archived learnings, and compiled knowledge. Global learnings remain visible. Pass `--all` for an explicit cross-project search. The same scope rules apply to the MCP tool, which accepts `all_projects: true`.
 - **Knowledge compilation** — `shaka memory compile` extracts reusable project knowledge from session summaries into topic pages and a loadable index
 - **Review** - `shaka memory review` provides an interactive TUI for browsing, deleting, and correcting learning scope. Excluding a CWD rewrites the active `cwds`; including it reverses the stored exclusion. Use `--cwd <path>` to review another project. `--prune` adds AI-assisted quality scoring to flag low-value entries.

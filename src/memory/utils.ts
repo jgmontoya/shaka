@@ -34,6 +34,11 @@ export function isPathRelated(a: string, b: string): boolean {
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
 
+/** Check if two paths name the same directory. */
+export function isSamePath(a: string, b: string): boolean {
+  return relative(a, b) === "";
+}
+
 /** Check if either path contains the other, treating nested CWDs as one project scope. */
 export function arePathsRelated(a: string, b: string): boolean {
   return isPathRelated(a, b) || isPathRelated(b, a);

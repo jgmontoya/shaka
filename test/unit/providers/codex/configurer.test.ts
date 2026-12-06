@@ -619,7 +619,7 @@ if (import.meta.main) {
       expect(resolve(target)).toBe(resolve(join(testShakaHome, "system", "agents")));
     });
 
-    test("hooks.json SessionStart entry has startup|resume matcher", async () => {
+    test("hooks.json SessionStart entry fires on every source, including clear and compact", async () => {
       await Bun.write(
         join(testShakaHome, "system", "hooks", "session-start.ts"),
         `export const TRIGGER = ["session.start"] as const;\nconsole.log("test");\n`,
@@ -630,7 +630,7 @@ if (import.meta.main) {
 
       const hooksJson = await Bun.file(join(testCodexHome, "hooks.json")).json();
       const entry = hooksJson.hooks.SessionStart[0];
-      expect(entry.matcher).toBe("startup|resume");
+      expect(entry.matcher).toBeUndefined();
     });
 
     test("hooks.json UserPromptSubmit entry has no matcher", async () => {

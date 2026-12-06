@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm, rmdir, symlink, utimes } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm, rmdir, symlink, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Eta } from "eta";
 import { recoverStaleCodexMarker } from "../../../defaults/system/hooks/session-start";
 import { writeSummary } from "../../../src/memory/storage";
+import { ClaudeProviderConfigurer } from "../../../src/providers/claude/configurer";
 
 const repoRoot = join(import.meta.dir, "../../..");
 const defaultsDir = join(repoRoot, "defaults");
@@ -21,7 +22,7 @@ describe("emitted session context", () => {
   let projectDir: string;
   const workers: Bun.Subprocess[] = [];
 
-  async function writeConfig(sessionsBudget = 5000): Promise<void> {
+  async function writeConfig(): Promise<void> {
     await Bun.write(
       join(shakaHome, "config.json"),
       JSON.stringify({
@@ -31,7 +32,6 @@ describe("emitted session context", () => {
         providers: { claude: { enabled: false }, opencode: { enabled: false } },
         assistant: { name: "TestBot" },
         principal: { name: "Tester" },
-        memory: { sessions_budget: sessionsBudget },
       }),
     );
   }
@@ -61,19 +61,20 @@ describe("emitted session context", () => {
     return worker;
   }
 
-  async function runHook(): Promise<string> {
-    const userHome = join(testDir, "user-home");
-    const proc = Bun.spawn([process.execPath, hookPath], {
+  const userHome = () => join(testDir, "user-home");
+
+  async function runHook(args: string[] = []): Promise<string> {
+    const proc = Bun.spawn([process.execPath, hookPath, ...args], {
       cwd: projectDir,
       env: {
         ...process.env,
         SHAKA_HOME: shakaHome,
-        HOME: userHome,
-        USERPROFILE: userHome,
-        XDG_CONFIG_HOME: join(userHome, ".config"),
-        CLAUDE_CONFIG_DIR: join(userHome, ".claude"),
-        CODEX_HOME: join(userHome, ".codex"),
-        PI_CODING_AGENT_DIR: join(userHome, ".pi", "agent"),
+        HOME: userHome(),
+        USERPROFILE: userHome(),
+        XDG_CONFIG_HOME: join(userHome(), ".config"),
+        CLAUDE_CONFIG_DIR: join(userHome(), ".claude"),
+        CODEX_HOME: join(userHome(), ".codex"),
+        PI_CODING_AGENT_DIR: join(userHome(), ".pi", "agent"),
         CLAUDE_AGENT_TYPE: undefined,
         CLAUDE_PROJECT_DIR: undefined,
         SHAKA_OPENCODE_SUBAGENT: undefined,
@@ -348,31 +349,75 @@ if (import.meta.main) {
     });
   }
 
-  test("a customized reasoning framework replaces the system framework", async () => {
-    const systemFramework = await Bun.file(
-      join(defaultsDir, "system/base-reasoning-framework.md"),
-    ).text();
-    expect(await runHook()).toContain(systemFramework);
-
-    const customFramework = "# Project reasoning\n\nCUSTOM_FRAMEWORK_CONTEXT";
-    await Bun.write(join(shakaHome, "customizations/base-reasoning-framework.md"), customFramework);
+  test("delivers the shipped reasoning core and memory protocol within the byte budget", async () => {
+    const core = await Bun.file(join(defaultsDir, "system/reasoning-core.md")).text();
+    const protocol = await Bun.file(join(defaultsDir, "system/memory-protocol.md")).text();
 
     const context = await runHook();
-    expect(context).toContain(customFramework);
-    expect(context).not.toContain(systemFramework);
+
+    expect(context).toContain(core.trim());
+    expect(context).toContain(protocol.trim());
+    expect(context).toContain(join(shakaHome, "system/base-reasoning-framework.md"));
+    expect(Buffer.byteLength(context, "utf8")).toBeLessThanOrEqual(9_000);
   }, 15_000);
 
-  test("an empty framework override suppresses the shipped framework", async () => {
-    const systemFramework = await Bun.file(
-      join(defaultsDir, "system/base-reasoning-framework.md"),
-    ).text();
-    await Bun.write(join(shakaHome, "customizations/base-reasoning-framework.md"), "");
-    await writeUserFiles({ "notes.md": "CONTEXT_WITHOUT_FRAMEWORK" });
+  describe("under Claude, whose user rules can carry the standing instructions", () => {
+    const protocolText = async () =>
+      (await Bun.file(join(defaultsDir, "system/memory-protocol.md")).text()).trim();
+
+    async function installClaudeRules(): Promise<void> {
+      const configurer = new ClaudeProviderConfigurer({ claudeHome: join(userHome(), ".claude") });
+      const installed = await configurer.install({ shakaHome, permissionMode: "skip" });
+      expect(installed.ok).toBe(true);
+    }
+
+    test("leaves the memory protocol to the rules when they are current", async () => {
+      await installClaudeRules();
+
+      expect(await runHook(["--provider", "claude"])).not.toContain(await protocolText());
+      expect(await runHook()).toContain(await protocolText());
+    }, 15_000);
+
+    test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+      "still delivers everything when the rules can't be read",
+      async () => {
+        await installClaudeRules();
+        await chmod(join(userHome(), ".claude/rules/shaka/shaka.md"), 0o000);
+
+        expect(await runHook(["--provider", "claude"])).toContain(await protocolText());
+      },
+      15_000,
+    );
+
+    test("still delivers the instructions when the rules are out of date", async () => {
+      await installClaudeRules();
+      await Bun.write(
+        join(shakaHome, "user/standing-orders.md"),
+        "# Standing orders\n\n- NEW-ORDER",
+      );
+
+      const context = await runHook(["--provider", "claude"]);
+
+      expect(context).toContain(await protocolText());
+      expect(context).toContain("- NEW-ORDER");
+    }, 15_000);
+  });
+
+  test("a customized reasoning core replaces the shipped core", async () => {
+    const customCore = "# Project reasoning\n\nCUSTOM_CORE_CONTEXT";
+    await Bun.write(join(shakaHome, "customizations/reasoning-core.md"), customCore);
 
     const context = await runHook();
-    expect(context).toContain("CONTEXT_WITHOUT_FRAMEWORK");
-    expect(context).not.toContain(systemFramework);
-  });
+    expect(context).toContain(customCore);
+    expect(context).not.toContain("# Shaka Reasoning Core");
+  }, 15_000);
+
+  test("an empty reasoning-core override suppresses the shipped core", async () => {
+    await Bun.write(join(shakaHome, "customizations/reasoning-core.md"), "");
+
+    const context = await runHook();
+    expect(context).not.toContain("# Shaka Reasoning Core");
+  }, 15_000);
 
   test("skips unmodified plain-markdown user templates", async () => {
     const files: Record<string, string> = {};
@@ -418,7 +463,7 @@ if (import.meta.main) {
     expect(await runHook()).toContain(identity);
   }, 15_000);
 
-  test("includes related sessions and excludes an unrelated project", async () => {
+  test("includes this directory's sessions, not nested or unrelated ones", async () => {
     await writeSession({
       title: "Current project session",
       body: "CURRENT_PROJECT_SESSION_CONTEXT",
@@ -438,32 +483,25 @@ if (import.meta.main) {
     });
 
     const context = await runHook();
-    expect(context).toContain("CURRENT_PROJECT_SESSION_CONTEXT");
-    expect(context).toContain("NESTED_PROJECT_SESSION_CONTEXT");
-    expect(context).not.toContain("UNRELATED_PROJECT_SESSION_CONTEXT");
+    expect(context).toContain("Current project session");
+    expect(context).not.toContain("Nested project session");
+    expect(context).not.toContain("Unrelated project session");
   }, 15_000);
 
-  test("uses the configured session budget and preserves the first oversized summary", async () => {
-    const latestBody = `LATEST_SESSION_CONTEXT\n${"Latest session detail. ".repeat(10).trim()}`;
-    await writeSession({
-      title: "Latest session",
-      body: latestBody,
-      date: "2026-10-20",
-    });
-    await writeSession({
-      title: "Older session",
-      body: "OLDER_SESSION_CONTEXT",
-      date: "2026-10-19",
-    });
+  test("stdout stays within 9,000 bytes when memory is oversized", async () => {
+    for (let day = 1; day <= 28; day++) {
+      const date = `2026-10-${String(day).padStart(2, "0")}`;
+      await writeSession({
+        title: `Session ${date} ${"─".repeat(60)}`,
+        body: "🗣️ ".repeat(800),
+        date,
+      });
+    }
+    await writeUserFiles({ "notes.md": "─".repeat(20_000) });
 
-    const defaultContext = await runHook();
-    expect(defaultContext).toContain(latestBody);
-    expect(defaultContext).toContain("OLDER_SESSION_CONTEXT");
-
-    await writeConfig(1);
-
-    const limitedContext = await runHook();
-    expect(limitedContext).toContain(latestBody);
-    expect(limitedContext).not.toContain("OLDER_SESSION_CONTEXT");
+    const context = await runHook();
+    expect(Buffer.byteLength(context, "utf8")).toBeLessThanOrEqual(9_000);
+    expect(context).toContain("Session 2026-10-28");
+    expect(context).toContain(join(shakaHome, "user"));
   }, 15_000);
 });

@@ -63,7 +63,11 @@ function logInstallationStatus(status: InstallationStatus): boolean {
     `    Installed:     ${formatStatus(status.installedSkills.ok, status.installedSkills.issue)}`,
   );
   console.log(`    Commands:      ${formatStatus(status.commands.ok, status.commands.issue)}`);
-  return !isFullyInstalled(status);
+  if (status.instructions) {
+    const { ok, issue } = status.instructions;
+    console.log(`    Instructions:  ${formatStatus(ok, issue)}`);
+  }
+  return !isFullyInstalled(status) || status.instructions?.ok === false;
 }
 
 function logSkippedInstallationStatus(): void {
@@ -89,7 +93,10 @@ function logProviderHealth(provider: ProviderConfigurer): boolean {
   return hasIssues;
 }
 
-/** Check if all installation components are ok. */
+/**
+ * Whether the provider is wired up. The instructions copy is left out: it goes stale
+ * whenever the user edits their standing orders, which doesn't make the provider uninstalled.
+ */
 function isFullyInstalled(status: InstallationStatus): boolean {
   return (
     status.hooks.ok &&
@@ -134,7 +141,7 @@ async function collectProviderStatuses(shakaHome: string): Promise<ProviderCheck
  * Compare config.json provider flags against actual installation.
  * Uses pre-collected statuses to avoid duplicate calls.
  */
-function findConfigMismatches(
+export function findConfigMismatches(
   config: ShakaConfig | null,
   statuses: ProviderCheckResult[],
 ): ProviderMismatch[] {
