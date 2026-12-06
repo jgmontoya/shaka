@@ -547,8 +547,6 @@ describe("Config", () => {
         assistant: { name: "Shaka" },
         principal: { name: "Chief" },
         memory: {
-          learnings_budget: 6000,
-          sessions_budget: 5000,
           recency_window_days: 90,
           search_max_results: 10,
           knowledge_enabled: true,
@@ -620,8 +618,6 @@ describe("Config", () => {
       expect(changed).toBe(true);
       const updated = await Bun.file(`${testShakaHome}/config.json`).json();
       expect(updated.memory).toEqual({
-        learnings_budget: 6000,
-        sessions_budget: 5000,
         recency_window_days: 90,
         search_max_results: 10,
         knowledge_enabled: true,
@@ -642,8 +638,6 @@ describe("Config", () => {
         assistant: { name: "Shaka" },
         principal: { name: "Chief" },
         memory: {
-          learnings_budget: 6000,
-          sessions_budget: 5000,
           recency_window_days: 90,
           search_max_results: 10,
           knowledge_enabled: true,
@@ -667,7 +661,7 @@ describe("Config", () => {
         providers: { claude: { enabled: true }, opencode: { enabled: false } },
         assistant: { name: "Shaka" },
         principal: { name: "Chief" },
-        memory: { learnings_budget: 3000 },
+        memory: { recency_window_days: 30 },
       };
       await Bun.write(`${testShakaHome}/config.json`, JSON.stringify(config));
 
@@ -676,9 +670,7 @@ describe("Config", () => {
       expect(changed).toBe(true);
       const updated = await Bun.file(`${testShakaHome}/config.json`).json();
       expect(updated.memory).toEqual({
-        learnings_budget: 3000,
-        sessions_budget: 5000,
-        recency_window_days: 90,
+        recency_window_days: 30,
         search_max_results: 10,
         knowledge_enabled: true,
         maintenance: { enabled: true },
@@ -699,8 +691,6 @@ describe("Config", () => {
         assistant: { name: "Shaka" },
         principal: { name: "Chief" },
         memory: {
-          learnings_budget: 3000,
-          sessions_budget: 2000,
           recency_window_days: 60,
           search_max_results: 5,
           knowledge_enabled: true,
@@ -713,7 +703,28 @@ describe("Config", () => {
 
       expect(changed).toBe(false);
       const updated = await Bun.file(`${testShakaHome}/config.json`).json();
-      expect(updated.memory.learnings_budget).toBe(3000);
+      expect(updated.memory.recency_window_days).toBe(60);
+    });
+
+    test("removes the retired budget keys, which no longer control anything", async () => {
+      const config = {
+        version: "0.16.0",
+        reasoning: { enabled: true },
+        permissions: { managed: true },
+        providers: { claude: { enabled: true }, opencode: { enabled: false } },
+        assistant: { name: "Shaka" },
+        principal: { name: "Chief" },
+        memory: { learnings_budget: 3000, sessions_budget: 2000, recency_window_days: 60 },
+      };
+      await Bun.write(`${testShakaHome}/config.json`, JSON.stringify(config));
+
+      const changed = await ensureConfigComplete(testShakaHome);
+
+      expect(changed).toBe(true);
+      const updated = await Bun.file(`${testShakaHome}/config.json`).json();
+      expect(updated.memory).not.toHaveProperty("learnings_budget");
+      expect(updated.memory).not.toHaveProperty("sessions_budget");
+      expect(updated.memory.recency_window_days).toBe(60);
     });
   });
 
@@ -738,8 +749,6 @@ describe("Config", () => {
         assistant: { name: "Shaka" },
         principal: { name: "Chief" },
         memory: {
-          learnings_budget: 6000,
-          sessions_budget: 5000,
           recency_window_days: 90,
           search_max_results: 10,
           knowledge_enabled: true,
@@ -768,8 +777,6 @@ describe("Config", () => {
         assistant: { name: "Shaka" },
         principal: { name: "Chief" },
         memory: {
-          learnings_budget: 6000,
-          sessions_budget: 5000,
           recency_window_days: 90,
           search_max_results: 10,
           knowledge_enabled: true,
@@ -795,12 +802,12 @@ describe("Config", () => {
         providers: { claude: { enabled: false }, opencode: { enabled: false } },
         assistant: { name: "Shaka" },
         principal: { name: "User" },
-        memory: { learnings_budget: 6000 },
+        memory: { recency_window_days: 30 },
       };
       const result = validateConfig(config);
       expect(result.ok).toBe(true);
       if (result.ok) {
-        expect(result.value.memory?.learnings_budget).toBe(6000);
+        expect(result.value.memory?.recency_window_days).toBe(30);
       }
     });
 

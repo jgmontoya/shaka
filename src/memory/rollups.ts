@@ -16,7 +16,6 @@ import { parseFrontmatter } from "../domain/frontmatter";
 import { inference } from "../inference";
 import type { ProviderName } from "../providers/types";
 import type { SummaryIndex } from "./storage";
-import { arePathsRelated } from "./utils";
 
 // --- Types ---
 
@@ -351,43 +350,6 @@ export async function gatherMonthWeeklies(projDir: string, month: string): Promi
   return rollups;
 }
 
-// --- Project matching (session-start) ---
-
-/** Read the CWD from the first available rollup in a project dir. */
-async function readProjectCwd(projDir: string): Promise<string | null> {
-  for (const period of ["daily", "weekly", "monthly"] as const) {
-    const rollup = await loadRollup(join(projDir, `${period}.md`));
-    if (rollup) return rollup.cwd;
-  }
-  return null;
-}
-
-/** Find project dirs whose CWD is an ancestor or descendant of the given cwd. */
-export async function findMatchingProjects(rollupsDir: string, cwd: string): Promise<string[]> {
-  let entries: string[];
-  try {
-    entries = await readdir(rollupsDir);
-  } catch {
-    return [];
-  }
-
-  const matches: string[] = [];
-  for (const entry of entries) {
-    const dirPath = join(rollupsDir, entry);
-    const dirStat = await stat(dirPath).catch(() => null);
-    if (!dirStat?.isDirectory()) continue;
-
-    const projectCwd = await readProjectCwd(dirPath);
-    if (!projectCwd) continue;
-
-    if (arePathsRelated(projectCwd, cwd)) {
-      matches.push(dirPath);
-    }
-  }
-
-  return matches;
-}
-
 // --- Locking ---
 
 const LOCK_POLL_MS = 500;
@@ -690,33 +652,7 @@ export async function updateRollups(
 
 // --- Session-start loading ---
 
-function capitalize(s: string): string {
-  return s.charAt(0).toUpperCase() + s.slice(1);
-}
-
-/**
- * Load rolling summaries for context injection at session start.
- * Returns formatted markdown string or empty string if none available.
- */
-export async function loadRollups(memoryDir: string, cwd: string): Promise<string> {
-  const rollupsDir = join(memoryDir, "rollups");
-  const projectDirs = await findMatchingProjects(rollupsDir, cwd);
-  const allSections: string[] = [];
-
-  for (const projDir of projectDirs) {
-    const sections: string[] = [];
-
-    for (const period of ["monthly", "weekly", "daily"] as const) {
-      const rollup = await loadRollup(join(projDir, `${period}.md`));
-      if (!rollup?.body) continue;
-      sections.push(`### ${capitalize(period)} Summary (${rollup.date})\n\n${rollup.body}`);
-    }
-
-    if (sections.length > 0) {
-      allSections.push(sections.join("\n\n"));
-    }
-  }
-
-  if (allSections.length === 0) return "";
-  return `## Rolling Summaries\n\n${allSections.join("\n\n")}`;
+/** Path of the daily rollup for exactly this project directory. */
+export function dailyRollupPath(memoryDir: string, cwd: string): string {
+  return join(projectDir(join(memoryDir, "rollups"), cwd), "daily.md");
 }

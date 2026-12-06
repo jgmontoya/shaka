@@ -148,16 +148,20 @@ summary: Unrelated project knowledge fixture.
 memory-e2e-knowledge-token
 EOF
 
-  cat >"$current_knowledge/_index.md" <<'EOF'
-# Current Project Knowledge
+  cat >"$current_knowledge/_index.md" <<EOF
+# Knowledge Index
 
-MEMORY_E2E_CURRENT_KNOWLEDGE_CONTEXT
+| Topic | Confidence | Updated | Summary |
+| ----- | ---------- | ------- | ------- |
+| [Memory E2E Current Knowledge]($current_knowledge/memory-design.md) | medium | 2026-07-14 | MEMORY_E2E_CURRENT_KNOWLEDGE_CONTEXT |
 EOF
 
-  cat >"$unrelated_knowledge/_index.md" <<'EOF'
-# Unrelated Project Knowledge
+  cat >"$unrelated_knowledge/_index.md" <<EOF
+# Knowledge Index
 
-MEMORY_E2E_UNRELATED_KNOWLEDGE_CONTEXT
+| Topic | Confidence | Updated | Summary |
+| ----- | ---------- | ------- | ------- |
+| [Memory E2E Unrelated Knowledge]($unrelated_knowledge/memory-design.md) | medium | 2026-07-14 | MEMORY_E2E_UNRELATED_KNOWLEDGE_CONTEXT |
 EOF
 
   local default_output
@@ -210,8 +214,8 @@ EOF
   context_output=$(cd "$current_project_dir" && bun "$SHAKA_HOME/system/hooks/session-start.ts" 2>/dev/null)
   memory_e2e_assert_scope \
     "$context_output" \
-    "MEMORY_E2E_CURRENT_SESSION_CONTEXT" \
-    "MEMORY_E2E_UNRELATED_SESSION_CONTEXT" \
+    "Memory E2E Current Session" \
+    "Memory E2E Unrelated Session" \
     "Session-start context stays in the current project"
   memory_e2e_assert_scope \
     "$context_output" \

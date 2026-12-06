@@ -12,7 +12,7 @@ import {
   extractFragmentsFromSummary,
   findUnprocessedSessions,
   groupFragmentsByTopic,
-  loadKnowledgeIndex,
+  listKnowledgeTopics,
   readExistingTopicTitles,
   readManifest,
   rebuildIndex,
@@ -1417,16 +1417,16 @@ Just a learning, no knowledge.`,
     });
   });
 
-  describe("loadKnowledgeIndex", () => {
-    test("returns empty string when no knowledge directory exists", async () => {
+  describe("listKnowledgeTopics", () => {
+    test("lists no topics when no knowledge directory exists", async () => {
       const memoryDir = join(tmpDir, "memory-no-kb");
       await mkdir(memoryDir, { recursive: true });
 
-      const section = await loadKnowledgeIndex(memoryDir, "/projects/myapp");
-      expect(section).toBe("");
+      const listing = await listKnowledgeTopics(memoryDir, "/projects/myapp");
+      expect(listing.topics).toEqual([]);
     });
 
-    test("returns index with header and topic table", async () => {
+    test("lists each topic as a link, update date and summary, newest first", async () => {
       const memoryDir = join(tmpDir, "memory-kb-index");
       const knowledgeDir = join(memoryDir, "knowledge", "-projects-myapp");
       await mkdir(knowledgeDir, { recursive: true });
@@ -1465,17 +1465,45 @@ FTS5-based search system.
       await Bun.write(join(knowledgeDir, "search-architecture.md"), searchPage);
       await rebuildIndex(knowledgeDir);
 
-      const section = await loadKnowledgeIndex(memoryDir, "/projects/myapp");
+      const listing = await listKnowledgeTopics(memoryDir, "/projects/myapp");
 
-      expect(section).toContain("## Project Knowledge Base");
-      expect(section).toContain("Read individual topic pages");
-      expect(section).toContain("Auth System");
-      expect(section).toContain("Search Architecture");
-      // Index contains file paths, not full content
-      expect(section).toContain(knowledgeDir);
-      // Full topic content is NOT injected
-      expect(section).not.toContain("The auth layer uses JWT");
-      expect(section).not.toContain("FTS5-based search system");
+      expect(listing.indexPath).toBe(join(knowledgeDir, "_index.md"));
+      expect(listing.topics).toEqual([
+        `- [Auth System](${join(knowledgeDir, "auth-system.md")}) (updated 2026-04-15): JWT + rotating refresh tokens, stateless`,
+        `- [Search Architecture](${join(knowledgeDir, "search-architecture.md")}) (updated 2026-04-08): FTS5, local-only, deterministic`,
+      ]);
+    });
+
+    test("lists a topic whose title and summary span several lines, on one line", async () => {
+      const memoryDir = join(tmpDir, "memory-kb-multiline");
+      const knowledgeDir = join(memoryDir, "knowledge", "-projects-myapp");
+      await mkdir(knowledgeDir, { recursive: true });
+      await Bun.write(
+        join(knowledgeDir, "auth-system.md"),
+        `---
+title: |
+  Auth
+  System
+created: 2026-04-01
+updated: 2026-04-15
+confidence: high
+sources:
+  - 2026-04-01-abc12345
+summary: |
+  JWT with rotating refresh tokens.
+  Stateless.
+---
+
+## Overview
+`,
+      );
+      await rebuildIndex(knowledgeDir);
+
+      const listing = await listKnowledgeTopics(memoryDir, "/projects/myapp");
+
+      expect(listing.topics).toEqual([
+        `- [Auth System](${join(knowledgeDir, "auth-system.md")}) (updated 2026-04-15): JWT with rotating refresh tokens. Stateless.`,
+      ]);
     });
 
     test("resolves a project index from a nested working directory", async () => {
@@ -1488,12 +1516,14 @@ FTS5-based search system.
       );
       await Bun.write(
         join(knowledgeDir, "_index.md"),
-        "# Knowledge Index\n\nNested lookup works.\n",
+        `| [Nested lookup](${join(knowledgeDir, "nested.md")}) | high | 2026-04-01 | Works. |\n`,
       );
 
-      const section = await loadKnowledgeIndex(memoryDir, "/projects/myapp/src/features");
+      const listing = await listKnowledgeTopics(memoryDir, "/projects/myapp/src/features");
 
-      expect(section).toContain("Nested lookup works.");
+      expect(listing.topics).toEqual([
+        `- [Nested lookup](${join(knowledgeDir, "nested.md")}) (updated 2026-04-01): Works.`,
+      ]);
     });
 
     test("prefers an exact project over a related child project", async () => {

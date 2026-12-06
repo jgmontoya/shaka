@@ -24,7 +24,7 @@ import {
   generalizeLearningScopes,
   matchesCwd,
   parseRankingOutput,
-  selectLearnings,
+  renderEntryForContext,
 } from "./learnings";
 import { withDirectoryLock } from "./lock";
 
@@ -55,6 +55,8 @@ export interface MaintenanceLogEntry {
 
 const INTERVAL_HOURS = 24;
 const VOLUME_TRIGGER = 10;
+/** Auto-prune runs only when the learnings relevant to a project exceed this much text. */
+const PRUNE_PRESSURE_CHARS = 6000;
 const AUTO_PRUNE_MAX = 3;
 const AUTO_PRUNE_EXPOSURE_FLOOR = 2;
 const AUTO_PRUNE_AGE_DAYS = 7;
@@ -89,10 +91,10 @@ export function shouldRunMaintenance(
     return { action: "skip", reason: "gates not met" };
   }
 
-  // Budget pressure: more matching entries than fit in the injection budget
-  const matchingCount = entries.filter((e) => matchesCwd(e, cwd)).length;
-  const selected = selectLearnings(entries, cwd);
-  const budgetPressure = selected.length < matchingCount;
+  const matchingChars = entries
+    .filter((entry) => matchesCwd(entry, cwd))
+    .reduce((chars, entry) => chars + renderEntryForContext(entry).length, 0);
+  const budgetPressure = matchingChars > PRUNE_PRESSURE_CHARS;
 
   return budgetPressure ? { action: "consolidate-and-prune" } : { action: "consolidate-only" };
 }

@@ -68,7 +68,7 @@ Shaka uses canonical event names internally. Each provider maps them to its nati
 
 | Shaka Event     | Claude Code        | opencode                             | Codex                | Pi                                         |
 | --------------- | ------------------ | ------------------------------------ | -------------------- | ------------------------------------------ |
-| `session.start` | `SessionStart`     | Plugin load                          | Wrapper at first run | `before_agent_start`                       |
+| `session.start` | `SessionStart`     | Plugin load                          | Wrapper on `SessionStart` | `before_agent_start`                       |
 | `prompt.submit` | `UserPromptSubmit` | `experimental.chat.system.transform` | Wrapper invocation   | `before_agent_start`                       |
 | `tool.before`   | `PreToolUse`       | `tool.execute.before`                | Wrapper invocation   | `tool_call`                                |
 | `tool.after`    | `PostToolUse`      | `tool.execute.after`                 | Wrapper invocation   | `tool_result`                              |

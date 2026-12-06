@@ -85,9 +85,17 @@ export {
 } from "./memory/summarize";
 
 export {
+  type ContextSection,
+  type SectionReport,
+  type SessionContext,
+  type SessionContextRequest,
+  SESSION_CONTEXT_BUDGET_BYTES,
+  assembleSessionContext,
+} from "./memory/session-context";
+
+export {
   readExistingTopicTitles,
   resolveKnowledgeProjectDir,
-  loadKnowledgeIndex,
   compileKnowledge,
   bootstrapKnowledge,
   type CompilationResult,
@@ -101,8 +109,6 @@ export {
   writeSummary,
   listSummaries,
   loadSummary,
-  selectRecentSummaries,
-  renderSessionSection,
 } from "./memory/storage";
 
 export { type SearchFilter, type SearchResult, searchMemory } from "./memory/search";
@@ -119,7 +125,6 @@ export {
   buildFoldPrompt,
   gatherTodaySessions,
   updateRollups,
-  loadRollups,
   todayDateString,
   isoWeekString,
   currentIsoWeek,
@@ -140,7 +145,6 @@ export {
   loadLearnings,
   withLearningsLock,
   scoreEntry,
-  selectLearnings,
   buildExtractionPromptSection,
   parseExtractedLearnings,
   hashSessionId,

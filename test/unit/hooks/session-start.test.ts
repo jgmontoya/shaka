@@ -21,7 +21,7 @@ describe("emitted session context", () => {
   let projectDir: string;
   const workers: Bun.Subprocess[] = [];
 
-  async function writeConfig(sessionsBudget = 5000): Promise<void> {
+  async function writeConfig(): Promise<void> {
     await Bun.write(
       join(shakaHome, "config.json"),
       JSON.stringify({
@@ -31,7 +31,6 @@ describe("emitted session context", () => {
         providers: { claude: { enabled: false }, opencode: { enabled: false } },
         assistant: { name: "TestBot" },
         principal: { name: "Tester" },
-        memory: { sessions_budget: sessionsBudget },
       }),
     );
   }
@@ -348,31 +347,33 @@ if (import.meta.main) {
     });
   }
 
-  test("a customized reasoning framework replaces the system framework", async () => {
-    const systemFramework = await Bun.file(
-      join(defaultsDir, "system/base-reasoning-framework.md"),
-    ).text();
-    expect(await runHook()).toContain(systemFramework);
-
-    const customFramework = "# Project reasoning\n\nCUSTOM_FRAMEWORK_CONTEXT";
-    await Bun.write(join(shakaHome, "customizations/base-reasoning-framework.md"), customFramework);
+  test("delivers the shipped reasoning core and memory protocol within the byte budget", async () => {
+    const core = await Bun.file(join(defaultsDir, "system/reasoning-core.md")).text();
+    const protocol = await Bun.file(join(defaultsDir, "system/memory-protocol.md")).text();
 
     const context = await runHook();
-    expect(context).toContain(customFramework);
-    expect(context).not.toContain(systemFramework);
+
+    expect(context).toContain(core.trim());
+    expect(context).toContain(protocol.trim());
+    expect(context).toContain(join(shakaHome, "system/base-reasoning-framework.md"));
+    expect(Buffer.byteLength(context, "utf8")).toBeLessThanOrEqual(9_000);
   }, 15_000);
 
-  test("an empty framework override suppresses the shipped framework", async () => {
-    const systemFramework = await Bun.file(
-      join(defaultsDir, "system/base-reasoning-framework.md"),
-    ).text();
-    await Bun.write(join(shakaHome, "customizations/base-reasoning-framework.md"), "");
-    await writeUserFiles({ "notes.md": "CONTEXT_WITHOUT_FRAMEWORK" });
+  test("a customized reasoning core replaces the shipped core", async () => {
+    const customCore = "# Project reasoning\n\nCUSTOM_CORE_CONTEXT";
+    await Bun.write(join(shakaHome, "customizations/reasoning-core.md"), customCore);
 
     const context = await runHook();
-    expect(context).toContain("CONTEXT_WITHOUT_FRAMEWORK");
-    expect(context).not.toContain(systemFramework);
-  });
+    expect(context).toContain(customCore);
+    expect(context).not.toContain("# Shaka Reasoning Core");
+  }, 15_000);
+
+  test("an empty reasoning-core override suppresses the shipped core", async () => {
+    await Bun.write(join(shakaHome, "customizations/reasoning-core.md"), "");
+
+    const context = await runHook();
+    expect(context).not.toContain("# Shaka Reasoning Core");
+  }, 15_000);
 
   test("skips unmodified plain-markdown user templates", async () => {
     const files: Record<string, string> = {};
@@ -418,7 +419,7 @@ if (import.meta.main) {
     expect(await runHook()).toContain(identity);
   }, 15_000);
 
-  test("includes related sessions and excludes an unrelated project", async () => {
+  test("includes this directory's sessions, not nested or unrelated ones", async () => {
     await writeSession({
       title: "Current project session",
       body: "CURRENT_PROJECT_SESSION_CONTEXT",
@@ -438,32 +439,25 @@ if (import.meta.main) {
     });
 
     const context = await runHook();
-    expect(context).toContain("CURRENT_PROJECT_SESSION_CONTEXT");
-    expect(context).toContain("NESTED_PROJECT_SESSION_CONTEXT");
-    expect(context).not.toContain("UNRELATED_PROJECT_SESSION_CONTEXT");
+    expect(context).toContain("Current project session");
+    expect(context).not.toContain("Nested project session");
+    expect(context).not.toContain("Unrelated project session");
   }, 15_000);
 
-  test("uses the configured session budget and preserves the first oversized summary", async () => {
-    const latestBody = `LATEST_SESSION_CONTEXT\n${"Latest session detail. ".repeat(10).trim()}`;
-    await writeSession({
-      title: "Latest session",
-      body: latestBody,
-      date: "2026-10-20",
-    });
-    await writeSession({
-      title: "Older session",
-      body: "OLDER_SESSION_CONTEXT",
-      date: "2026-10-19",
-    });
+  test("stdout stays within 9,000 bytes when memory is oversized", async () => {
+    for (let day = 1; day <= 28; day++) {
+      const date = `2026-10-${String(day).padStart(2, "0")}`;
+      await writeSession({
+        title: `Session ${date} ${"─".repeat(60)}`,
+        body: "🗣️ ".repeat(800),
+        date,
+      });
+    }
+    await writeUserFiles({ "notes.md": "─".repeat(20_000) });
 
-    const defaultContext = await runHook();
-    expect(defaultContext).toContain(latestBody);
-    expect(defaultContext).toContain("OLDER_SESSION_CONTEXT");
-
-    await writeConfig(1);
-
-    const limitedContext = await runHook();
-    expect(limitedContext).toContain(latestBody);
-    expect(limitedContext).not.toContain("OLDER_SESSION_CONTEXT");
+    const context = await runHook();
+    expect(Buffer.byteLength(context, "utf8")).toBeLessThanOrEqual(9_000);
+    expect(context).toContain("Session 2026-10-28");
+    expect(context).toContain(join(shakaHome, "user"));
   }, 15_000);
 });

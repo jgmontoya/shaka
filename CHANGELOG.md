@@ -12,6 +12,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 
 ### Changed
 
+- The session-start payload now fits in 9,000 bytes. Claude Code previously showed the model only its first 2,000 characters, and Codex only its beginning and end, so most of Shaka's context never reached the model. The payload carries `reasoning-core.md` (a 2.3 KB summary of the framework), a memory protocol telling the agent when to consult memory, the most relevant learnings, knowledge topics with one-line summaries, and recent work as one line per rollup or session with its path. Entries are never cut mid-way: a section that can't fit everything ends with a pointer to the rest, a reasoning core or memory protocol too long to include is replaced by a pointer to its file, and room is kept for every section's pointer. `shaka doctor --context` reports each section's bytes and omissions from the same code the hook runs.
+- Session start loads `reasoning-core.md` instead of the full `base-reasoning-framework.md`, which stays on disk and is linked from the payload. A customized framework is no longer loaded at startup; put startup guidance in `customizations/reasoning-core.md`.
+- Recent work and rollups come from this exact directory. Sessions and rollups of parent and nested directories are no longer listed.
+- Learnings scoped nearer to the current directory are delivered first, then broader ancestors, then global ones; an oversized learning is skipped instead of always admitted.
+- Codex runs the session-start hook on every session source, so context returns after `/clear` and compaction.
 - Inference treats an empty reply as a failed attempt and tries the next provider. `InferenceResult` lists every attempt in `attempts`, so a failed primary provider stays visible after a fallback succeeds.
 - Session summaries are accepted without the frontmatter the hook supplies anyway, after a preamble, and with numbered headings. Headings inside code fences are content, so a quoted example can no longer remove stored text, supply knowledge or learnings, or retract a session's earlier learnings.
 - A reply without a usable Learnings section, and a rollup or maintenance step whose inference fails, are recorded as failed steps instead of a clean success.
@@ -29,6 +34,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 ### Removed
 
 - `truncateTranscript` is no longer exported from the package root. Use `excerptTranscript`.
+- `memory.learnings_budget` and `memory.sessions_budget`: the session-start byte budget replaces them, and `shaka reload` removes them from `config.json`. Weekly and monthly rollups are no longer injected at startup.
+- `selectLearnings`, `loadRollups`, `loadKnowledgeIndex`, `selectRecentSummaries` and `renderSessionSection` are no longer exported. Use `assembleSessionContext`.
 
 ## [0.16.0] - 2026-11-29
 

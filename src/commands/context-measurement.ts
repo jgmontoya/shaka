@@ -1,32 +1,20 @@
 /**
  * Context measurement for `shaka doctor --context`.
  *
- * Uses the real selection/scoring/rendering logic from the SessionStart hook
- * to produce accurate context injection measurements.
+ * The session-start figures come from the same assembler the SessionStart hook
+ * runs, so the report is the payload, not an estimate of it.
  *
  * Architecture: collectMeasurements() returns structured data (testable),
  * printMeasurement() handles all presentation (thin layer).
  */
 
-import { readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { resolveShakaHome } from "../domain/config";
 import {
-  getAssistantName,
-  getPrincipalName,
-  isUnmodifiedTemplate,
-  loadConfig,
-  loadShakaFileWithSource,
-  resolveDefaultsUserDir,
-  resolveShakaHome,
-} from "../domain/config";
-import {
-  loadKnowledgeIndex,
-  readExistingTopicTitles,
-  resolveKnowledgeProjectDir,
-} from "../memory/knowledge";
-import { loadLearnings, renderEntryForContext, selectLearnings } from "../memory/learnings";
-import { loadRollups } from "../memory/rollups";
-import { listSummaries, renderSessionSection, selectRecentSummaries } from "../memory/storage";
+  SESSION_CONTEXT_BUDGET_BYTES,
+  type SessionContext,
+  assembleSessionContext,
+} from "../memory/session-context";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -37,28 +25,6 @@ export interface Component {
   hook: string;
 }
 
-export interface LearningsComponent extends Component {
-  totalOnDisk: number;
-  entryCount: number;
-  selectedCount: number;
-  budget: number;
-}
-
-export interface SessionsComponent extends Component {
-  totalOnDisk: number;
-  fileCount: number;
-  selectedCount: number;
-  budget: number;
-}
-
-export interface UserFileComponent extends Component {
-  skipped: boolean;
-}
-
-export interface RollupsComponent extends Component {
-  totalOnDisk: number;
-}
-
 export interface FormatReminderComponents {
   full: Component;
   iteration: Component;
@@ -66,23 +32,12 @@ export interface FormatReminderComponents {
   classificationPrompt: Component;
 }
 
-export interface KnowledgeComponent extends Component {
-  topicCount: number;
-}
-
 export interface ContextMeasurement {
   shakaHome: string;
-  framework: Component;
-  identity: Component;
-  userFiles: UserFileComponent[];
-  learnings: LearningsComponent;
-  knowledge: KnowledgeComponent;
-  sessions: SessionsComponent;
-  rollups: RollupsComponent;
+  cwd: string;
+  sessionStart: SessionContext;
   formatReminder: FormatReminderComponents;
   security: Component;
-  separators: Component;
-  sessionStartTotal: number;
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -126,248 +81,6 @@ async function fileText(path: string): Promise<string> {
 }
 
 // ─── Measurement functions ───────────────────────────────────────────────────
-
-async function measureFramework(shakaHome: string): Promise<Component> {
-  const file = await loadShakaFileWithSource("system/base-reasoning-framework.md", shakaHome);
-  const source = file?.relativePath ?? "No framework file found";
-  const emptyNote = file?.content === "" ? ", empty file" : "";
-  return {
-    name: "Reasoning Framework",
-    chars: file?.content.length ?? 0,
-    detail: `${source} (built-in startup loader${emptyNote})`,
-    hook: "SessionStart",
-  };
-}
-
-async function measureIdentityHeader(shakaHome: string): Promise<Component> {
-  const [principalName, assistantName] = await Promise.all([
-    getPrincipalName(shakaHome),
-    getAssistantName(shakaHome),
-  ]);
-  const currentDate = new Date().toLocaleString(undefined, {
-    dateStyle: "full",
-    timeStyle: "short",
-  });
-
-  const header = `<system-reminder>
-SHAKA CONTEXT (Auto-loaded at Session Start)
-
-📅 Context loaded at: ${currentDate}
-
-## IDENTITY
-
-- User: **${principalName}**
-- Assistant: **${assistantName}**
-
----
-
-`;
-
-  const footer = "\n\n---\n\nThis context is now active.\n</system-reminder>";
-
-  return {
-    name: "Identity + Wrapper",
-    chars: header.length + footer.length,
-    detail: "system-reminder tags, date/time, identity block, separators",
-    hook: "SessionStart",
-  };
-}
-
-async function measureUserFiles(shakaHome: string): Promise<UserFileComponent[]> {
-  const userDir = join(shakaHome, "user");
-  const defaultsUserDir = await resolveDefaultsUserDir(shakaHome);
-  const components: UserFileComponent[] = [];
-
-  try {
-    const files = (await readdir(userDir)).filter((f) => f.endsWith(".md")).sort();
-
-    for (const file of files) {
-      const content = await fileText(join(userDir, file));
-      if (!content.trim()) continue;
-
-      let skipped = false;
-      if (defaultsUserDir) {
-        skipped = await isUnmodifiedTemplate(content, file, defaultsUserDir);
-      }
-
-      components.push({
-        name: `user/${file}${skipped ? " (SKIPPED)" : ""}`,
-        chars: skipped ? 0 : content.length,
-        detail: skipped
-          ? "unmodified template → not injected"
-          : `${content.split("\n").length} lines`,
-        hook: "SessionStart",
-        skipped,
-      });
-    }
-  } catch {
-    // user dir doesn't exist
-  }
-
-  return components;
-}
-
-async function measureLearnings(shakaHome: string): Promise<LearningsComponent> {
-  const config = await loadConfig(shakaHome);
-  const budget = config?.memory?.learnings_budget ?? 6000;
-  const recencyWindowDays = config?.memory?.recency_window_days ?? 90;
-  const memoryDir = join(shakaHome, "memory");
-  const cwd = process.cwd();
-
-  let totalOnDisk = 0;
-  let entryCount = 0;
-  let selectedCount = 0;
-  let injectedChars = 0;
-
-  try {
-    const entries = await loadLearnings(memoryDir);
-    entryCount = entries.length;
-
-    const learningsPath = join(memoryDir, "learnings.md");
-    totalOnDisk = await fileCharCount(learningsPath);
-
-    const selected = selectLearnings(entries, cwd, budget, recencyWindowDays);
-    selectedCount = selected.length;
-
-    if (selected.length > 0) {
-      const rendered = selected.map(renderEntryForContext).join("\n\n---\n\n");
-      const section = `## Learnings\n\n${rendered}`;
-      injectedChars = section.length;
-    }
-  } catch {
-    // no learnings
-  }
-
-  return {
-    name: "Learnings",
-    chars: injectedChars,
-    detail: `${selectedCount}/${entryCount} entries selected (${fmt(totalOnDisk)} chars on disk), budget: ${fmt(budget)} chars`,
-    hook: "SessionStart",
-    totalOnDisk,
-    entryCount,
-    selectedCount,
-    budget,
-  };
-}
-
-async function measureKnowledge(shakaHome: string): Promise<KnowledgeComponent> {
-  const config = await loadConfig(shakaHome);
-  if (config?.memory?.knowledge_enabled === false) {
-    return {
-      name: "Knowledge Base",
-      chars: 0,
-      detail: "disabled via memory.knowledge_enabled",
-      hook: "SessionStart",
-      topicCount: 0,
-    };
-  }
-
-  const memoryDir = join(shakaHome, "memory");
-  const cwd = process.cwd();
-
-  let injectedChars = 0;
-  let topicCount = 0;
-
-  try {
-    const knowledgeDir = await resolveKnowledgeProjectDir(memoryDir, cwd);
-    const topics = await readExistingTopicTitles(knowledgeDir);
-    topicCount = topics.length;
-
-    const rendered = await loadKnowledgeIndex(memoryDir, cwd);
-    injectedChars = rendered.length;
-  } catch {
-    // no knowledge base
-  }
-
-  const topicWord = topicCount === 1 ? "topic" : "topics";
-
-  return {
-    name: "Knowledge Base",
-    chars: injectedChars,
-    detail:
-      topicCount > 0
-        ? `${topicCount} ${topicWord} indexed, index injected (LLM reads pages on demand)`
-        : "no compiled topics",
-    hook: "SessionStart",
-    topicCount,
-  };
-}
-
-async function measureSessions(shakaHome: string): Promise<SessionsComponent> {
-  const config = await loadConfig(shakaHome);
-  const budget = config?.memory?.sessions_budget ?? 5000;
-  const memoryDir = join(shakaHome, "memory");
-  const cwd = process.cwd();
-
-  let totalOnDisk = 0;
-  let fileCount = 0;
-  let selectedCount = 0;
-  let injectedChars = 0;
-
-  try {
-    const allSummaries = await listSummaries(memoryDir);
-    fileCount = allSummaries.length;
-
-    for (const s of allSummaries) {
-      totalOnDisk += await fileCharCount(s.filePath);
-    }
-
-    const selected = selectRecentSummaries(allSummaries, cwd);
-    selectedCount = selected.length;
-
-    const rendered = await renderSessionSection(selected, budget);
-    injectedChars = rendered.length;
-  } catch {
-    // no sessions
-  }
-
-  return {
-    name: "Session Summaries",
-    chars: injectedChars,
-    detail: `${selectedCount}/${fileCount} sessions selected (${fmt(totalOnDisk)} chars on disk), budget: ${fmt(budget)} chars`,
-    hook: "SessionStart",
-    totalOnDisk,
-    fileCount,
-    selectedCount,
-    budget,
-  };
-}
-
-async function measureRollups(shakaHome: string): Promise<RollupsComponent> {
-  const memoryDir = join(shakaHome, "memory");
-  const cwd = process.cwd();
-
-  let injectedChars = 0;
-  let totalOnDisk = 0;
-
-  try {
-    const rendered = await loadRollups(memoryDir, cwd);
-    injectedChars = rendered.length;
-
-    const rollupsDir = join(memoryDir, "rollups");
-    try {
-      const projects = await readdir(rollupsDir);
-      for (const proj of projects) {
-        const projDir = join(rollupsDir, proj);
-        for (const period of ["daily", "weekly", "monthly"] as const) {
-          totalOnDisk += await fileCharCount(join(projDir, `${period}.md`));
-        }
-      }
-    } catch {
-      // no rollups dir
-    }
-  } catch {
-    // no rollups
-  }
-
-  return {
-    name: "Rolling Summaries",
-    chars: injectedChars,
-    detail: `${fmt(totalOnDisk)} chars on disk, ${fmt(injectedChars)} chars injected for CWD (no budget cap)`,
-    hook: "SessionStart",
-    totalOnDisk,
-  };
-}
 
 async function measureFormatReminder(shakaHome: string): Promise<FormatReminderComponents> {
   const templatesDir = join(shakaHome, "system", "templates");
@@ -422,73 +135,52 @@ async function measureSecurityValidator(shakaHome: string): Promise<Component> {
   };
 }
 
-function measureSeparators(partCount: number): Component {
-  const sep = "\n\n---\n\n";
-  const count = Math.max(0, partCount - 1);
-  return {
-    name: "Section Separators",
-    chars: sep.length * count,
-    detail: `"\\n\\n---\\n\\n" × ${count} parts`,
-    hook: "SessionStart",
-  };
-}
-
 // ─── Public API ──────────────────────────────────────────────────────────────
 
 /**
- * Collect all context measurements using real selection/scoring logic.
+ * Collect context measurements for `cwd`.
  * Returns structured data — no side effects, no console output.
  */
-export async function collectMeasurements(shakaHome: string): Promise<ContextMeasurement> {
-  const framework = await measureFramework(shakaHome);
-  const identity = await measureIdentityHeader(shakaHome);
-  const userFiles = await measureUserFiles(shakaHome);
-  const learnings = await measureLearnings(shakaHome);
-  const knowledge = await measureKnowledge(shakaHome);
-  const sessions = await measureSessions(shakaHome);
-  const rollups = await measureRollups(shakaHome);
-  const formatReminder = await measureFormatReminder(shakaHome);
-  const security = await measureSecurityValidator(shakaHome);
-
-  const injectedUserFiles = userFiles.filter((f) => !f.skipped);
-  const partCount =
-    (framework.chars > 0 ? 1 : 0) +
-    injectedUserFiles.length +
-    (learnings.chars > 0 ? 1 : 0) +
-    (knowledge.chars > 0 ? 1 : 0) +
-    (rollups.chars > 0 ? 1 : 0) +
-    (sessions.chars > 0 ? 1 : 0);
-  const separators = measureSeparators(partCount);
-
-  const allComponents = [
-    framework,
-    identity,
-    ...userFiles,
-    learnings,
-    knowledge,
-    rollups,
-    sessions,
-    separators,
-  ];
-  const sessionStartTotal = allComponents.reduce((sum, c) => sum + c.chars, 0);
-
-  return {
-    shakaHome,
-    framework,
-    identity,
-    userFiles,
-    learnings,
-    knowledge,
-    sessions,
-    rollups,
-    formatReminder,
-    security,
-    separators,
-    sessionStartTotal,
-  };
+export async function collectMeasurements(
+  shakaHome: string,
+  cwd = process.cwd(),
+  now = new Date(),
+): Promise<ContextMeasurement> {
+  const [sessionStart, formatReminder, security] = await Promise.all([
+    assembleSessionContext({ shakaHome, cwd, now }),
+    measureFormatReminder(shakaHome),
+    measureSecurityValidator(shakaHome),
+  ]);
+  return { shakaHome, cwd, sessionStart, formatReminder, security };
 }
 
 // ─── Presentation ────────────────────────────────────────────────────────────
+
+function printSessionStart(sessionStart: SessionContext): void {
+  console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
+  console.log("  🚀 SESSION START HOOK (session.start → SessionStart)");
+  console.log("  Fires at session start, resume and compaction. One budgeted payload.");
+  console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
+  console.log();
+
+  for (const section of sessionStart.sections) {
+    const omitted = section.omitted > 0 ? `, ${section.omitted} omitted (pointer shown)` : "";
+    console.log(`  ✦ ${section.id}`);
+    console.log(
+      `     ${fmt(section.bytes)} bytes  │  ${bar(section.bytes / SESSION_CONTEXT_BUDGET_BYTES)}  │  ${section.included} included${omitted}`,
+    );
+  }
+  console.log();
+
+  const budget = `${fmt(sessionStart.bytes)} / ${fmt(SESSION_CONTEXT_BUDGET_BYTES)} bytes`;
+  console.log(
+    `  SESSION START TOTAL: ${budget}  │  ~${fmt(estimateTokens(sessionStart.bytes))} tokens`,
+  );
+  console.log(
+    `  ${bar(sessionStart.bytes / SESSION_CONTEXT_BUDGET_BYTES, 40)} ${pct(sessionStart.bytes, SESSION_CONTEXT_BUDGET_BYTES)}`,
+  );
+  console.log();
+}
 
 function printMeasurement(m: ContextMeasurement): void {
   console.log("╔══════════════════════════════════════════════════════════════════╗");
@@ -496,47 +188,11 @@ function printMeasurement(m: ContextMeasurement): void {
   console.log("╚══════════════════════════════════════════════════════════════════╝");
   console.log();
   console.log(`📍 SHAKA_HOME: ${m.shakaHome}`);
-  console.log(`📍 CWD: ${process.cwd()}`);
+  console.log(`📍 CWD: ${m.cwd}`);
   console.log(`📅 Measured at: ${new Date().toLocaleString()}`);
   console.log();
 
-  // ─── SESSION START BREAKDOWN ─────────────────────────────────────────────
-
-  console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-  console.log("  🚀 SESSION START HOOK (session.start → SessionStart)");
-  console.log("  Fires once at session start. Injects system-reminder block.");
-  console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-  console.log();
-
-  const sessionStartComponents: (Component | UserFileComponent)[] = [
-    m.framework,
-    m.identity,
-    ...m.userFiles,
-    m.learnings,
-    m.knowledge,
-    m.rollups,
-    m.sessions,
-    m.separators,
-  ];
-
-  for (const c of sessionStartComponents) {
-    const tokens = estimateTokens(c.chars);
-    const fraction = m.sessionStartTotal > 0 ? c.chars / m.sessionStartTotal : 0;
-    const prefix = "skipped" in c && c.skipped ? "  ⏭ " : "  ✦ ";
-    console.log(`${prefix}${c.name}`);
-    console.log(
-      `     ${fmt(c.chars)} chars  │  ~${fmt(tokens)} tokens  │  ${bar(fraction)} ${pct(c.chars, m.sessionStartTotal)}`,
-    );
-    console.log(`     ${c.detail}`);
-    console.log();
-  }
-
-  console.log("  ┌─────────────────────────────────────────────────────────────┐");
-  console.log(
-    `  │  SESSION START TOTAL: ${fmt(m.sessionStartTotal).padStart(7)} chars  │  ~${fmt(estimateTokens(m.sessionStartTotal)).padStart(6)} tokens  │`,
-  );
-  console.log("  └─────────────────────────────────────────────────────────────┘");
-  console.log();
+  printSessionStart(m.sessionStart);
 
   // ─── USER PROMPT SUBMIT BREAKDOWN ────────────────────────────────────────
 
@@ -590,87 +246,22 @@ function printMeasurement(m: ContextMeasurement): void {
   console.log("  Scenario: Typical session (~20 messages, mostly FULL depth)");
   console.log();
   console.log("  ┌────────────────────────────┬──────────────┬──────────────────┐");
-  console.log("  │ Component                  │ Chars        │ ~Tokens          │");
+  console.log("  │ Component                  │ Bytes/Chars  │ ~Tokens          │");
   console.log("  ├────────────────────────────┼──────────────┼──────────────────┤");
   console.log(
-    `  │ Session Start (once)       │ ${fmt(m.sessionStartTotal).padStart(12)} │ ${fmt(estimateTokens(m.sessionStartTotal)).padStart(16)} │`,
+    `  │ Session Start (once)       │ ${fmt(m.sessionStart.bytes).padStart(12)} │ ${fmt(estimateTokens(m.sessionStart.bytes)).padStart(16)} │`,
   );
   console.log(
     `  │ Format Reminder (×${typicalMessages})      │ ${fmt(fullReminderChars * typicalMessages).padStart(12)} │ ${fmt(estimateTokens(fullReminderChars * typicalMessages)).padStart(16)} │`,
   );
   console.log("  ├────────────────────────────┼──────────────┼──────────────────┤");
 
-  const totalSession = m.sessionStartTotal + fullReminderChars * typicalMessages;
+  const totalSession = m.sessionStart.bytes + fullReminderChars * typicalMessages;
   console.log(
     `  │ TOTAL                      │ ${fmt(totalSession).padStart(12)} │ ${fmt(estimateTokens(totalSession)).padStart(16)} │`,
   );
   console.log("  └────────────────────────────┴──────────────┴──────────────────┘");
   console.log();
-
-  // ─── BUDGET UTILIZATION ──────────────────────────────────────────────────
-
-  console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-  console.log("  💾 MEMORY BUDGET UTILIZATION");
-  console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-  console.log();
-
-  console.log("  Learnings:");
-  console.log(
-    `     On disk:  ${fmt(m.learnings.totalOnDisk)} chars (${m.learnings.entryCount} entries)`,
-  );
-  console.log(`     Budget:   ${fmt(m.learnings.budget)} chars`);
-  console.log(
-    `     Injected: ${fmt(m.learnings.chars)} chars (${m.learnings.selectedCount}/${m.learnings.entryCount} selected, ${pct(m.learnings.chars, m.learnings.budget)} of budget)`,
-  );
-  console.log(`     ${bar(m.learnings.chars / m.learnings.budget, 40)}`);
-  console.log();
-
-  console.log("  Sessions:");
-  console.log(
-    `     On disk:  ${fmt(m.sessions.totalOnDisk)} chars (${m.sessions.fileCount} files)`,
-  );
-  console.log(`     Budget:   ${fmt(m.sessions.budget)} chars`);
-  console.log(
-    `     Injected: ${fmt(m.sessions.chars)} chars (${m.sessions.selectedCount}/${m.sessions.fileCount} selected, ${pct(m.sessions.chars, m.sessions.budget)} of budget)`,
-  );
-  console.log(`     ${bar(m.sessions.chars / m.sessions.budget, 40)}`);
-  console.log();
-
-  // ─── COMPOSITION BREAKDOWN ───────────────────────────────────────────────
-
-  console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-  console.log("  🧩 SESSION START COMPOSITION");
-  console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-  console.log();
-
-  const injectedUserFiles = m.userFiles.filter((f) => !f.skipped);
-  const groups = [
-    { label: "Reasoning Framework", chars: m.framework.chars },
-    { label: "Identity + Wrapper", chars: m.identity.chars },
-    {
-      label: "User Files",
-      chars: injectedUserFiles.reduce((s, f) => s + f.chars, 0),
-    },
-    { label: "Learnings", chars: m.learnings.chars },
-    { label: "Knowledge Base", chars: m.knowledge.chars },
-    { label: "Rolling Summaries", chars: m.rollups.chars },
-    { label: "Session Summaries", chars: m.sessions.chars },
-    { label: "Separators", chars: m.separators.chars },
-  ];
-
-  for (const g of groups) {
-    const fraction = m.sessionStartTotal > 0 ? g.chars / m.sessionStartTotal : 0;
-    console.log(
-      `  ${g.label.padEnd(24)} ${bar(fraction, 35)} ${fmt(g.chars).padStart(7)} chars (${pct(g.chars, m.sessionStartTotal).padStart(5)})`,
-    );
-  }
-
-  console.log();
-  console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-  console.log("  ℹ  Context window reference: Claude Opus ~1M tokens");
-  console.log(
-    `     Session start overhead: ~${pct(estimateTokens(m.sessionStartTotal), 1_000_000)} of context window`,
-  );
   console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
 }
 
@@ -678,10 +269,15 @@ function printMeasurement(m: ContextMeasurement): void {
 
 /**
  * Run context measurement and print results.
- * Called by `shaka doctor --context`.
+ * Called by `shaka doctor --context`; exits non-zero if the payload exceeds the budget.
  */
 export async function measureContext(): Promise<void> {
-  const shakaHome = resolveShakaHome();
-  const measurement = await collectMeasurements(shakaHome);
+  const measurement = await collectMeasurements(resolveShakaHome());
   printMeasurement(measurement);
+  if (measurement.sessionStart.bytes > SESSION_CONTEXT_BUDGET_BYTES) {
+    console.error(
+      `Session-start payload is ${fmt(measurement.sessionStart.bytes)} bytes, over the ${fmt(SESSION_CONTEXT_BUDGET_BYTES)}-byte budget.`,
+    );
+    process.exitCode = 1;
+  }
 }

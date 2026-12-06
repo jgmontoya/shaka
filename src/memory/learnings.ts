@@ -11,7 +11,7 @@
  */
 
 import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { inspectLearningFileStatus, replaceFileAtomically } from "./learning-file";
 import {
   type Exposure,
@@ -26,7 +26,7 @@ import {
 } from "./learning-scope";
 import { type DirectoryLockOptions, withDirectoryLock } from "./lock";
 import { markdownSections } from "./markdown-sections";
-import { arePathsRelated, hashSessionId } from "./utils";
+import { arePathsRelated, hashSessionId, isPathRelated } from "./utils";
 
 export type { Exposure, PromotionEvidence, PromotionReason } from "./learning-scope";
 
@@ -67,7 +67,6 @@ export interface LearningEntry {
 
 const DEFAULT_RECENCY_WINDOW_DAYS = 90;
 const REINFORCEMENT_SATURATE = 4;
-const DEFAULT_BUDGET = 6000;
 
 // --- Parsing ---
 
@@ -714,35 +713,46 @@ export function scoreEntry(
   return recencyScore(entry, now, recencyWindowDays) + reinforcementScore(entry);
 }
 
-/** Select entries for context loading within a character budget. */
-export function selectLearnings(
-  entries: LearningEntry[],
+/**
+ * How far an entry's nearest scope sits from `cwd`: 0 when a scope is `cwd` or lies
+ * inside it, the number of path segments up to the nearest containing scope, and
+ * infinity for global or unrelated scopes.
+ */
+function scopeDistance(entry: LearningEntry, cwd: string): number {
+  if (entry.cwds.includes("*")) return Number.POSITIVE_INFINITY;
+  const distances = entry.cwds.map((scope) => {
+    if (isPathRelated(cwd, scope)) return 0;
+    if (isPathRelated(scope, cwd)) return relative(scope, cwd).split(sep).length;
+    return Number.POSITIVE_INFINITY;
+  });
+  return Math.min(...distances);
+}
+
+/**
+ * Rank the entries relevant to `cwd` for context loading, most valuable first.
+ * Nearer scopes come first (this directory, then enclosing ones, then global);
+ * score orders entries at the same distance.
+ */
+export function rankLearnings(
+  entries: readonly LearningEntry[],
   cwd: string,
-  budget = DEFAULT_BUDGET,
   recencyWindowDays = DEFAULT_RECENCY_WINDOW_DAYS,
 ): LearningEntry[] {
-  // Pre-filter: only global entries and CWD-matching entries are candidates.
-  // Scoped entries for unrelated projects are excluded before scoring
-  const relevant = entries.filter((e) => matchesCwd(e, cwd));
-
   const now = new Date();
-  const scored = relevant
-    .map((entry) => ({ entry, score: scoreEntry(entry, now, recencyWindowDays) }))
-    .sort((a, b) => b.score - a.score);
+  return entries
+    .filter((entry) => matchesCwd(entry, cwd))
+    .map((entry) => ({
+      entry,
+      distance: scopeDistance(entry, cwd),
+      score: scoreEntry(entry, now, recencyWindowDays),
+    }))
+    .sort((a, b) => compareDistances(a.distance, b.distance) || b.score - a.score)
+    .map(({ entry }) => entry);
+}
 
-  const selected: LearningEntry[] = [];
-  let chars = 0;
-
-  for (const { entry } of scored) {
-    // Probe against the context render — that's what actually ships to the LLM,
-    // and the budget should reflect the real injection size.
-    const size = renderEntryForContext(entry).length;
-    if (chars + size > budget && selected.length > 0) break;
-    selected.push(entry);
-    chars += size;
-  }
-
-  return selected;
+/** Ascending order that also treats two infinite distances as equal. */
+function compareDistances(a: number, b: number): number {
+  return a === b ? 0 : a - b;
 }
 
 // --- Reinforcement ---

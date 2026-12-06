@@ -4,12 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { compileKnowledge } from "../../../src/memory/knowledge";
 import { searchMemory } from "../../../src/memory/search";
-import {
-  listSummaries,
-  loadSummary,
-  selectRecentSummaries,
-  writeSummary,
-} from "../../../src/memory/storage";
+import { listSummaries, loadSummary, writeSummary } from "../../../src/memory/storage";
 import { buildSummarizationPrompt, parseSummaryOutput } from "../../../src/memory/summarize";
 import {
   excerptTranscript,
@@ -123,22 +118,6 @@ describe("Memory pipeline", () => {
   });
 
   describe("cross-provider", () => {
-    test("selectRecentSummaries prefers CWD matches", async () => {
-      const claudeParsed = parseSummaryOutput(CLAUDE_LLM_OUTPUT)!;
-      await writeSummary(testMemoryDir, { ...claudeParsed, metadata: CLAUDE_METADATA });
-
-      const opencodeParsed = parseSummaryOutput(OPENCODE_LLM_OUTPUT)!;
-      await writeSummary(testMemoryDir, { ...opencodeParsed, metadata: OPENCODE_METADATA });
-
-      const all = await listSummaries(testMemoryDir);
-      expect(all).toHaveLength(2);
-
-      const selected = selectRecentSummaries(all, "/projects/dashboard", 1);
-      expect(selected).toHaveLength(1);
-      expect(selected[0]?.provider).toBe("opencode");
-      expect(selected[0]?.cwd).toBe("/projects/dashboard");
-    });
-
     test("search finds summaries from each provider independently", async () => {
       const claudeParsed = parseSummaryOutput(CLAUDE_LLM_OUTPUT)!;
       await writeSummary(testMemoryDir, { ...claudeParsed, metadata: CLAUDE_METADATA });

@@ -25,11 +25,11 @@ import {
   parseLearningsDocument,
   parseQualityAssessmentOutput,
   promoteToGlobal,
+  rankLearnings,
   renderEntry,
   renderEntryForContext,
   renderLearnings,
   scoreEntry,
-  selectLearnings,
   sortByExposures,
 } from "../../../src/memory/learnings";
 import { hashSessionId } from "../../../src/memory/utils";
@@ -1033,100 +1033,83 @@ describe("scoreEntry", () => {
   });
 });
 
-// --- selectLearnings ---
+// --- rankLearnings ---
 
-describe("selectLearnings", () => {
+describe("rankLearnings", () => {
+  const reinforced = (prefix: string) =>
+    ["1", "2", "3", "4", "5"].map((n) => ({
+      date: "2026-02-11",
+      sessionHash: `${prefix}${n}000000`,
+    }));
+
   test("empty entries returns empty result", () => {
-    expect(selectLearnings([], testCwd("/x"))).toEqual([]);
+    expect(rankLearnings([], testCwd("/x"))).toEqual([]);
   });
 
-  test("respects budget — never truncates mid-entry", () => {
-    const entries = [
-      makeEntry({ title: "Short", body: "A." }),
-      makeEntry({ title: "Also short", body: "B." }),
-      makeEntry({ title: "Third", body: "C." }),
-    ];
-    // Tiny budget — should include at least the first entry
-    const selected = selectLearnings(entries, testCwd("/projects/myapp"), 50);
-    expect(selected.length).toBeGreaterThanOrEqual(1);
-
-    // Each selected entry should be a complete entry
-    for (const entry of selected) {
-      expect(entry.title).toBeTruthy();
-    }
-  });
-
-  test("first entry always included even if over budget", () => {
-    const longBody = "x".repeat(5000);
-    const entries = [makeEntry({ body: longBody })];
-    const selected = selectLearnings(entries, testCwd("/projects/myapp"), 100);
-    expect(selected).toHaveLength(1);
-  });
-
-  test("higher-scored entries selected first", () => {
-    const cwdMatch = makeEntry({
-      title: "CWD match",
-      cwds: testCwds("/projects/myapp"),
-      exposures: [{ date: "2026-02-11", sessionHash: "aaaa0000" }],
-    });
-    const globalEntry = makeEntry({
-      title: "Global entry",
-      cwds: ["*"],
-      exposures: [{ date: "2026-02-11", sessionHash: "bbbb0000" }],
-    });
-    // Give enough budget for only one — CWD match has same base score as global
-    const entrySize = renderEntryForContext(cwdMatch).length;
-    const selected = selectLearnings(
-      [globalEntry, cwdMatch],
-      testCwd("/projects/myapp"),
-      entrySize + 10,
-    );
-    expect(selected).toHaveLength(1);
-  });
-
-  test("budget is measured against context render, not storage render", () => {
-    const a = makeEntry({ title: "Entry A", body: "Body A." });
-    const b = makeEntry({ title: "Entry B", body: "Body B." });
-    // Budget fits exactly two context-rendered entries. The storage render
-    // is larger (it carries metadata), so a probe sized against storage
-    // would admit only one entry and under-fill the budget.
-    const budget = renderEntryForContext(a).length + renderEntryForContext(b).length;
-
-    expect(selectLearnings([a, b], testCwd("/projects/myapp"), budget)).toHaveLength(2);
-  });
-
-  test("excludes non-matching CWD entries before scoring", () => {
-    const relevant = makeEntry({
-      title: "Relevant",
-      cwds: testCwds("/projects/myapp"),
-      exposures: [{ date: "2026-02-11", sessionHash: "aaaa0000" }],
-    });
+  test("excludes entries scoped to unrelated projects, however reinforced", () => {
+    const relevant = makeEntry({ title: "Relevant", cwds: testCwds("/projects/myapp") });
     const irrelevant = makeEntry({
       title: "Irrelevant",
       cwds: testCwds("/projects/other"),
-      // Heavily reinforced — would outscore relevant entry without pre-filtering
-      exposures: [
-        { date: "2026-02-11", sessionHash: "b0000000" },
-        { date: "2026-02-11", sessionHash: "c0000000" },
-        { date: "2026-02-11", sessionHash: "d0000000" },
-        { date: "2026-02-11", sessionHash: "e0000000" },
-        { date: "2026-02-11", sessionHash: "f0000000" },
-      ],
+      exposures: reinforced("b"),
     });
-    const selected = selectLearnings([irrelevant, relevant], testCwd("/projects/myapp"), 10000);
-    expect(selected).toHaveLength(1);
-    expect(selected[0]?.title).toBe("Relevant");
+
+    const ranked = rankLearnings([irrelevant, relevant], testCwd("/projects/myapp"));
+
+    expect(ranked.map((entry) => entry.title)).toEqual(["Relevant"]);
   });
 
-  test("global entries pass through pre-filter", () => {
-    const global = makeEntry({
-      title: "Global",
-      cwds: ["*"],
-      exposures: [{ date: "2026-02-11", sessionHash: "aaaa0000" }],
+  test("global entries are relevant everywhere", () => {
+    const global = makeEntry({ title: "Global", cwds: ["*"] });
+
+    expect(rankLearnings([global], testCwd("/any/path")).map((entry) => entry.title)).toEqual([
+      "Global",
+    ]);
+  });
+
+  test("orders entries of the same scope by score", () => {
+    const weak = makeEntry({
+      title: "Weak",
+      exposures: [{ date: "2025-01-01", sessionHash: "a0" }],
     });
-    const selected = selectLearnings([global], testCwd("/any/path"), 10000);
-    expect(selected).toHaveLength(1);
-    expect(selected[0]?.title).toBe("Global");
+    const strong = makeEntry({ title: "Strong", exposures: reinforced("c") });
+
+    const ranked = rankLearnings([weak, strong], testCwd("/projects/myapp"));
+
+    expect(ranked.map((entry) => entry.title)).toEqual(["Strong", "Weak"]);
+  });
+
+  test("project-scoped entries precede global ones, even higher-scoring globals", () => {
+    const global = makeEntry({ title: "Global", cwds: ["*"], exposures: reinforced("d") });
+    const scoped = makeEntry({
+      title: "Scoped",
+      cwds: testCwds("/projects/myapp"),
+      exposures: [{ date: "2025-01-01", sessionHash: "e0" }],
+    });
+
+    const ranked = rankLearnings([global, scoped], testCwd("/projects/myapp"));
+
+    expect(ranked.map((entry) => entry.title)).toEqual(["Scoped", "Global"]);
+  });
+
+  test("nearer scopes precede broader ancestors, whatever their scores", () => {
+    const at = (title: string, cwds: string[], sessions: number) =>
+      makeEntry({ title, cwds, exposures: reinforced(title[0] ?? "x").slice(0, sessions) });
+    const entries = [
+      at("Global", ["*"], 5),
+      at("Workspace", testCwds("/projects"), 5),
+      at("Project", testCwds("/projects/myapp"), 2),
+      at("Inside", testCwds("/projects/myapp/src/lib"), 1),
+    ];
+
+    const ranked = rankLearnings(entries, testCwd("/projects/myapp/src"));
+
+    expect(ranked.map((entry) => entry.title)).toEqual([
+      "Inside",
+      "Project",
+      "Workspace",
+      "Global",
+    ]);
   });
 });
 
