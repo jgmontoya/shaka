@@ -73,7 +73,7 @@ interface PiExtensionModule {
 
 async function importExtension(): Promise<PiExtensionModule> {
   // Cache-bust so the next test sees a fresh module instance (handlers are
-  // captured per-load so the module-level `sessionStartFired` Set + timer Map
+  // captured per-load so the per-session context Map + timer Map
   // don't leak state across tests).
   const cacheBust = `${Date.now()}-${++importCounter}`;
   const url = `${pathToFileURL(GENERATED_EXTENSION).href}?t=${cacheBust}`;
@@ -320,6 +320,121 @@ describe.skipIf(process.platform === "win32")("Pi extension — generated extens
     });
   });
 
+  test("every turn carries the session context, which session.start produces once", async () => {
+    // Pi hands before_agent_start the base system prompt on every turn and
+    // drops a turn's additions afterwards (experiment 98).
+    const eventsLog = nextEventsLog();
+    await Bun.write(
+      SHAKA_BIN,
+      [
+        "#!/bin/sh",
+        `printf '%s\\n' "$*" >> ${shellEscape(eventsLog)}`,
+        `case "$2" in`,
+        `  session.start) printf '%s' 'session context' ;;`,
+        `  prompt.submit) printf '%s' 'prompt context' ;;`,
+        "esac",
+        "exit 0",
+        "",
+      ].join("\n"),
+    );
+    await chmod(SHAKA_BIN, 0o755);
+    const { handlers } = await loadExtension();
+    const ctx = piContext("multi-turn-session");
+
+    const turns = [];
+    for (const prompt of ["first turn", "second turn"]) {
+      turns.push(
+        await handlers.before_agent_start?.(
+          { type: "before_agent_start", prompt, systemPrompt: "base prompt" },
+          ctx,
+        ),
+      );
+    }
+
+    const everyTurn = { systemPrompt: "base prompt\n\nsession context\n\nprompt context" };
+    expect(turns).toEqual([everyTurn, everyTurn]);
+    const events = await readEventLogWhen(
+      eventsLog,
+      (text) => hookEventCount(text, "prompt.submit") === 2,
+    );
+    expect(hookEventCount(events, "session.start")).toBe(1);
+  });
+
+  test("a session.start that failed without output runs again on the next turn", async () => {
+    const eventsLog = nextEventsLog();
+    const failedOnce = `${eventsLog}.failed-once`;
+    await Bun.write(
+      SHAKA_BIN,
+      [
+        "#!/bin/sh",
+        `printf '%s\\n' "$*" >> ${shellEscape(eventsLog)}`,
+        `[ "$2" = "session.start" ] || exit 0`,
+        `[ -e ${shellEscape(failedOnce)} ] || { : > ${shellEscape(failedOnce)}; exit 1; }`,
+        "printf '%s' 'session context'",
+        "",
+      ].join("\n"),
+    );
+    await chmod(SHAKA_BIN, 0o755);
+    const { handlers } = await loadExtension();
+    const ctx = piContext("retry-session");
+
+    const turns = [];
+    for (const prompt of ["first turn", "second turn", "third turn"]) {
+      turns.push(
+        await handlers.before_agent_start?.(
+          { type: "before_agent_start", prompt, systemPrompt: "base prompt" },
+          ctx,
+        ),
+      );
+    }
+
+    const withContext = { systemPrompt: "base prompt\n\nsession context" };
+    expect(turns).toEqual([undefined, withContext, withContext]);
+    const events = await readEventLogWhen(
+      eventsLog,
+      (text) => hookEventCount(text, "prompt.submit") === 3,
+    );
+    expect(hookEventCount(events, "session.start")).toBe(2);
+  });
+
+  test("a session.start that failed but produced context keeps it for the session", async () => {
+    // A custom session.start hook can fail while the system hook still
+    // delivers its context; shaka hook then exits 1 with that output.
+    const eventsLog = nextEventsLog();
+    await Bun.write(
+      SHAKA_BIN,
+      [
+        "#!/bin/sh",
+        `printf '%s\\n' "$*" >> ${shellEscape(eventsLog)}`,
+        `[ "$2" = "session.start" ] || exit 0`,
+        "printf '%s' 'partial context'",
+        "exit 1",
+        "",
+      ].join("\n"),
+    );
+    await chmod(SHAKA_BIN, 0o755);
+    const { handlers } = await loadExtension();
+    const ctx = piContext("partial-session");
+
+    const turns = [];
+    for (const prompt of ["first turn", "second turn"]) {
+      turns.push(
+        await handlers.before_agent_start?.(
+          { type: "before_agent_start", prompt, systemPrompt: "base prompt" },
+          ctx,
+        ),
+      );
+    }
+
+    const withContext = { systemPrompt: "base prompt\n\npartial context" };
+    expect(turns).toEqual([withContext, withContext]);
+    const events = await readEventLogWhen(
+      eventsLog,
+      (text) => hookEventCount(text, "prompt.submit") === 2,
+    );
+    expect(hookEventCount(events, "session.start")).toBe(1);
+  });
+
   test("tool.before exit 2 crosses the generated extension and real source CLI", async () => {
     await writeSourceShaka();
     await Bun.write(
@@ -531,10 +646,10 @@ describe.skipIf(process.platform === "win32")("Pi extension — generated extens
     expect(stdin).toContain('"provider":"pi"');
   });
 
-  test("two sessions both without an id each fire session.start (sessionStartFired doesn't suppress the second)", async () => {
+  test("two sessions both without an id each fire session.start (the first one's kept context doesn't suppress the second)", async () => {
     // sessionId() falls back to "unknown" when Pi doesn't provide an id.
     // Without releasing that key (or skipping the fallback entirely), the
-    // first id-less session permanently registers "unknown" in the set
+    // first id-less session permanently keeps its context under "unknown"
     // and every later id-less session in the same Pi host skips
     // session.start. Pin the contract.
     const eventsLog = nextEventsLog();

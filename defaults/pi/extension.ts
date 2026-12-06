@@ -316,7 +316,7 @@ function runShakaTool(name: string, args: Record<string, unknown>): Promise<Tool
 }
 
 export default function (pi: ExtensionAPI) {
-  const sessionStartFired = new Set<string>();
+  const sessionContexts = new Map<string, string>();
   const sessionEndFired = new Set<string>();
   const sessionEndTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -332,8 +332,8 @@ export default function (pi: ExtensionAPI) {
       clearTimer(sid);
       sessionEndFired.delete(sid);
 
-      const startOutput = runSessionStartOnce(sid);
-      if (startOutput.trim()) appends.push(startOutput);
+      const context = sessionContext(sid);
+      if (context.trim()) appends.push(context);
 
       const r = runHook("prompt.submit", {
         session_id: sid,
@@ -420,25 +420,23 @@ export default function (pi: ExtensionAPI) {
     const sid = sessionId(ctx);
     clearTimer(sid);
     fireSessionEnd(ctx, sid);
-    // Release per-session state so the sets don't grow unbounded across
+    // Release per-session state so it doesn't grow unbounded across
     // long-lived Pi hosts. Especially important for the `"unknown"`
-    // fallback id — without this, the first id-less session would
-    // permanently suppress session.start or session.end for later id-less
-    // sessions.
-    sessionStartFired.delete(sid);
+    // fallback id — without this, later id-less sessions would inherit
+    // the first one's context.
+    sessionContexts.delete(sid);
     sessionEndFired.delete(sid);
   });
 
-  // session.start fires lazily on the first turn — eliminates the
-  // queued-append state needed if we ran it in a separate session_start
-  // handler. Only mark the session as fired AFTER the hook actually
-  // ran (exitCode 2 means runHook failed to spawn the shaka binary —
-  // we want the next turn to retry once the binary becomes reachable).
-  // Returns the hook's stdout, or "" when session.start already fired.
-  function runSessionStartOnce(sid: string): string {
-    if (sessionStartFired.has(sid)) return "";
+  // Pi rebuilds the system prompt from its base on every turn (experiment
+  // 98), so every turn needs the session context. session.start runs on the
+  // first turn and its output is kept for the session. A run that failed
+  // without output isn't kept, so the next turn tries again.
+  function sessionContext(sid: string): string {
+    const kept = sessionContexts.get(sid);
+    if (kept !== undefined) return kept;
     const r = runHook("session.start", { session_id: sid, provider: "pi" });
-    if (r.exitCode !== 2) sessionStartFired.add(sid);
+    if (r.exitCode === 0 || r.stdout.trim()) sessionContexts.set(sid, r.stdout);
     return r.stdout;
   }
 

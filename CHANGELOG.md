@@ -33,6 +33,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 - Topic-page citation checks ignore headings and bullets inside code fences.
 - On Windows, the session-end hook no longer exits silently partway through its work.
 - Pi sessions are captured. The extension read a session id and transcript path that Pi's session manager doesn't have, so every Pi session reached Shaka's hooks as `unknown` and session-end found no transcript. It now asks the session manager for both.
+- Pi sessions keep Shaka's session context, standing orders included, after the first turn. Pi rebuilds the system prompt on every turn, so the extension now adds the context to each turn instead of only the first. A session start that fails without output is tried again on the next turn.
 
 ### Removed
 
