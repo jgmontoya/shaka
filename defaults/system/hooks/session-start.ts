@@ -1,17 +1,20 @@
 #!/usr/bin/env bun
 /**
  * SessionStart hook.
- * Emits the budgeted session context (reasoning core, memory protocol, learnings,
+ * Emits the budgeted session context (reasoning core, standing instructions, learnings,
  * knowledge index, recent work, user files) and recovers abandoned capture work.
+ * Configurers whose provider loads the standing instructions natively pass `--provider`.
  */
 
 import { unlink } from "node:fs/promises";
 import { join } from "node:path";
+import { parseArgs } from "node:util";
 import {
   assembleSessionContext,
   discoverAllHooks,
   dispatchCodexMarker,
   isSubagent,
+  loadsStandingInstructions,
   resolveShakaHome,
 } from "shaka";
 
@@ -80,7 +83,13 @@ async function main() {
   await cleanupStaleSessionEndInputs(memoryDir, oneHourAgo);
   await recoverStaleCodexMarker(shakaHome, oneHourAgo);
 
-  const context = await assembleSessionContext({ shakaHome, cwd: process.cwd(), now: new Date() });
+  const { provider } = parseArgs({ options: { provider: { type: "string" } } }).values;
+  const context = await assembleSessionContext({
+    shakaHome,
+    cwd: process.cwd(),
+    now: new Date(),
+    nativeInstructions: await loadsStandingInstructions(provider, shakaHome),
+  });
   // No trailing newline: the budget covers every byte the provider receives.
   process.stdout.write(context.text);
 

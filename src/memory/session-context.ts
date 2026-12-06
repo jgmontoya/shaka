@@ -17,6 +17,11 @@ import {
   loadShakaFileWithSource,
   resolveDefaultsUserDir,
 } from "../domain/config";
+import {
+  STANDING_ORDERS_FILE,
+  type StandingInstruction,
+  loadStandingInstructions,
+} from "../domain/instructions";
 import { listKnowledgeTopics } from "./knowledge";
 import { loadLearnings, rankLearnings, renderEntryForContext } from "./learnings";
 import { dailyRollupPath, loadRollup } from "./rollups";
@@ -184,6 +189,8 @@ export interface SessionContextRequest {
   readonly shakaHome: string;
   readonly cwd: string;
   readonly now: Date;
+  /** The calling provider loads the standing instructions from its own always-loaded file. */
+  readonly nativeInstructions?: boolean;
 }
 
 interface SectionSource extends SessionContextRequest {
@@ -249,16 +256,26 @@ async function reasoningSection({ shakaHome }: SectionSource): Promise<ContextSe
   return { id: "reasoning", entries, maxBytes: 2_700 };
 }
 
-async function protocolSection({ shakaHome }: SectionSource): Promise<ContextSection> {
-  const protocol = await loadShakaFileWithSource("system/memory-protocol.md", shakaHome);
-  const entries: ContextEntry[] = [];
-  if (protocol?.content.trim()) {
-    entries.push({
-      text: protocol.content.trim(),
-      pointer: `Shaka's memory protocol is too long to include here. Read it before acting: ${join(shakaHome, protocol.relativePath)}`,
-    });
-  }
-  return { id: "protocol", entries, maxBytes: 1_400 };
+/** Where an instruction too long to include lives. The standing orders keep their precedence. */
+function instructionPointer({ kind, path }: StandingInstruction): string {
+  return kind === "standingOrders"
+    ? `The user's standing orders override conflicting memory and are too long to include here. Read them before acting: ${path}`
+    : `Shaka's memory protocol is too long to include here. Read it before acting: ${path}`;
+}
+
+async function instructionsSection({
+  shakaHome,
+  nativeInstructions,
+}: SectionSource): Promise<ContextSection> {
+  const instructions = nativeInstructions ? [] : await loadStandingInstructions(shakaHome);
+  return {
+    id: "instructions",
+    entries: instructions.map((instruction) => ({
+      text: instruction.text,
+      pointer: instructionPointer(instruction),
+    })),
+    maxBytes: 1_400,
+  };
 }
 
 async function learningsSection({
@@ -328,7 +345,10 @@ async function recentSection({ memoryDir, cwd }: SectionSource): Promise<Context
   };
 }
 
-/** User profile files the user has edited; unmodified templates would only add noise. */
+/**
+ * User profile files the user has edited; unmodified templates would only add noise.
+ * Standing orders travel with the instructions instead.
+ */
 async function userFilesSection({ shakaHome }: SectionSource): Promise<ContextSection> {
   const userDir = join(shakaHome, "user");
   const defaultsUserDir = await resolveDefaultsUserDir(shakaHome);
@@ -338,6 +358,7 @@ async function userFilesSection({ shakaHome }: SectionSource): Promise<ContextSe
 
   const entries: string[] = [];
   for (const name of (names ?? []).sort()) {
+    if (name === STANDING_ORDERS_FILE) continue;
     const content = (await readOrNothing(() => Bun.file(join(userDir, name)).text()))?.trim();
     if (!content) continue;
     // A template that can't be read can't show the file is unmodified, so the file stays.
@@ -368,7 +389,7 @@ export async function assembleSessionContext(
   const [frame, ...sections] = await Promise.all([
     loadFrame(request),
     orEmpty("reasoning", reasoningSection(source)),
-    orEmpty("protocol", protocolSection(source)),
+    orEmpty("instructions", instructionsSection(source)),
     orEmpty("learnings", learningsSection(source)),
     orEmpty("knowledge", knowledgeSection(source)),
     orEmpty("recent", recentSection(source)),

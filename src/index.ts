@@ -45,6 +45,7 @@ export {
 } from "./domain/result";
 
 export { type HookEvent, HOOK_EVENTS, discoverAllHooks } from "./providers/hook-discovery";
+export { loadsStandingInstructions } from "./providers/instruction-channel";
 
 export {
   type NormalizedMessage,

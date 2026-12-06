@@ -97,8 +97,11 @@ export interface ProviderConfigurer {
   /** Uninstall Shaka hooks, agents, skills, and commands */
   uninstall(config: InstallConfig): Promise<Result<void, Error>>;
 
-  /** Check installation status: hooks, agents, skills, commands */
+  /** Check installation status: hooks, agents, skills, commands, and the instructions copy */
   checkInstallation(config: InstallConfig): Promise<InstallationStatus>;
+
+  /** Inspect the provider's always-loaded copy of Shaka's standing instructions, when it has one. */
+  instructionChannelStatus?(config: InstallConfig): Promise<InstructionChannelStatus>;
 
   /** Provider-specific health checks that are not install-file checks. */
   checkHealth?(): ProviderHealthItem[];
@@ -125,6 +128,12 @@ export interface InstallConfig {
   permissionMode?: PermissionMode;
 }
 
+/**
+ * State of a provider's always-loaded copy of Shaka's standing instructions.
+ * `blocked`: something that isn't Shaka's occupies its place, and reinstalling keeps it.
+ */
+export type InstructionChannelStatus = "current" | "stale" | "absent" | "blocked";
+
 export interface ComponentStatus {
   ok: boolean;
   issue?: string;
@@ -136,4 +145,6 @@ export interface InstallationStatus {
   skills: ComponentStatus;
   commands: ComponentStatus;
   installedSkills: ComponentStatus;
+  /** Only for providers with an always-loaded instructions file. */
+  instructions?: ComponentStatus;
 }

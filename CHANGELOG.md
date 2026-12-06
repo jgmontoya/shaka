@@ -8,6 +8,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 
 ### Added
 
+- Standing orders: rules you write in `user/standing-orders.md` reach every session, and the agent follows them over a conflicting memory note. On Claude Code, Shaka renders them with the memory protocol into `memory/claude-rules/shaka.md` in its own home and links `~/.claude/rules/shaka/` to that directory, the way it links agents. Claude loads the rule into main sessions and subagents and re-reads it at compaction. Where the rule is current, session-start leaves the instructions out of its budget. opencode, Codex and Pi receive them in the session-start payload; standing orders longer than about 750 bytes arrive there as a pointer to the file. `shaka doctor` reports a rule that is out of date, a missing link, a directory of yours in the link's place (which Shaka keeps), or a source it can't read; `shaka reload` renders it again and `shaka uninstall` removes both.
+
 - Memory records how each session capture and prompt classification ended, one JSON line per event in `memory/events/<YYYY-MM>.jsonl`. A capture is published, skipped with a reason, or failed at a named stage, and carries each inference provider's attempt and failure reason. Events never hold prompts, model output, stderr or credentials. The ledger keeps the current and two previous UTC months, and on POSIX its files are readable only by their owner.
 
 ### Changed

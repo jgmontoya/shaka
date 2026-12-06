@@ -18,6 +18,7 @@ echo "E2E: claude code hooks"
 
 section "Setup"
 bun link
+SHAKA_HOME="${XDG_CONFIG_HOME:-$HOME/.config}/shaka"
 
 # ── Wrong provider flag ──────────────────────────────────────────────
 
@@ -84,6 +85,34 @@ if jq -e '.hooks.SessionEnd' "$SETTINGS" >/dev/null 2>&1; then
 else
   fail "SessionEnd hook not found in settings.json"
   cat "$SETTINGS"
+  exit 1
+fi
+
+# ── Standing instructions ────────────────────────────────────────────
+
+section "Standing instructions"
+
+RULES_LINK="$HOME/.claude/rules/shaka"
+
+if [ -L "$RULES_LINK" ] && [ "$(readlink "$RULES_LINK")" = "$SHAKA_HOME/memory/claude-rules" ]; then
+  pass "rules/shaka links to the rule rendered in Shaka's home"
+else
+  fail "rules/shaka is not a link to $SHAKA_HOME/memory/claude-rules"
+  exit 1
+fi
+
+if grep -q "## Using memory" "$RULES_LINK/shaka.md" 2>/dev/null; then
+  pass "Memory protocol installed as a Claude user rule"
+else
+  fail "rules/shaka/shaka.md missing or without the memory protocol"
+  exit 1
+fi
+
+if jq -e '[.hooks.SessionStart[].hooks[].command] | any(endswith("--provider claude"))' "$SETTINGS" >/dev/null 2>&1; then
+  pass "SessionStart hook knows it runs under Claude"
+else
+  fail "SessionStart hook command lacks --provider claude"
+  jq '.hooks.SessionStart' "$SETTINGS"
   exit 1
 fi
 
@@ -179,7 +208,6 @@ fi
 
 section "Commands"
 
-SHAKA_HOME="${XDG_CONFIG_HOME:-$HOME/.config}/shaka"
 SKILLS_DIR="$HOME/.claude/skills"
 MANIFEST="$SHAKA_HOME/commands-manifest.json"
 
@@ -561,6 +589,14 @@ if [ -f "$SETTINGS" ]; then
 else
   fail "settings.json was deleted"
   exit 1
+fi
+
+# Shaka's user rule removed
+if [ -e "$RULES_LINK" ] || [ -L "$RULES_LINK" ]; then
+  fail "rules/shaka still exists after uninstall"
+  exit 1
+else
+  pass "rules/shaka removed"
 fi
 
 # system/ symlink removed

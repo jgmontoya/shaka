@@ -211,13 +211,50 @@ describe("assembleSessionContext", () => {
     );
   });
 
-  test("a customized memory protocol too long to include leaves a pointer to it", async () => {
-    await put("customizations/memory-protocol.md", `# Own protocol\n\n${"p".repeat(1_500)}`);
+  describe("standing instructions", () => {
+    test("deliver the user's standing orders beside the memory protocol, not among user files", async () => {
+      await put("user/standing-orders.md", "# Standing orders\n\n- ORDER-MARKER");
 
-    const context = await assembleSessionContext({ shakaHome: home, cwd, now });
+      const context = await assembleSessionContext({ shakaHome: home, cwd, now });
 
-    expect(context.text).not.toContain("# Own protocol");
-    expect(context.text).toContain(join(home, "customizations", "memory-protocol.md"));
+      expect(context.text.split("ORDER-MARKER")).toHaveLength(2);
+      expect(context.sections.find(({ id }) => id === "instructions")?.included).toBe(2);
+      expect(context.sections.find(({ id }) => id === "userFiles")?.included).toBe(0);
+    });
+
+    test("too long to include, they leave a pointer that says they override memory", async () => {
+      await put("user/standing-orders.md", `# Standing orders\n\n${"- Rule.\n".repeat(200)}`);
+
+      const context = await assembleSessionContext({ shakaHome: home, cwd, now });
+
+      expect(context.text).toContain("PROTOCOL-MARKER");
+      expect(context.text).toMatch(/standing orders override/i);
+      expect(context.text).toContain(join(home, "user", "standing-orders.md"));
+    });
+
+    test("a customized memory protocol too long to include points to itself, not to standing orders", async () => {
+      await put("customizations/memory-protocol.md", `# Own protocol\n\n${"p".repeat(1_500)}`);
+
+      const context = await assembleSessionContext({ shakaHome: home, cwd, now });
+
+      expect(context.text).not.toContain("# Own protocol");
+      expect(context.text).toContain(join(home, "customizations", "memory-protocol.md"));
+      expect(context.text).not.toContain("standing-orders.md");
+    });
+
+    test("are left out when the provider already loads them natively", async () => {
+      await put("user/standing-orders.md", "# Standing orders\n\n- ORDER-MARKER");
+
+      const context = await assembleSessionContext({
+        shakaHome: home,
+        cwd,
+        now,
+        nativeInstructions: true,
+      });
+
+      expect(context.text).not.toContain("PROTOCOL-MARKER");
+      expect(context.text).not.toContain("ORDER-MARKER");
+    });
   });
 
   describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
@@ -232,6 +269,16 @@ describe("assembleSessionContext", () => {
 
         expect(context.text).toContain("A-MARKER");
         expect(context.text).toContain("CORE-MARKER");
+      });
+
+      test("unreadable standing orders cost only the instructions section", async () => {
+        await put("user/standing-orders.md", "# Standing orders\n\n- ORDER");
+        await chmod(join(home, "user/standing-orders.md"), 0o000);
+
+        const context = await assembleSessionContext({ shakaHome: home, cwd, now });
+
+        expect(context.text).toContain("CORE-MARKER");
+        expect(context.sections.find(({ id }) => id === "instructions")?.included).toBe(0);
       });
 
       test("a shipped template that can't be read keeps the user's file", async () => {

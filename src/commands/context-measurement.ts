@@ -160,6 +160,9 @@ function printSessionStart(sessionStart: SessionContext): void {
   console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
   console.log("  🚀 SESSION START HOOK (session.start → SessionStart)");
   console.log("  Fires at session start, resume and compaction. One budgeted payload.");
+  console.log(
+    "  Shown with the standing instructions, which providers that load them natively omit.",
+  );
   console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
   console.log();
 

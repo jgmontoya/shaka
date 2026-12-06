@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm, rmdir, symlink, utimes } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm, rmdir, symlink, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Eta } from "eta";
 import { recoverStaleCodexMarker } from "../../../defaults/system/hooks/session-start";
 import { writeSummary } from "../../../src/memory/storage";
+import { ClaudeProviderConfigurer } from "../../../src/providers/claude/configurer";
 
 const repoRoot = join(import.meta.dir, "../../..");
 const defaultsDir = join(repoRoot, "defaults");
@@ -60,19 +61,20 @@ describe("emitted session context", () => {
     return worker;
   }
 
-  async function runHook(): Promise<string> {
-    const userHome = join(testDir, "user-home");
-    const proc = Bun.spawn([process.execPath, hookPath], {
+  const userHome = () => join(testDir, "user-home");
+
+  async function runHook(args: string[] = []): Promise<string> {
+    const proc = Bun.spawn([process.execPath, hookPath, ...args], {
       cwd: projectDir,
       env: {
         ...process.env,
         SHAKA_HOME: shakaHome,
-        HOME: userHome,
-        USERPROFILE: userHome,
-        XDG_CONFIG_HOME: join(userHome, ".config"),
-        CLAUDE_CONFIG_DIR: join(userHome, ".claude"),
-        CODEX_HOME: join(userHome, ".codex"),
-        PI_CODING_AGENT_DIR: join(userHome, ".pi", "agent"),
+        HOME: userHome(),
+        USERPROFILE: userHome(),
+        XDG_CONFIG_HOME: join(userHome(), ".config"),
+        CLAUDE_CONFIG_DIR: join(userHome(), ".claude"),
+        CODEX_HOME: join(userHome(), ".codex"),
+        PI_CODING_AGENT_DIR: join(userHome(), ".pi", "agent"),
         CLAUDE_AGENT_TYPE: undefined,
         CLAUDE_PROJECT_DIR: undefined,
         SHAKA_OPENCODE_SUBAGENT: undefined,
@@ -358,6 +360,48 @@ if (import.meta.main) {
     expect(context).toContain(join(shakaHome, "system/base-reasoning-framework.md"));
     expect(Buffer.byteLength(context, "utf8")).toBeLessThanOrEqual(9_000);
   }, 15_000);
+
+  describe("under Claude, whose user rules can carry the standing instructions", () => {
+    const protocolText = async () =>
+      (await Bun.file(join(defaultsDir, "system/memory-protocol.md")).text()).trim();
+
+    async function installClaudeRules(): Promise<void> {
+      const configurer = new ClaudeProviderConfigurer({ claudeHome: join(userHome(), ".claude") });
+      const installed = await configurer.install({ shakaHome, permissionMode: "skip" });
+      expect(installed.ok).toBe(true);
+    }
+
+    test("leaves the memory protocol to the rules when they are current", async () => {
+      await installClaudeRules();
+
+      expect(await runHook(["--provider", "claude"])).not.toContain(await protocolText());
+      expect(await runHook()).toContain(await protocolText());
+    }, 15_000);
+
+    test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+      "still delivers everything when the rules can't be read",
+      async () => {
+        await installClaudeRules();
+        await chmod(join(userHome(), ".claude/rules/shaka/shaka.md"), 0o000);
+
+        expect(await runHook(["--provider", "claude"])).toContain(await protocolText());
+      },
+      15_000,
+    );
+
+    test("still delivers the instructions when the rules are out of date", async () => {
+      await installClaudeRules();
+      await Bun.write(
+        join(shakaHome, "user/standing-orders.md"),
+        "# Standing orders\n\n- NEW-ORDER",
+      );
+
+      const context = await runHook(["--provider", "claude"]);
+
+      expect(context).toContain(await protocolText());
+      expect(context).toContain("- NEW-ORDER");
+    }, 15_000);
+  });
 
   test("a customized reasoning core replaces the shipped core", async () => {
     const customCore = "# Project reasoning\n\nCUSTOM_CORE_CONTEXT";

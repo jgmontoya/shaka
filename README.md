@@ -52,7 +52,7 @@ bun run src/index.ts --help
 
 After `shaka init`, Shaka works through provider hooks:
 
-1. **You start a session** (Claude Code, opencode, Codex, or Pi). The `session-start` hook loads the reasoning core, the memory protocol, the most relevant learnings, the project knowledge index, pointers to recent work, and edited top-level user files. The payload stays under 9,000 bytes because providers truncate larger hook output; whatever doesn't fit is replaced by a pointer to where it lives.
+1. **You start a session** (Claude Code, opencode, Codex, or Pi). The `session-start` hook loads the reasoning core, the memory protocol and your standing orders, the most relevant learnings, the project knowledge index, pointers to recent work, and edited top-level user files. The payload stays under 9,000 bytes because providers truncate larger hook output; whatever doesn't fit is replaced by a pointer to where it lives. Claude Code loads the memory protocol and standing orders as a user rule instead, which also reaches subagents and survives compaction. The rule is rendered into `memory/claude-rules/` in Shaka's home, and `~/.claude/rules/shaka/` links to it.
 
 2. **You work normally.** Type prompts, ask questions, write code. Shaka is transparent.
 
@@ -95,11 +95,12 @@ For the rationale behind key structural decisions, see [Architecture Decisions](
 │   ├── goals.md              # Specific objectives
 │   ├── projects.md           # Active projects and paths
 │   ├── tech-stack.md         # Preferred technologies
+│   ├── standing-orders.md    # Rules every session and subagent follows
 │   └── <your-folders>/       # Subdirectories are NOT auto-loaded
 │       └── ...
 │
 ├── memory/                   # What Shaka learns about you (dynamic)
-│   └── ...                   # Summaries, learnings, rollups, security logs
+│   └── ...                   # Summaries, learnings, rollups, security logs, rendered Claude rules
 │
 ├── customizations/           # Your OVERRIDES for system/
 │   ├── base-reasoning-framework.md  # (example) Your reasoning variant
@@ -123,7 +124,7 @@ For the rationale behind key structural decisions, see [Architecture Decisions](
 └── config.json               # Configuration file
 ```
 
-> **User file loading:** Edited `.md` files directly under `user/` are injected into the AI's context at session start; unchanged default templates are skipped. **Keep this level lean** — only files that are useful in every session, such as profile, assistant behavior, missions, goals, active projects, and tech stack. For detailed reference material (style guides, API docs, project specifics), create subdirectories. Subdirectory files are **not** auto-loaded — the model can read them on demand when relevant.
+> **User file loading:** Edited `.md` files directly under `user/` are injected into the AI's context at session start; unchanged default templates are skipped. **Keep this level lean** — only files that are useful in every session, such as profile, assistant behavior, missions, goals, active projects, and tech stack. For detailed reference material (style guides, API docs, project specifics), create subdirectories. `standing-orders.md` is the exception: it holds rules that override memory, and travels with the memory protocol (to subagents too, on Claude Code). Run `shaka reload` after editing it. Subdirectory files are **not** auto-loaded — the model can read them on demand when relevant.
 >
 > **Index pattern:** If you add subdirectories, create a `user/index.md` to help the model discover them. Since it lives at the top level, it gets auto-loaded and acts as a routing guide:
 >
@@ -212,7 +213,7 @@ shaka memory check            # Check knowledge and learning storage integrity
 2. Prompts for provider selection (or use `--claude`/`--opencode`/`--codex`/`--pi`/`--all`)
 3. Creates `user/`, `memory/`, `customizations/` directories
 4. Symlinks `system/` to the repo's `defaults/system/`
-5. Copies user file templates (`user.md`, `assistant.md`, `missions.md`, `goals.md`, `projects.md`, `tech-stack.md`)
+5. Copies user file templates (`user.md`, `assistant.md`, `missions.md`, `goals.md`, `projects.md`, `tech-stack.md`, `standing-orders.md`)
 6. Registers the `shaka` package globally via `bun link`
 7. Installs hooks for selected providers
 8. Tracks version in `.shaka-version`
