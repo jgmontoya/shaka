@@ -95,23 +95,6 @@ function parseHookEntries(event: string, value: unknown): CodexHookEntry[] {
   });
 }
 
-function withoutShakaHooks(hooks: Record<string, unknown>): Record<string, CodexHookEntry[]> {
-  const cleaned: Record<string, CodexHookEntry[]> = {};
-
-  for (const [event, value] of Object.entries(hooks)) {
-    const entries = parseHookEntries(event, value)
-      .map((entry) => ({
-        ...entry,
-        hooks: entry.hooks.filter((hook) => !isShakaHookCommand(hook.command)),
-      }))
-      .filter((entry) => entry.hooks.length > 0);
-
-    if (entries.length > 0) cleaned[event] = entries;
-  }
-
-  return cleaned;
-}
-
 async function loadHooksConfig(hooksPath: string): Promise<CodexHooksConfig> {
   const file = Bun.file(hooksPath);
   if (!(await file.exists())) return { hooks: {} };
@@ -131,21 +114,99 @@ async function loadHooksConfig(hooksPath: string): Promise<CodexHooksConfig> {
     throw new Error("Cannot update invalid Codex hooks.json: hooks must be an object");
   }
 
-  return {
-    ...parsed,
-    hooks: withoutShakaHooks((parsed.hooks as Record<string, unknown> | undefined) ?? {}),
-  };
+  const hooks = Object.entries((parsed.hooks as Record<string, unknown> | undefined) ?? {}).map(
+    ([event, value]) => [event, parseHookEntries(event, value)] as const,
+  );
+  return { ...parsed, hooks: Object.fromEntries(hooks) };
 }
 
-function mergeHooksConfig(
-  existing: CodexHooksConfig,
-  generated: { hooks: Record<string, CodexHookEntry[]> },
+function isShakaHandler(handler: CodexHookHandler): boolean {
+  return isShakaHookCommand(handler.command);
+}
+
+/**
+ * Replace Shaka's hooks in hooks.json with `generated`, moving as little as possible.
+ *
+ * Codex records each hook's approval under its position (`<event>:<entry>:<handler>`) and skips a
+ * moved hook until the user approves it again. So Shaka's entries (matched by matcher, as Shaka
+ * writes one entry per matcher) and their handlers (matched by command) keep their slots, new ones
+ * fill the slots of removed ones before being appended, and other tools' handlers stay as they
+ * are. Only a removal with nothing to fill its slot shifts what follows;
+ * `countMovedForeignHandlers` reports what that moved.
+ */
+function replaceShakaHooks(
+  config: CodexHooksConfig,
+  generated: Record<string, CodexHookEntry[]>,
 ): CodexHooksConfig {
-  const hooks = { ...existing.hooks };
-  for (const [event, entries] of Object.entries(generated.hooks)) {
-    hooks[event] = [...(hooks[event] ?? []), ...entries];
+  const hooks: Record<string, CodexHookEntry[]> = {};
+  for (const event of new Set([...Object.keys(config.hooks), ...Object.keys(generated)])) {
+    const entries = layOver(config.hooks[event] ?? [], generated[event] ?? [], {
+      isShaka: (entry) => entry.hooks.some(isShakaHandler),
+      key: (entry) => entry.matcher,
+      merge: (entry, replacement) => {
+        const handlers = layOver(entry.hooks, replacement?.hooks ?? [], {
+          isShaka: isShakaHandler,
+          key: (handler) => handler.command,
+          merge: (_handler, replacementHandler) => replacementHandler,
+        });
+        return handlers.length > 0 ? { ...entry, hooks: handlers } : undefined;
+      },
+    });
+    if (entries.length > 0) hooks[event] = entries;
   }
-  return { ...existing, hooks };
+  return { ...config, hooks };
+}
+
+/**
+ * Lay `generated` over `existing` without moving what stays. Each Shaka item is merged with the
+ * generated item of the same key; one that `merge` leaves empty becomes a slot for a generated
+ * item without a match. Leftover generated items are appended, and other items are kept as is.
+ */
+function layOver<T>(
+  existing: T[],
+  generated: T[],
+  rules: {
+    isShaka(item: T): boolean;
+    key(item: T): unknown;
+    merge(item: T, replacement: T | undefined): T | undefined;
+  },
+): T[] {
+  const unplaced = [...generated];
+  const slots = existing.map((item) => {
+    if (!rules.isShaka(item)) return item;
+    const index = unplaced.findIndex((candidate) => rules.key(candidate) === rules.key(item));
+    return rules.merge(item, index === -1 ? undefined : unplaced.splice(index, 1)[0]);
+  });
+  const filled = slots.map((slot) => slot ?? unplaced.shift()).filter((item) => item !== undefined);
+  return [...filled, ...unplaced];
+}
+
+/** Count other tools' handlers whose position changed: Codex skips them until approved again. */
+function countMovedForeignHandlers(
+  before: Record<string, CodexHookEntry[]>,
+  after: Record<string, CodexHookEntry[]>,
+): number {
+  const positions = (hooks: Record<string, CodexHookEntry[]>) =>
+    new Map(
+      Object.entries(hooks).flatMap(([event, entries]) =>
+        entries.flatMap((entry, entryIndex) =>
+          entry.hooks.map(
+            (handler, index) => [handler, `${event}:${entryIndex}:${index}`] as const,
+          ),
+        ),
+      ),
+    );
+  const previous = positions(before);
+  return [...positions(after)].filter(
+    ([handler, position]) => !isShakaHandler(handler) && previous.get(handler) !== position,
+  ).length;
+}
+
+function warnAboutMovedForeignHandlers(moved: number, hooksPath: string): void {
+  if (moved === 0) return;
+  console.error(
+    `  ⚠ Codex hook approval: rewriting ${hooksPath} moved other tools' hooks (${moved}); Codex skips them until you run \`codex\` in a terminal and approve them`,
+  );
 }
 
 async function writeAtomically(path: string, content: string): Promise<void> {
@@ -198,9 +259,10 @@ export class CodexProviderConfigurer implements ProviderConfigurer {
       const wrapperPath = join(this.codexHome, "shaka-hook-wrapper.ts");
       const debouncePath =
         sessionEndHooks.length > 0 ? join(this.codexHome, "shaka-session-debounce.ts") : null;
-      const hooksJson = mergeHooksConfig(
-        await loadHooksConfig(hooksPath),
-        renderCodexHooksJson(discoveredHooks, wrapperPath, debouncePath),
+      const existingHooks = await loadHooksConfig(hooksPath);
+      const hooksJson = replaceShakaHooks(
+        existingHooks,
+        renderCodexHooksJson(discoveredHooks, wrapperPath, debouncePath).hooks,
       );
 
       if (debouncePath) {
@@ -225,6 +287,10 @@ export class CodexProviderConfigurer implements ProviderConfigurer {
 
       // 5. Write hooks.json
       await writeAtomically(hooksPath, JSON.stringify(hooksJson, null, 2));
+      warnAboutMovedForeignHandlers(
+        countMovedForeignHandlers(existingHooks.hooks, hooksJson.hooks),
+        hooksPath,
+      );
 
       // 6. Install agent symlinks (kept for backward compat)
       await installAssetSymlink(
@@ -334,13 +400,18 @@ export class CodexProviderConfigurer implements ProviderConfigurer {
     const file = Bun.file(hooksPath);
     if (!(await file.exists())) return;
 
-    const config = await loadHooksConfig(hooksPath);
+    const existing = await loadHooksConfig(hooksPath);
+    const config = replaceShakaHooks(existing, {});
     const hasOtherConfig = Object.keys(config).some((key) => key !== "hooks");
 
     if (Object.keys(config.hooks).length === 0 && !hasOtherConfig) {
       await unlink(hooksPath);
     } else {
       await writeAtomically(hooksPath, JSON.stringify(config, null, 2));
+      warnAboutMovedForeignHandlers(
+        countMovedForeignHandlers(existing.hooks, config.hooks),
+        hooksPath,
+      );
     }
   }
 

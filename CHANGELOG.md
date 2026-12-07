@@ -34,6 +34,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 - On Windows, the session-end hook no longer exits silently partway through its work.
 - Pi sessions are captured. The extension read a session id and transcript path that Pi's session manager doesn't have, so every Pi session reached Shaka's hooks as `unknown` and session-end found no transcript. It now asks the session manager for both.
 - Pi sessions keep Shaka's session context, standing orders included, after the first turn. Pi rebuilds the system prompt on every turn, so the extension now adds the context to each turn instead of only the first. A session start that fails without output is tried again on the next turn.
+- `shaka reload` keeps Shaka's entries and handlers where they are in `~/.codex/hooks.json`, and leaves other tools' hooks in place. Codex records each hook's approval under its position and skips a moved hook until you approve it again, and only Codex's terminal UI asks. Reload moved Shaka's entries behind hooks that other tools had added, so Codex sessions started from other clients, such as an editor, lost Shaka's context without warning. Removing a Shaka hook still shifts the entries after it, since a JSON array has no empty slots; reload and uninstall now warn when that moves another tool's hooks.
 
 ### Removed
 
