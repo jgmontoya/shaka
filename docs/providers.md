@@ -9,6 +9,8 @@ Shaka integrates with four AI coding assistants, treating each as a first-class 
 | Codex       | Wrapper script via `~/.codex/hooks.json`                 | MCP server (`shaka mcp serve`)                   | `~/.agents/skills/<command>/SKILL.md`     | `~/.agents/skills/`, `~/.codex/agents/*.toml`               |
 | Pi          | Generated extension at `~/.pi/agent/extensions/shaka.ts` | Native `pi.registerTool()` in the same extension | `~/.pi/agent/prompts/` (prompt templates) | `~/.pi/agent/skills/` with `shaka-` / `shaka-agent-` prefix |
 
+For Codex, `~/.codex` stands for Codex's home: `$CODEX_HOME` when it is set, with its links resolved the way Codex resolves them.
+
 `shaka init` detects every installed provider and configures all four if present. Pass `--<provider>` to scope to one. Pass `--all` to install every detected provider explicitly.
 
 ## Provider Capability Architecture

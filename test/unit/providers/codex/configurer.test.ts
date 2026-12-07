@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { realpathSync } from "node:fs";
+import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { isBuiltin } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -9,7 +10,7 @@ import type {
   CodexHookTrustStatus,
   CodexListedHook,
 } from "../../../../src/providers/codex/app-server";
-import { CodexProviderConfigurer } from "../../../../src/providers/codex/configurer";
+import { CodexProviderConfigurer, findCodexHome } from "../../../../src/providers/codex/configurer";
 
 describe("CodexProviderConfigurer", () => {
   // Per-test temp roots — never share a fixed path under $HOME because
@@ -1777,5 +1778,47 @@ if (import.meta.main) {
         expect(result.error.message).toContain("codex mcp remove failed");
       }
     });
+  });
+});
+
+describe("findCodexHome", () => {
+  test("uses ~/.codex when CODEX_HOME is not set", () => {
+    expect(findCodexHome({})).toBe(join(homedir(), ".codex"));
+  });
+
+  test("ignores an empty CODEX_HOME, as Codex does", () => {
+    expect(findCodexHome({ CODEX_HOME: "" })).toBe(join(homedir(), ".codex"));
+  });
+
+  test("resolves links in CODEX_HOME, as Codex does, so paths match the ones Codex reports", async () => {
+    const root = await mkdtemp(join(tmpdir(), "shaka-codex-home-"));
+    try {
+      const home = join(root, "home");
+      const link = join(root, "link");
+      await mkdir(home);
+      await symlink(home, link, "junction");
+
+      expect(findCodexHome({ CODEX_HOME: link })).toBe(realpathSync(home));
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("finds the same home before and after a missing CODEX_HOME below a link is created", async () => {
+    const root = await mkdtemp(join(tmpdir(), "shaka-codex-home-"));
+    try {
+      const target = join(root, "target");
+      const link = join(root, "link");
+      await mkdir(target);
+      await symlink(target, link, "junction");
+      const codexHome = join(link, "missing", "codex");
+
+      const beforeCreation = findCodexHome({ CODEX_HOME: codexHome });
+      await mkdir(codexHome, { recursive: true });
+
+      expect(beforeCreation).toBe(realpathSync(codexHome));
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

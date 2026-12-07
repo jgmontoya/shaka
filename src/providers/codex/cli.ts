@@ -20,7 +20,7 @@ export async function enableHooksFeature(runCommand: CodexCommandRunner): Promis
   try {
     const { exitCode, stderr } = await runCommand(["codex", "features", "enable", "hooks"]);
     if (exitCode === 0) {
-      console.log("Enabled hooks feature flag in ~/.codex/config.toml");
+      console.log("Enabled the hooks feature in Codex's config.toml");
       return;
     }
     const detail = stderr.trim() || "no stderr";

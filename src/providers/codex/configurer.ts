@@ -2,16 +2,17 @@
  * Codex provider configuration.
  *
  * Codex CLI uses subprocess hooks (JSON stdin/stdout) like Claude Code.
- * Installs hooks in ~/.codex/hooks.json, generates a wrapper script for
+ * Installs hooks in hooks.json in Codex's home, generates a wrapper script for
  * context injection and subagent detection, symlinks agents and skills.
  *
  * Hooks are discovered from ${shakaHome}/system/hooks/*.ts and ${shakaHome}/customizations/hooks/*.ts
  * Each hook declares its trigger event via: TRIGGER: EventName
  */
 
+import { realpathSync } from "node:fs";
 import { mkdir, rename, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Result, err, ok } from "../../domain/result";
 import {
@@ -211,6 +212,25 @@ function warnAboutMovedForeignHandlers(moved: number, hooksPath: string): void {
   );
 }
 
+/**
+ * Find Codex's home the way Codex does: `CODEX_HOME` with its links resolved, or `~/.codex`.
+ * Codex reports hook files by that path, and Shaka writes it into hook commands, so it must not
+ * change once Shaka creates a `CODEX_HOME` that does not exist yet.
+ */
+export function findCodexHome(env: NodeJS.ProcessEnv = process.env): string {
+  return env.CODEX_HOME ? resolveLinks(env.CODEX_HOME) : join(homedir(), ".codex");
+}
+
+/** Resolve the links in `path`, including those above a part that does not exist yet. */
+function resolveLinks(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    const parent = dirname(path);
+    return parent === path ? resolve(path) : join(resolveLinks(parent), basename(path));
+  }
+}
+
 async function writeAtomically(path: string, content: string): Promise<void> {
   const tempPath = `${path}.shaka-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`;
   try {
@@ -239,7 +259,7 @@ export class CodexProviderConfigurer implements ProviderConfigurer {
     runCommand?: CodexCommandRunner;
     listHooks?: CodexHookLister;
   }) {
-    this.codexHome = options?.codexHome ?? join(homedir(), ".codex");
+    this.codexHome = options?.codexHome ?? findCodexHome();
     // Codex uses ~/.agents/skills/ for user-level skills
     this.skillsDir = options?.skillsDir ?? join(homedir(), ".agents", "skills");
     this.runCommand = options?.runCommand ?? defaultRunCommand;
