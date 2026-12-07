@@ -13,6 +13,7 @@ import {
   resolveShakaHome,
 } from "../domain/config";
 import { loadManifest } from "../domain/skills-manifest";
+import { checkProviderHealth } from "../providers/health";
 import { getAllProviders } from "../providers/registry";
 import type { InstallationStatus, ProviderConfigurer, ProviderName } from "../providers/types";
 import { measureContext } from "./context-measurement";
@@ -35,12 +36,12 @@ function formatStatus(ok: boolean, issue?: string): string {
   return issue ? `✗ no (${issue})` : "✗ no";
 }
 
-export function logProviderStatus(
+export async function logProviderStatus(
   provider: ProviderConfigurer,
   cliInstalled: boolean,
   status: InstallationStatus,
   enabled: boolean,
-): boolean {
+): Promise<boolean> {
   let hasIssues = false;
   console.log(`\n  ${provider.name}:`);
   console.log(`    CLI installed: ${cliInstalled ? "✓ yes" : "✗ no"}`);
@@ -48,7 +49,7 @@ export function logProviderStatus(
 
   if (cliInstalled && enabled) {
     hasIssues = logInstallationStatus(status);
-    hasIssues = logProviderHealth(provider) || hasIssues;
+    hasIssues = (await logProviderHealth(provider)) || hasIssues;
   } else if (cliInstalled && !enabled) {
     logSkippedInstallationStatus();
   }
@@ -78,17 +79,11 @@ function logSkippedInstallationStatus(): void {
   console.log("    Commands:      – skipped (not enabled)");
 }
 
-function logProviderHealth(provider: ProviderConfigurer): boolean {
+async function logProviderHealth(provider: ProviderConfigurer): Promise<boolean> {
   let hasIssues = false;
-  try {
-    for (const item of provider.checkHealth?.() ?? []) {
-      console.log(`    ${`${item.label}:`.padEnd(15)} ${formatStatus(item.ok, item.issue)}`);
-      hasIssues = hasIssues || !item.ok;
-    }
-  } catch (error) {
-    const issue = error instanceof Error ? error.message : String(error);
-    console.log(`    Health:        ${formatStatus(false, issue)}`);
-    hasIssues = true;
+  for (const item of await checkProviderHealth(provider)) {
+    console.log(`    ${`${item.label}:`.padEnd(15)}${formatStatus(item.ok, item.issue)}`);
+    hasIssues = hasIssues || !item.ok;
   }
   return hasIssues;
 }
@@ -207,15 +202,36 @@ async function fixConfigAlignment(
  * Log provider statuses and return whether any issues were found.
  * Uses pre-collected statuses to avoid duplicate calls.
  */
-function logProviderStatuses(config: ShakaConfig | null, statuses: ProviderCheckResult[]): boolean {
+async function logProviderStatuses(
+  config: ShakaConfig | null,
+  statuses: ProviderCheckResult[],
+): Promise<boolean> {
   let hasIssues = false;
 
   for (const { provider, cliInstalled, status } of statuses) {
     const enabled = config?.providers[provider.name]?.enabled ?? false;
-    const providerHasIssues = logProviderStatus(provider, cliInstalled, status, enabled);
+    const providerHasIssues = await logProviderStatus(provider, cliInstalled, status, enabled);
     hasIssues = hasIssues || providerHasIssues;
   }
 
+  return hasIssues;
+}
+
+/**
+ * Log the health of providers `--fix` just enabled: the first pass skipped them as disabled.
+ * Returns whether any check failed.
+ */
+export async function logNewlyEnabledHealth(
+  statuses: ProviderCheckResult[],
+  mismatches: ProviderMismatch[],
+): Promise<boolean> {
+  let hasIssues = false;
+  for (const { name, actuallyInstalled } of mismatches) {
+    const provider = statuses.find((status) => status.provider.name === name)?.provider;
+    if (!actuallyInstalled || !provider) continue;
+    console.log(`\n  ${name} (enabled by --fix):`);
+    hasIssues = (await logProviderHealth(provider)) || hasIssues;
+  }
   return hasIssues;
 }
 
@@ -327,7 +343,7 @@ async function runDoctor(shakaHome: string, options: { fix?: boolean }): Promise
   const statuses = await collectProviderStatuses(shakaHome);
 
   console.log("\nProvider status:");
-  const providerIssues = logProviderStatuses(config, statuses);
+  const providerIssues = await logProviderStatuses(config, statuses);
   hasIssues = hasIssues || providerIssues;
 
   const mismatches = findConfigMismatches(config, statuses);
@@ -342,9 +358,11 @@ async function runDoctor(shakaHome: string, options: { fix?: boolean }): Promise
     await fixConfigAlignment(shakaHome, mismatches);
     fixedSomething = true;
     // After fix: only pre-alignment issues (e.g. Pi credential warnings
-    // from `logProviderStatuses`) plus anything the recheck still flags
-    // count. Alignment is what we just fixed — drop it from the verdict.
-    hasIssues = preAlignmentIssues || (await recheckAfterFix(shakaHome));
+    // from `logProviderStatuses`), the health of providers the fix enabled,
+    // and anything the recheck still flags count. Alignment is what we just
+    // fixed — drop it from the verdict.
+    const enabledHealthIssues = await logNewlyEnabledHealth(statuses, mismatches);
+    hasIssues = preAlignmentIssues || enabledHealthIssues || (await recheckAfterFix(shakaHome));
   }
 
   if (fixedSomething) {

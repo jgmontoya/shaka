@@ -104,7 +104,7 @@ export interface ProviderConfigurer {
   instructionChannelStatus?(config: InstallConfig): Promise<InstructionChannelStatus>;
 
   /** Provider-specific health checks that are not install-file checks. */
-  checkHealth?(): ProviderHealthItem[];
+  checkHealth?(): Promise<ProviderHealthItem[]>;
 
   /** Register MCP server with this provider (e.g., `claude mcp add`, `codex mcp add`) */
   registerMcpServer?(): Promise<Result<void, Error>>;

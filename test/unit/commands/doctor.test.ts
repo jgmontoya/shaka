@@ -9,7 +9,11 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { findConfigMismatches, logProviderStatus } from "../../../src/commands/doctor";
+import {
+  findConfigMismatches,
+  logNewlyEnabledHealth,
+  logProviderStatus,
+} from "../../../src/commands/doctor";
 import type { ShakaConfig } from "../../../src/domain/config";
 import { PiProviderConfigurer } from "../../../src/providers/pi/configurer";
 import type { InstallationStatus, ProviderConfigurer } from "../../../src/providers/types";
@@ -86,13 +90,13 @@ describe("logProviderStatus — Pi credential surface", () => {
     const pi = new PiProviderConfigurer({
       runSmokeLoad: async () => ({ exitCode: 0, stderr: "" }),
     });
-    logProviderStatus(pi, true, OK_STATUS, true);
+    await logProviderStatus(pi, true, OK_STATUS, true);
 
     const output = captured.join("\n");
     expect(output).toMatch(/Credentials:.*no credentials found/i);
   });
 
-  test("does not print a Credentials line when Pi is disabled (even if creds are missing)", () => {
+  test("does not print a Credentials line when Pi is disabled (even if creds are missing)", async () => {
     // The user explicitly turned Pi off — doctor already prints "skipped
     // (not enabled)" for the install/agents/skills checks. The credential
     // warning should follow the same gate; otherwise a disabled provider
@@ -100,14 +104,14 @@ describe("logProviderStatus — Pi credential surface", () => {
     const pi = new PiProviderConfigurer({
       runSmokeLoad: async () => ({ exitCode: 0, stderr: "" }),
     });
-    logProviderStatus(pi, true, OK_STATUS, false);
+    await logProviderStatus(pi, true, OK_STATUS, false);
 
     const output = captured.join("\n");
     expect(output).not.toMatch(/Credentials:/i);
     expect(output).toMatch(/skipped \(not enabled\)/);
   });
 
-  test("missing Pi credentials count as an issue (don't print ✗ then claim ✓ all systems operational)", () => {
+  test("missing Pi credentials count as an issue (don't print ✗ then claim ✓ all systems operational)", async () => {
     // Self-contradiction: the per-provider line says ✗ but the final
     // summary in `runDoctor` checks `hasIssues` to decide between "all
     // systems operational" and "issues found". Without flipping
@@ -115,18 +119,18 @@ describe("logProviderStatus — Pi credential surface", () => {
     const pi = new PiProviderConfigurer({
       runSmokeLoad: async () => ({ exitCode: 0, stderr: "" }),
     });
-    const hasIssues = logProviderStatus(pi, true, OK_STATUS, true);
+    const hasIssues = await logProviderStatus(pi, true, OK_STATUS, true);
     expect(hasIssues).toBe(true);
   });
 
-  test("prints a Credentials line when Pi is enabled and all credentials are absent", () => {
+  test("prints a Credentials line when Pi is enabled and all credentials are absent", async () => {
     // Symmetric guard for the disabled-provider test above. beforeEach
     // already clears both env vars and scopes PI_CODING_AGENT_DIR to an
     // empty dir, so the missing-creds condition is satisfied.
     const pi = new PiProviderConfigurer({
       runSmokeLoad: async () => ({ exitCode: 0, stderr: "" }),
     });
-    logProviderStatus(pi, true, OK_STATUS, true);
+    await logProviderStatus(pi, true, OK_STATUS, true);
 
     const output = captured.join("\n");
     expect(output).toMatch(/Credentials:/i);
@@ -142,7 +146,7 @@ describe("logProviderStatus — Pi credential surface", () => {
       runSmokeLoad: async () => ({ exitCode: 0, stderr: "" }),
     });
 
-    const hasIssues = logProviderStatus(pi, true, OK_STATUS, true);
+    const hasIssues = await logProviderStatus(pi, true, OK_STATUS, true);
 
     const output = captured.join("\n");
     expect(hasIssues).toBe(false);
@@ -152,14 +156,14 @@ describe("logProviderStatus — Pi credential surface", () => {
 });
 
 describe("logProviderStatus — provider health checks", () => {
-  test("reports health hook failures as provider issues instead of throwing", () => {
+  test("reports health hook failures as provider issues instead of throwing", async () => {
     const provider = createProvider({
-      checkHealth: () => {
+      checkHealth: async () => {
         throw new Error("credential probe crashed");
       },
     });
 
-    const hasIssues = logProviderStatus(provider, true, OK_STATUS, true);
+    const hasIssues = await logProviderStatus(provider, true, OK_STATUS, true);
 
     const output = captured.join("\n");
     expect(hasIssues).toBe(true);
@@ -168,20 +172,56 @@ describe("logProviderStatus — provider health checks", () => {
 });
 
 describe("logProviderStatus — standing instructions", () => {
-  test("reports an out-of-date instructions file as an issue", () => {
+  test("reports an out-of-date instructions file as an issue", async () => {
     const status = { ...OK_STATUS, instructions: { ok: false, issue: "run `shaka reload`" } };
 
-    const hasIssues = logProviderStatus(createProvider(), true, status, true);
+    const hasIssues = await logProviderStatus(createProvider(), true, status, true);
 
     expect(hasIssues).toBe(true);
     expect(captured.join("\n")).toMatch(/Instructions:.*run `shaka reload`/);
   });
 
-  test("prints no instructions line for a provider without an instructions file", () => {
-    const hasIssues = logProviderStatus(createProvider(), true, OK_STATUS, true);
+  test("prints no instructions line for a provider without an instructions file", async () => {
+    const hasIssues = await logProviderStatus(createProvider(), true, OK_STATUS, true);
 
     expect(hasIssues).toBe(false);
     expect(captured.join("\n")).not.toContain("Instructions:");
+  });
+});
+
+describe("logNewlyEnabledHealth", () => {
+  test("checks the health of a provider that --fix enabled, which the first pass skipped", async () => {
+    const provider = createProvider({
+      checkHealth: async () => [
+        { label: "Hook approval", ok: false, issue: "6 of 6 Shaka hooks are skipped" },
+      ],
+    });
+    const statuses = [{ provider, cliInstalled: true, status: OK_STATUS }];
+
+    const hasIssues = await logNewlyEnabledHealth(statuses, [
+      { name: "codex", configEnabled: false, actuallyInstalled: true },
+    ]);
+
+    expect(hasIssues).toBe(true);
+    expect(captured.join("\n")).toMatch(/Hook approval:.*6 of 6 Shaka hooks are skipped/);
+  });
+
+  test("does not check a provider that --fix disabled", async () => {
+    let checked = false;
+    const provider = createProvider({
+      checkHealth: async () => {
+        checked = true;
+        return [];
+      },
+    });
+    const statuses = [{ provider, cliInstalled: true, status: OK_STATUS }];
+
+    const hasIssues = await logNewlyEnabledHealth(statuses, [
+      { name: "codex", configEnabled: true, actuallyInstalled: false },
+    ]);
+
+    expect(hasIssues).toBe(false);
+    expect(checked).toBe(false);
   });
 });
 

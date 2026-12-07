@@ -1,10 +1,16 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { realpathSync } from "node:fs";
+import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { isBuiltin } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { CodexProviderConfigurer } from "../../../../src/providers/codex/configurer";
+import type {
+  CodexHookList,
+  CodexHookTrustStatus,
+  CodexListedHook,
+} from "../../../../src/providers/codex/app-server";
+import { CodexProviderConfigurer, findCodexHome } from "../../../../src/providers/codex/configurer";
 
 describe("CodexProviderConfigurer", () => {
   // Per-test temp roots — never share a fixed path under $HOME because
@@ -47,6 +53,7 @@ describe("CodexProviderConfigurer", () => {
       codexHome: testCodexHome,
       skillsDir: testSkillsDir,
       runCommand: async () => ({ exitCode: 0, stderr: "" }),
+      listHooks: async () => ({ hooks: [], warnings: [], errors: [] }),
       ...overrides,
     });
   }
@@ -235,6 +242,148 @@ describe("CodexProviderConfigurer", () => {
             command.includes("shaka-hook-wrapper.ts") && command.includes("PreToolUse"),
         ),
       ).toBe(true);
+    });
+
+    describe("keeps hooks.json entries where Codex approved them", () => {
+      // Codex records a hook's approval under its position (`<event>:<entry>:<handler>`), so
+      // a reinstall that moves an entry makes Codex skip it, and any entry it displaced.
+      type HooksFile = { hooks: Record<string, unknown[]> };
+      const foreignEntry = { hooks: [{ type: "command", command: "node /opt/gsd/check.js" }] };
+      const hooksPath = () => join(testCodexHome, "hooks.json");
+      const readHooks = async (): Promise<HooksFile> => Bun.file(hooksPath()).json();
+
+      async function installOnce(): Promise<HooksFile> {
+        const result = await makeConfigurer().install({ shakaHome: testShakaHome });
+        expect(result.ok).toBe(true);
+        return readHooks();
+      }
+
+      const warnings: string[] = [];
+      const originalError = console.error;
+      const movedWarnings = () => warnings.filter((line) => line.includes("moved other tools"));
+
+      beforeEach(async () => {
+        warnings.length = 0;
+        console.error = (...args: unknown[]) => {
+          warnings.push(args.map(String).join(" "));
+        };
+        await Bun.write(
+          join(testShakaHome, "system", "hooks", "session-start.ts"),
+          `export const TRIGGER = ["session.start"] as const;\n`,
+        );
+      });
+
+      afterEach(() => {
+        console.error = originalError;
+      });
+
+      test("keeps Shaka's entry ahead of a foreign entry added after it", async () => {
+        const [shakaEntry] = (await installOnce()).hooks.SessionStart ?? [];
+        await Bun.write(
+          hooksPath(),
+          JSON.stringify({ hooks: { SessionStart: [shakaEntry, foreignEntry] } }),
+        );
+
+        expect((await installOnce()).hooks.SessionStart).toEqual([shakaEntry, foreignEntry]);
+        expect(movedWarnings()).toEqual([]);
+      });
+
+      test("keeps unchanged handlers in their slots within a Shaka entry", async () => {
+        await Bun.write(
+          join(testShakaHome, "system", "hooks", "late-start.ts"),
+          `export const TRIGGER = ["session.start"] as const;\n`,
+        );
+        const [entry] = (await installOnce()).hooks.SessionStart as Array<{ hooks: unknown[] }>;
+        expect(entry?.hooks).toHaveLength(2);
+        // Approved in the opposite of generation order, as after a hook was added before it.
+        const approved = { ...entry, hooks: [...(entry?.hooks ?? [])].reverse() };
+        await Bun.write(hooksPath(), JSON.stringify({ hooks: { SessionStart: [approved] } }));
+
+        expect((await installOnce()).hooks.SessionStart).toEqual([approved]);
+      });
+
+      test("puts a changed handler in the slot of the handler it replaces", async () => {
+        await Bun.write(
+          join(testShakaHome, "system", "hooks", "late-start.ts"),
+          `export const TRIGGER = ["session.start"] as const;\n`,
+        );
+        const [entry] = (await installOnce()).hooks.SessionStart as Array<{ hooks: unknown[] }>;
+        const [first, second] = entry?.hooks ?? [];
+        const stale = {
+          type: "command",
+          command: "bun /old/shaka-hook-wrapper.ts SessionStart /old.ts",
+        };
+        await Bun.write(
+          hooksPath(),
+          JSON.stringify({ hooks: { SessionStart: [{ ...entry, hooks: [stale, second] }] } }),
+        );
+
+        expect((await installOnce()).hooks.SessionStart).toEqual([
+          { ...entry, hooks: [first, second] },
+        ]);
+      });
+
+      test("keeps a Shaka handler ahead of another tool's handler in a shared entry", async () => {
+        const [entry] = (await installOnce()).hooks.SessionStart as Array<{ hooks: unknown[] }>;
+        const shared = { ...entry, hooks: [...(entry?.hooks ?? []), ...foreignEntry.hooks] };
+        await Bun.write(hooksPath(), JSON.stringify({ hooks: { SessionStart: [shared] } }));
+
+        expect((await installOnce()).hooks.SessionStart).toEqual([shared]);
+        expect(movedWarnings()).toEqual([]);
+      });
+
+      test("puts a changed Shaka entry in the slot of the entry it replaces", async () => {
+        const [shakaEntry] = (await installOnce()).hooks.SessionStart ?? [];
+        const previousDeclaration = { ...(shakaEntry as object), matcher: "startup|resume" };
+        await Bun.write(
+          hooksPath(),
+          JSON.stringify({ hooks: { SessionStart: [previousDeclaration, foreignEntry] } }),
+        );
+
+        expect((await installOnce()).hooks.SessionStart).toEqual([shakaEntry, foreignEntry]);
+      });
+
+      test("matches Shaka entries by matcher, not by generation order", async () => {
+        await Bun.write(
+          join(testShakaHome, "system", "hooks", "security-validator.ts"),
+          `export const TRIGGER = ["tool.before"] as const;\nexport const MATCHER = ["Bash", "Read"] as const;\n`,
+        );
+        const [bash, read] = (await installOnce()).hooks.PreToolUse ?? [];
+        expect(bash).toMatchObject({ matcher: "Bash" });
+        await Bun.write(
+          hooksPath(),
+          JSON.stringify({ hooks: { PreToolUse: [read, foreignEntry, bash] } }),
+        );
+
+        expect((await installOnce()).hooks.PreToolUse).toEqual([read, foreignEntry, bash]);
+      });
+
+      test("appends entries for new Shaka hooks after the existing ones", async () => {
+        await Bun.write(hooksPath(), JSON.stringify({ hooks: { SessionStart: [foreignEntry] } }));
+
+        const sessionStart = (await installOnce()).hooks.SessionStart;
+
+        expect(sessionStart).toHaveLength(2);
+        expect(sessionStart?.[0]).toEqual(foreignEntry);
+      });
+
+      test("drops Shaka entries for removed hooks and warns about the other tools' hooks it moves", async () => {
+        // A JSON array has no holes: removing an entry with nothing to fill its slot shifts the rest.
+        const staleEntry = {
+          hooks: [
+            { type: "command", command: "bun /old/shaka-hook-wrapper.ts PostToolUse /gone.ts" },
+          ],
+        };
+        await Bun.write(
+          hooksPath(),
+          JSON.stringify({ hooks: { PostToolUse: [staleEntry, foreignEntry] } }),
+        );
+
+        expect((await installOnce()).hooks.PostToolUse).toEqual([foreignEntry]);
+        expect(movedWarnings()).toEqual([
+          `  ⚠ Codex hook approval: rewriting ${hooksPath()} moved other tools' hooks (1); Codex skips them until you run \`codex\` in a terminal and approve them`,
+        ]);
+      });
     });
 
     test("refuses to overwrite an invalid hooks.json", async () => {
@@ -1131,6 +1280,38 @@ if (import.meta.main) {
   });
 
   describe("uninstall", () => {
+    test("warns when removing Shaka's entries moves another tool's hook", async () => {
+      await Bun.write(
+        join(testShakaHome, "system", "hooks", "session-start.ts"),
+        `export const TRIGGER = ["session.start"] as const;\n`,
+      );
+      const configurer = makeConfigurer();
+      await configurer.install({ shakaHome: testShakaHome });
+      const hooksPath = join(testCodexHome, "hooks.json");
+      const installed = await Bun.file(hooksPath).json();
+      const foreignEntry = { hooks: [{ type: "command", command: "node /opt/gsd/check.js" }] };
+      await Bun.write(
+        hooksPath,
+        JSON.stringify({
+          hooks: { SessionStart: [...installed.hooks.SessionStart, foreignEntry] },
+        }),
+      );
+      const warnings: string[] = [];
+      const originalError = console.error;
+      console.error = (...args: unknown[]) => {
+        warnings.push(args.map(String).join(" "));
+      };
+
+      try {
+        expect((await configurer.uninstall({ shakaHome: testShakaHome })).ok).toBe(true);
+      } finally {
+        console.error = originalError;
+      }
+
+      expect((await Bun.file(hooksPath).json()).hooks).toEqual({ SessionStart: [foreignEntry] });
+      expect(warnings.filter((line) => line.includes("moved other tools"))).toHaveLength(1);
+    });
+
     test("removes hooks.json and wrapper script", async () => {
       const configurer = new CodexProviderConfigurer({
         codexHome: testCodexHome,
@@ -1335,6 +1516,169 @@ if (import.meta.main) {
     });
   });
 
+  describe("checkHealth", () => {
+    const wrapper = "bun /home/u/.codex/shaka-hook-wrapper.ts";
+    const hooksFile = () => join(testCodexHome, "hooks.json");
+    const shakaHook = (
+      trustStatus: CodexHookTrustStatus,
+      enabled = true,
+      command = `${wrapper} session.start`,
+    ): CodexListedHook => ({ command, enabled, trustStatus, sourcePath: hooksFile() });
+
+    async function hookApproval(
+      hooks: CodexListedHook[],
+      diagnostics: Partial<Omit<CodexHookList, "hooks">> = {},
+    ) {
+      const list = { hooks, warnings: [], errors: [], ...diagnostics };
+      return makeConfigurer({ listHooks: async () => list }).checkHealth();
+    }
+
+    test("passes when Codex has approved every Shaka hook", async () => {
+      const health = await hookApproval([
+        shakaHook("trusted"),
+        shakaHook("managed", true, "bun /home/u/.codex/shaka-session-debounce.ts"),
+      ]);
+
+      expect(health).toEqual([{ label: "Hook approval", ok: true }]);
+    });
+
+    test("names how many Shaka hooks Codex skips and how to approve them", async () => {
+      const health = await hookApproval([
+        shakaHook("trusted"),
+        shakaHook("modified"),
+        shakaHook("untrusted"),
+      ]);
+
+      expect(health).toEqual([
+        {
+          label: "Hook approval",
+          ok: false,
+          issue:
+            "2 of 3 Shaka hooks are skipped until you approve them; run `codex` in a terminal and approve them when it asks you to review hooks",
+        },
+      ]);
+    });
+
+    test("ignores hooks that are not Shaka's", async () => {
+      const health = await hookApproval([
+        shakaHook("trusted"),
+        {
+          command: "node /opt/gsd/check.js",
+          enabled: true,
+          trustStatus: "untrusted",
+          sourcePath: hooksFile(),
+        },
+        { command: null, enabled: false, trustStatus: "untrusted", sourcePath: hooksFile() },
+      ]);
+
+      expect(health).toEqual([{ label: "Hook approval", ok: true }]);
+    });
+
+    test("judges only the hooks.json Shaka writes, not Shaka commands in other files", async () => {
+      const elsewhere = { ...shakaHook("trusted"), sourcePath: "/work/.codex/hooks.json" };
+
+      const health = await hookApproval([elsewhere]);
+
+      expect(health).toEqual([
+        {
+          label: "Hook approval",
+          ok: false,
+          issue: `Codex does not load Shaka's hooks from ${hooksFile()}; run \`shaka reload\``,
+        },
+      ]);
+    });
+
+    test("reports Shaka hooks turned off in Codex", async () => {
+      const health = await hookApproval([shakaHook("trusted"), shakaHook("untrusted", false)]);
+
+      expect(health).toEqual([
+        {
+          label: "Hook approval",
+          ok: false,
+          issue: "1 of 2 Shaka hooks are turned off; turn them on in Codex's /hooks",
+        },
+      ]);
+    });
+
+    // Codex 0.174.0 reports a hooks.json it cannot read or parse as a warning naming the file,
+    // and a configuration it cannot load as an error naming the directory.
+    test("reports why Codex does not load Shaka's hooks.json, not other files' warnings", async () => {
+      const parseFailure = `failed to parse hooks config ${hooksFile()}: expected value at line 1 column 1`;
+
+      const health = await hookApproval([], {
+        warnings: ["failed to parse plugin hooks config /plugins/p/hooks.json: EOF", parseFailure],
+      });
+
+      expect(health).toEqual([
+        {
+          label: "Hook approval",
+          ok: false,
+          issue: `Codex does not load Shaka's hooks: ${parseFailure}`,
+        },
+      ]);
+    });
+
+    test("advises a reload when Codex loads the hooks.json without Shaka's hooks", async () => {
+      const foreignHook: CodexListedHook = {
+        command: "node /opt/gsd/check.js",
+        enabled: true,
+        trustStatus: "trusted",
+        sourcePath: hooksFile(),
+      };
+
+      const health = await hookApproval([foreignHook], {
+        warnings: [`running async Stop hook synchronously in ${hooksFile()}`],
+      });
+
+      expect(health).toEqual([
+        {
+          label: "Hook approval",
+          ok: false,
+          issue: `Codex does not load Shaka's hooks from ${hooksFile()}; run \`shaka reload\``,
+        },
+      ]);
+    });
+
+    test("stays healthy when Codex warns about a hooks.json it loads", async () => {
+      const health = await hookApproval([shakaHook("trusted")], {
+        warnings: [`running async Stop hook synchronously in ${hooksFile()}`],
+      });
+
+      expect(health).toEqual([{ label: "Hook approval", ok: true }]);
+    });
+
+    test("reports a Codex configuration that does not load", async () => {
+      const health = await hookApproval([], {
+        errors: [{ path: "/work", message: "invalid type: string, expected a table" }],
+      });
+
+      expect(health).toEqual([
+        {
+          label: "Hook approval",
+          ok: false,
+          issue:
+            "Codex could not load its configuration for /work: invalid type: string, expected a table",
+        },
+      ]);
+    });
+
+    test("reports a failed query as unchecked, never as approved", async () => {
+      const configurer = makeConfigurer({
+        listHooks: async () => {
+          throw new Error("codex app-server did not answer within 10000 ms");
+        },
+      });
+
+      expect(await configurer.checkHealth()).toEqual([
+        {
+          label: "Hook approval",
+          ok: false,
+          issue: "could not ask Codex: codex app-server did not answer within 10000 ms",
+        },
+      ]);
+    });
+  });
+
   describe("registerMcpServer", () => {
     test("shells out to codex mcp add shaka", async () => {
       let capturedArgs: string[] = [];
@@ -1434,5 +1778,47 @@ if (import.meta.main) {
         expect(result.error.message).toContain("codex mcp remove failed");
       }
     });
+  });
+});
+
+describe("findCodexHome", () => {
+  test("uses ~/.codex when CODEX_HOME is not set", () => {
+    expect(findCodexHome({})).toBe(join(homedir(), ".codex"));
+  });
+
+  test("ignores an empty CODEX_HOME, as Codex does", () => {
+    expect(findCodexHome({ CODEX_HOME: "" })).toBe(join(homedir(), ".codex"));
+  });
+
+  test("resolves links in CODEX_HOME, as Codex does, so paths match the ones Codex reports", async () => {
+    const root = await mkdtemp(join(tmpdir(), "shaka-codex-home-"));
+    try {
+      const home = join(root, "home");
+      const link = join(root, "link");
+      await mkdir(home);
+      await symlink(home, link, "junction");
+
+      expect(findCodexHome({ CODEX_HOME: link })).toBe(realpathSync(home));
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("finds the same home before and after a missing CODEX_HOME below a link is created", async () => {
+    const root = await mkdtemp(join(tmpdir(), "shaka-codex-home-"));
+    try {
+      const target = join(root, "target");
+      const link = join(root, "link");
+      await mkdir(target);
+      await symlink(target, link, "junction");
+      const codexHome = join(link, "missing", "codex");
+
+      const beforeCreation = findCodexHome({ CODEX_HOME: codexHome });
+      await mkdir(codexHome, { recursive: true });
+
+      expect(beforeCreation).toBe(realpathSync(codexHome));
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

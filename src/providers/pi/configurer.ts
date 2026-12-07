@@ -123,7 +123,7 @@ export class PiProviderConfigurer implements ProviderConfigurer {
     return Bun.which("pi") !== null;
   }
 
-  checkHealth() {
+  async checkHealth() {
     return checkPiHealth(this.piHome);
   }
 

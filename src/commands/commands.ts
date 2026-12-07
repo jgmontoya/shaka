@@ -15,6 +15,7 @@ import {
 } from "../providers/command-discovery";
 import { type CommandManifest, readManifest } from "../providers/command-manifest";
 import { installCommandsForProviders } from "../providers/command-orchestrator";
+import { warnAboutProviderHealth } from "../providers/health";
 import { getAllProviders } from "../providers/registry";
 import type { ProviderConfigurer } from "../providers/types";
 
@@ -265,6 +266,7 @@ async function reloadProviders(shakaHome: string): Promise<void> {
   if (installedProviders.length > 0) {
     await installCommandsForProviders(shakaHome, installedProviders);
   }
+  await warnAboutProviderHealth(installedProviders);
 }
 
 export function createCommandsCommand(): Command {

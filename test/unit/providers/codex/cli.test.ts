@@ -53,7 +53,7 @@ describe("codex cli helpers", () => {
         return { exitCode: 0, stderr: "" };
       });
 
-      expect(logs).toEqual(["Enabled hooks feature flag in ~/.codex/config.toml"]);
+      expect(logs).toEqual(["Enabled the hooks feature in Codex's config.toml"]);
       expect(errors).toEqual([]);
     } finally {
       console.log = originalLog;

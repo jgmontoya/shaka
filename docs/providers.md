@@ -9,6 +9,8 @@ Shaka integrates with four AI coding assistants, treating each as a first-class 
 | Codex       | Wrapper script via `~/.codex/hooks.json`                 | MCP server (`shaka mcp serve`)                   | `~/.agents/skills/<command>/SKILL.md`     | `~/.agents/skills/`, `~/.codex/agents/*.toml`               |
 | Pi          | Generated extension at `~/.pi/agent/extensions/shaka.ts` | Native `pi.registerTool()` in the same extension | `~/.pi/agent/prompts/` (prompt templates) | `~/.pi/agent/skills/` with `shaka-` / `shaka-agent-` prefix |
 
+For Codex, `~/.codex` stands for Codex's home: `$CODEX_HOME` when it is set, with its links resolved the way Codex resolves them.
+
 `shaka init` detects every installed provider and configures all four if present. Pass `--<provider>` to scope to one. Pass `--all` to install every detected provider explicitly.
 
 ## Provider Capability Architecture
@@ -78,7 +80,7 @@ Shaka uses canonical event names internally. Each provider maps them to its nati
 
 - **Claude Code:** `shaka init` writes `~/.claude/settings.json` entries pointing at `bun <hook-path>` for each event.
 - **opencode:** `shaka init` generates `~/.config/opencode/plugins/shaka.ts` with native plugin callbacks that dispatch canonical hook logic via Shaka hook runners.
-- **Codex:** `shaka init` registers a wrapper script in `~/.codex/hooks.json`; the wrapper sets `SHAKA_CODEX_SUBAGENT=true` for spawned subagents.
+- **Codex:** `shaka init` registers a wrapper script in `~/.codex/hooks.json`; the wrapper sets `SHAKA_CODEX_SUBAGENT=true` for spawned subagents. Codex runs a hook only after you approve it, and only its terminal UI asks: after `shaka init`, or a reload that changes a hook, run `codex` in a terminal and approve the hooks. Codex stores each approval under the hook's position, so `shaka reload` leaves Shaka's entries and handlers where they are. Removing a Shaka hook still shifts the entries after it, and reload and uninstall warn when that moves another tool's hooks. `shaka doctor` reports the Shaka hooks Codex skips.
 - **Pi:** `shaka init` generates `~/.pi/agent/extensions/shaka.ts` from `defaults/pi/extension.ts`, injecting the install-time `SHAKA_HOME` and resolved tool manifests. Each handler shells to `shaka hook <event>` and short-circuits when `SHAKA_PI_SUBAGENT=true`.
 
 ## Tool Integration
