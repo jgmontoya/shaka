@@ -6,6 +6,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-07
+
 ### Added
 
 - Standing orders: rules you write in `user/standing-orders.md` reach every session, and the agent follows them over a conflicting memory note. On Claude Code, Shaka renders them with the memory protocol into `memory/claude-rules/shaka.md` in its own home and links `~/.claude/rules/shaka/` to that directory, the way it links agents. Claude loads the rule into main sessions and subagents and re-reads it at compaction. Where the rule is current, session-start leaves the instructions out of its budget. opencode, Codex and Pi receive them in the session-start payload; standing orders longer than about 750 bytes arrive there as a pointer to the file. `shaka doctor` reports a rule that is out of date, a missing link, a directory of yours in the link's place (which Shaka keeps), or a source it can't read; `shaka reload` renders it again and `shaka uninstall` removes both.
@@ -34,6 +36,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 - When `SHAKA_CLAUDE_CODE_OAUTH_TOKEN` is set, Shaka's Claude inference uses it even if the parent environment holds a stale `CLAUDE_CODE_OAUTH_TOKEN`.
 - Topic-page citation checks ignore headings and bullets inside code fences.
 - On Windows, the session-end hook no longer exits silently partway through its work.
+- Session-end workers keep their earlier logs. Each worker wrote its log from the start of the file, over the previous run's output; workers now append to it, and on POSIX the log is readable only by its owner. A capture whose worker cannot start is recorded as failed at launch.
+- Pending Codex captures are recovered. Session start looked for them with a pattern that skipped their dot-named files, so an interrupted capture was never retried. Each session start now retries at most one capture older than an hour, in the session's project directory, or from Shaka's home when that directory is gone, as after removing a worktree. A capture is filed under the UTC date its session stopped, so an older one stays out of today's rollup.
+- Overlapping Codex hooks no longer lose or repeat a capture. Stop, prompt cancellation, the idle worker and session-start recovery take a per-session lock that ends with its process, so an older worker cannot dispatch or delete a newer pending capture, and two session starts cannot recover the same one.
 - Pi sessions are captured. The extension read a session id and transcript path that Pi's session manager doesn't have, so every Pi session reached Shaka's hooks as `unknown` and session-end found no transcript. It now asks the session manager for both.
 - Pi sessions keep Shaka's session context, standing orders included, after the first turn. Pi rebuilds the system prompt on every turn, so the extension now adds the context to each turn instead of only the first. A session start that fails without output is tried again on the next turn.
 - `shaka reload` keeps Shaka's entries and handlers where they are in `~/.codex/hooks.json`, and leaves other tools' hooks in place. Codex records each hook's approval under its position and skips a moved hook until you approve it again, and only Codex's terminal UI asks. Reload moved Shaka's entries behind hooks that other tools had added, so Codex sessions started from other clients, such as an editor, lost Shaka's context without warning. Removing a Shaka hook still shifts the entries after it, since a JSON array has no empty slots; reload and uninstall now warn when that moves another tool's hooks.
@@ -541,7 +546,8 @@ Initial release. Core infrastructure for a provider-agnostic AI assistant framew
 - **E2E tests** — Docker-based end-to-end tests for both providers
 - **Unit tests** — 200+ tests covering core logic
 
-[Unreleased]: https://github.com/jgmontoya/shaka/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/jgmontoya/shaka/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/jgmontoya/shaka/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/jgmontoya/shaka/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/jgmontoya/shaka/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/jgmontoya/shaka/compare/v0.13.0...v0.14.0
