@@ -4,6 +4,11 @@ import { isBuiltin } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import type {
+  CodexHookList,
+  CodexHookTrustStatus,
+  CodexListedHook,
+} from "../../../../src/providers/codex/app-server";
 import { CodexProviderConfigurer } from "../../../../src/providers/codex/configurer";
 
 describe("CodexProviderConfigurer", () => {
@@ -47,6 +52,7 @@ describe("CodexProviderConfigurer", () => {
       codexHome: testCodexHome,
       skillsDir: testSkillsDir,
       runCommand: async () => ({ exitCode: 0, stderr: "" }),
+      listHooks: async () => ({ hooks: [], warnings: [], errors: [] }),
       ...overrides,
     });
   }
@@ -1506,6 +1512,169 @@ if (import.meta.main) {
       expect(exit, stderr).toBe(0);
       expect(JSON.parse(stdout)).toEqual({ continue: true });
       expect(stderr).toContain("Failed to schedule Codex capture");
+    });
+  });
+
+  describe("checkHealth", () => {
+    const wrapper = "bun /home/u/.codex/shaka-hook-wrapper.ts";
+    const hooksFile = () => join(testCodexHome, "hooks.json");
+    const shakaHook = (
+      trustStatus: CodexHookTrustStatus,
+      enabled = true,
+      command = `${wrapper} session.start`,
+    ): CodexListedHook => ({ command, enabled, trustStatus, sourcePath: hooksFile() });
+
+    async function hookApproval(
+      hooks: CodexListedHook[],
+      diagnostics: Partial<Omit<CodexHookList, "hooks">> = {},
+    ) {
+      const list = { hooks, warnings: [], errors: [], ...diagnostics };
+      return makeConfigurer({ listHooks: async () => list }).checkHealth();
+    }
+
+    test("passes when Codex has approved every Shaka hook", async () => {
+      const health = await hookApproval([
+        shakaHook("trusted"),
+        shakaHook("managed", true, "bun /home/u/.codex/shaka-session-debounce.ts"),
+      ]);
+
+      expect(health).toEqual([{ label: "Hook approval", ok: true }]);
+    });
+
+    test("names how many Shaka hooks Codex skips and how to approve them", async () => {
+      const health = await hookApproval([
+        shakaHook("trusted"),
+        shakaHook("modified"),
+        shakaHook("untrusted"),
+      ]);
+
+      expect(health).toEqual([
+        {
+          label: "Hook approval",
+          ok: false,
+          issue:
+            "2 of 3 Shaka hooks are skipped until you approve them; run `codex` in a terminal and approve them when it asks you to review hooks",
+        },
+      ]);
+    });
+
+    test("ignores hooks that are not Shaka's", async () => {
+      const health = await hookApproval([
+        shakaHook("trusted"),
+        {
+          command: "node /opt/gsd/check.js",
+          enabled: true,
+          trustStatus: "untrusted",
+          sourcePath: hooksFile(),
+        },
+        { command: null, enabled: false, trustStatus: "untrusted", sourcePath: hooksFile() },
+      ]);
+
+      expect(health).toEqual([{ label: "Hook approval", ok: true }]);
+    });
+
+    test("judges only the hooks.json Shaka writes, not Shaka commands in other files", async () => {
+      const elsewhere = { ...shakaHook("trusted"), sourcePath: "/work/.codex/hooks.json" };
+
+      const health = await hookApproval([elsewhere]);
+
+      expect(health).toEqual([
+        {
+          label: "Hook approval",
+          ok: false,
+          issue: `Codex does not load Shaka's hooks from ${hooksFile()}; run \`shaka reload\``,
+        },
+      ]);
+    });
+
+    test("reports Shaka hooks turned off in Codex", async () => {
+      const health = await hookApproval([shakaHook("trusted"), shakaHook("untrusted", false)]);
+
+      expect(health).toEqual([
+        {
+          label: "Hook approval",
+          ok: false,
+          issue: "1 of 2 Shaka hooks are turned off; turn them on in Codex's /hooks",
+        },
+      ]);
+    });
+
+    // Codex 0.174.0 reports a hooks.json it cannot read or parse as a warning naming the file,
+    // and a configuration it cannot load as an error naming the directory.
+    test("reports why Codex does not load Shaka's hooks.json, not other files' warnings", async () => {
+      const parseFailure = `failed to parse hooks config ${hooksFile()}: expected value at line 1 column 1`;
+
+      const health = await hookApproval([], {
+        warnings: ["failed to parse plugin hooks config /plugins/p/hooks.json: EOF", parseFailure],
+      });
+
+      expect(health).toEqual([
+        {
+          label: "Hook approval",
+          ok: false,
+          issue: `Codex does not load Shaka's hooks: ${parseFailure}`,
+        },
+      ]);
+    });
+
+    test("advises a reload when Codex loads the hooks.json without Shaka's hooks", async () => {
+      const foreignHook: CodexListedHook = {
+        command: "node /opt/gsd/check.js",
+        enabled: true,
+        trustStatus: "trusted",
+        sourcePath: hooksFile(),
+      };
+
+      const health = await hookApproval([foreignHook], {
+        warnings: [`running async Stop hook synchronously in ${hooksFile()}`],
+      });
+
+      expect(health).toEqual([
+        {
+          label: "Hook approval",
+          ok: false,
+          issue: `Codex does not load Shaka's hooks from ${hooksFile()}; run \`shaka reload\``,
+        },
+      ]);
+    });
+
+    test("stays healthy when Codex warns about a hooks.json it loads", async () => {
+      const health = await hookApproval([shakaHook("trusted")], {
+        warnings: [`running async Stop hook synchronously in ${hooksFile()}`],
+      });
+
+      expect(health).toEqual([{ label: "Hook approval", ok: true }]);
+    });
+
+    test("reports a Codex configuration that does not load", async () => {
+      const health = await hookApproval([], {
+        errors: [{ path: "/work", message: "invalid type: string, expected a table" }],
+      });
+
+      expect(health).toEqual([
+        {
+          label: "Hook approval",
+          ok: false,
+          issue:
+            "Codex could not load its configuration for /work: invalid type: string, expected a table",
+        },
+      ]);
+    });
+
+    test("reports a failed query as unchecked, never as approved", async () => {
+      const configurer = makeConfigurer({
+        listHooks: async () => {
+          throw new Error("codex app-server did not answer within 10000 ms");
+        },
+      });
+
+      expect(await configurer.checkHealth()).toEqual([
+        {
+          label: "Hook approval",
+          ok: false,
+          issue: "could not ask Codex: codex app-server did not answer within 10000 ms",
+        },
+      ]);
     });
   });
 

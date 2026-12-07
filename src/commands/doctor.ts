@@ -217,6 +217,24 @@ async function logProviderStatuses(
   return hasIssues;
 }
 
+/**
+ * Log the health of providers `--fix` just enabled: the first pass skipped them as disabled.
+ * Returns whether any check failed.
+ */
+export async function logNewlyEnabledHealth(
+  statuses: ProviderCheckResult[],
+  mismatches: ProviderMismatch[],
+): Promise<boolean> {
+  let hasIssues = false;
+  for (const { name, actuallyInstalled } of mismatches) {
+    const provider = statuses.find((status) => status.provider.name === name)?.provider;
+    if (!actuallyInstalled || !provider) continue;
+    console.log(`\n  ${name} (enabled by --fix):`);
+    hasIssues = (await logProviderHealth(provider)) || hasIssues;
+  }
+  return hasIssues;
+}
+
 async function recheckAfterFix(shakaHome: string): Promise<boolean> {
   const config = await loadConfig(shakaHome);
   let hasIssues = await checkShakaHome(shakaHome);
@@ -340,9 +358,11 @@ async function runDoctor(shakaHome: string, options: { fix?: boolean }): Promise
     await fixConfigAlignment(shakaHome, mismatches);
     fixedSomething = true;
     // After fix: only pre-alignment issues (e.g. Pi credential warnings
-    // from `logProviderStatuses`) plus anything the recheck still flags
-    // count. Alignment is what we just fixed — drop it from the verdict.
-    hasIssues = preAlignmentIssues || (await recheckAfterFix(shakaHome));
+    // from `logProviderStatuses`), the health of providers the fix enabled,
+    // and anything the recheck still flags count. Alignment is what we just
+    // fixed — drop it from the verdict.
+    const enabledHealthIssues = await logNewlyEnabledHealth(statuses, mismatches);
+    hasIssues = preAlignmentIssues || enabledHealthIssues || (await recheckAfterFix(shakaHome));
   }
 
   if (fixedSomething) {

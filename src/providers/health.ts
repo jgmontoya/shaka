@@ -1,5 +1,6 @@
 /**
- * Provider health checks: problems the install files cannot show, such as missing credentials.
+ * Provider health checks: problems the install files cannot show, such as Codex skipping hooks
+ * the user has not approved.
  */
 
 import type { ProviderConfigurer, ProviderHealthItem } from "./types";
@@ -13,5 +14,16 @@ export async function checkProviderHealth(
   } catch (error) {
     const issue = error instanceof Error ? error.message : String(error);
     return [{ label: "Health", ok: false, issue }];
+  }
+}
+
+/** Warn about each failed health check, so an install does not end on a silent problem. */
+export async function warnAboutProviderHealth(providers: ProviderConfigurer[]): Promise<void> {
+  for (const provider of providers) {
+    for (const item of await checkProviderHealth(provider)) {
+      if (item.ok) continue;
+      const detail = item.issue ? `: ${item.issue}` : "";
+      console.error(`  ⚠ ${provider.label} ${item.label.toLowerCase()}${detail}`);
+    }
   }
 }

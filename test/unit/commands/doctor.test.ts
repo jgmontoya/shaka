@@ -9,7 +9,11 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { findConfigMismatches, logProviderStatus } from "../../../src/commands/doctor";
+import {
+  findConfigMismatches,
+  logNewlyEnabledHealth,
+  logProviderStatus,
+} from "../../../src/commands/doctor";
 import type { ShakaConfig } from "../../../src/domain/config";
 import { PiProviderConfigurer } from "../../../src/providers/pi/configurer";
 import type { InstallationStatus, ProviderConfigurer } from "../../../src/providers/types";
@@ -182,6 +186,42 @@ describe("logProviderStatus — standing instructions", () => {
 
     expect(hasIssues).toBe(false);
     expect(captured.join("\n")).not.toContain("Instructions:");
+  });
+});
+
+describe("logNewlyEnabledHealth", () => {
+  test("checks the health of a provider that --fix enabled, which the first pass skipped", async () => {
+    const provider = createProvider({
+      checkHealth: async () => [
+        { label: "Hook approval", ok: false, issue: "6 of 6 Shaka hooks are skipped" },
+      ],
+    });
+    const statuses = [{ provider, cliInstalled: true, status: OK_STATUS }];
+
+    const hasIssues = await logNewlyEnabledHealth(statuses, [
+      { name: "codex", configEnabled: false, actuallyInstalled: true },
+    ]);
+
+    expect(hasIssues).toBe(true);
+    expect(captured.join("\n")).toMatch(/Hook approval:.*6 of 6 Shaka hooks are skipped/);
+  });
+
+  test("does not check a provider that --fix disabled", async () => {
+    let checked = false;
+    const provider = createProvider({
+      checkHealth: async () => {
+        checked = true;
+        return [];
+      },
+    });
+    const statuses = [{ provider, cliInstalled: true, status: OK_STATUS }];
+
+    const hasIssues = await logNewlyEnabledHealth(statuses, [
+      { name: "codex", configEnabled: true, actuallyInstalled: false },
+    ]);
+
+    expect(hasIssues).toBe(false);
+    expect(checked).toBe(false);
   });
 });
 

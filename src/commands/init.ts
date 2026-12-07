@@ -11,6 +11,7 @@ import { isPermissionsManaged, loadConfig, resolveShakaHome } from "../domain/co
 import { findNewerLocalTag, getGitRef } from "../domain/version";
 import { resolveFromModule } from "../platform/paths";
 import { installCommandsForProviders } from "../providers/command-orchestrator";
+import { warnAboutProviderHealth } from "../providers/health";
 import { createProvider, getProviderNames } from "../providers/registry";
 import type { ProviderConfigurer, ProviderName } from "../providers/types";
 import { type InitResult, InitService, type Personalization } from "../services/init-service";
@@ -226,6 +227,7 @@ async function installProviders(
       console.log(`  ✓ Registered Shaka MCP server with ${provider.label}`);
     }
   }
+  await warnAboutProviderHealth(installedProviders);
 
   return failedProviders;
 }

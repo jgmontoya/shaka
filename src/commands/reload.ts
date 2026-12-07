@@ -16,6 +16,7 @@ import {
   resolveShakaHome,
 } from "../domain/config";
 import { installCommandsForProviders } from "../providers/command-orchestrator";
+import { warnAboutProviderHealth } from "../providers/health";
 import { createProvider, getEnabledProviderNames } from "../providers/registry";
 import type { ProviderConfigurer } from "../providers/types";
 
@@ -57,6 +58,7 @@ async function reloadProviders(shakaHome: string): Promise<void> {
   if (installedProviders.length > 0) {
     await installCommandsForProviders(shakaHome, installedProviders);
   }
+  await warnAboutProviderHealth(installedProviders);
 
   // Fail loudly on partial reloads — a half-wired provider is worse than an
   // aborted run that says exactly what to fix.

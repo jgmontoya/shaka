@@ -27,8 +27,10 @@ import type {
   InstallConfig,
   InstallationStatus,
   ProviderConfigurer,
+  ProviderHealthItem,
 } from "../types";
 import { checkAgentTomls, generateAgentTomls, removeAgentTomls } from "./agents";
+import { type CodexHookList, type CodexHookLister, listCodexHooks } from "./app-server";
 import {
   type CodexCommandRunner,
   defaultRunCommand,
@@ -229,16 +231,19 @@ export class CodexProviderConfigurer implements ProviderConfigurer {
   };
   private readonly codexHome: string;
   private readonly runCommand: CodexCommandRunner;
+  private readonly listHooks: CodexHookLister;
 
   constructor(options?: {
     codexHome?: string;
     skillsDir?: string;
     runCommand?: CodexCommandRunner;
+    listHooks?: CodexHookLister;
   }) {
     this.codexHome = options?.codexHome ?? join(homedir(), ".codex");
     // Codex uses ~/.agents/skills/ for user-level skills
     this.skillsDir = options?.skillsDir ?? join(homedir(), ".agents", "skills");
     this.runCommand = options?.runCommand ?? defaultRunCommand;
+    this.listHooks = options?.listHooks ?? listCodexHooks;
   }
 
   isInstalled(): boolean {
@@ -389,6 +394,56 @@ export class CodexProviderConfigurer implements ProviderConfigurer {
     const commands = await checkCodexCommands(config, this.skillsDir);
 
     return { hooks, agents, skills, installedSkills, commands };
+  }
+
+  /**
+   * Ask Codex whether it will run Shaka's hooks. Codex skips a hook the user has not approved
+   * since it last changed, and only its terminal UI asks for that approval.
+   */
+  async checkHealth(): Promise<ProviderHealthItem[]> {
+    const label = "Hook approval";
+    const hooksPath = join(this.codexHome, "hooks.json");
+    let list: CodexHookList;
+    try {
+      list = await this.listHooks();
+    } catch (error) {
+      const cause = error instanceof Error ? error.message : String(error);
+      return [{ label, ok: false, issue: `could not ask Codex: ${cause}` }];
+    }
+
+    const issues = [];
+    // Only the file Shaka writes counts; Shaka commands in another file say nothing about it.
+    const fileHooks = list.hooks.filter((hook) => hook.sourcePath === hooksPath);
+    const hooks = fileHooks.filter((hook) => isShakaHookCommand(hook.command));
+    // Codex reports a hooks.json it could not read or parse only as a warning naming the file.
+    const fileWarnings = list.warnings.filter((warning) => warning.includes(hooksPath));
+    if (list.errors.length > 0) {
+      for (const error of list.errors) {
+        issues.push(`Codex could not load its configuration for ${error.path}: ${error.message}`);
+      }
+    } else if (fileHooks.length === 0 && fileWarnings.length > 0) {
+      issues.push(`Codex does not load Shaka's hooks: ${fileWarnings.join("; ")}`);
+    } else if (hooks.length === 0) {
+      issues.push(`Codex does not load Shaka's hooks from ${hooksPath}; run \`shaka reload\``);
+    }
+
+    const disabled = hooks.filter((hook) => !hook.enabled).length;
+    const unapproved = hooks.filter(
+      (hook) => hook.enabled && hook.trustStatus !== "trusted" && hook.trustStatus !== "managed",
+    ).length;
+    if (unapproved > 0) {
+      issues.push(
+        `${unapproved} of ${hooks.length} Shaka hooks are skipped until you approve them; run \`codex\` in a terminal and approve them when it asks you to review hooks`,
+      );
+    }
+    if (disabled > 0) {
+      issues.push(
+        `${disabled} of ${hooks.length} Shaka hooks are turned off; turn them on in Codex's /hooks`,
+      );
+    }
+    return [
+      issues.length > 0 ? { label, ok: false, issue: issues.join("; ") } : { label, ok: true },
+    ];
   }
 
   /**
