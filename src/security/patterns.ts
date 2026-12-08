@@ -6,15 +6,24 @@
 import { homedir } from "node:os";
 
 /**
+ * Find the part of text a pattern matches (regex, or substring when the
+ * pattern is not a valid regex). Returns null when nothing matches.
+ */
+export function findPatternMatch(text: string, pattern: string): string | null {
+  try {
+    const match = new RegExp(pattern, "i").exec(text);
+    return match ? match[0] : null;
+  } catch {
+    const index = text.toLowerCase().indexOf(pattern.toLowerCase());
+    return index === -1 ? null : text.slice(index, index + pattern.length);
+  }
+}
+
+/**
  * Test if text matches a pattern (regex or substring).
  */
 export function matchesPattern(text: string, pattern: string): boolean {
-  try {
-    const regex = new RegExp(pattern, "i");
-    return regex.test(text);
-  } catch {
-    return text.toLowerCase().includes(pattern.toLowerCase());
-  }
+  return findPatternMatch(text, pattern) !== null;
 }
 
 /**

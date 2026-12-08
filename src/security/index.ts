@@ -2,8 +2,9 @@
  * Security module - pattern matching and validation.
  */
 
-export { matchesPattern, expandPath, matchesPathPattern } from "./patterns";
+export { findPatternMatch, matchesPattern, expandPath, matchesPathPattern } from "./patterns";
 export {
+  type MatchedRule,
   type Pattern,
   type PatternsConfig,
   type ValidationAction,

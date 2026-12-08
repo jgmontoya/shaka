@@ -196,9 +196,11 @@ export {
 } from "./domain/version";
 
 export {
+  findPatternMatch,
   matchesPattern,
   expandPath,
   matchesPathPattern,
+  type MatchedRule,
   type Pattern,
   type PatternsConfig,
   type ValidationAction,
