@@ -21,7 +21,7 @@
  * Bun.spawn / stdin / exit-code wiring, not a substituted abstraction.
  */
 
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { chmod, copyFile, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -60,9 +60,32 @@ type ToolExecuteAfterHook = (
   output: { args: Record<string, unknown> },
 ) => unknown;
 
+type ToolExecuteBeforeHook = ToolExecuteAfterHook;
+
 interface PluginHooks {
   tool?: Record<string, PluginTool>;
   [key: string]: unknown;
+}
+
+/**
+ * Write a stand-in for the security hook that answers every Bash call the
+ * same way. The shipped hook is not run here: the plugin starts hooks with
+ * the environment this test process started with, so the real hook would
+ * resolve the developer's own Shaka home and log its events there.
+ */
+async function writeSecurityHookStub(body: string[]): Promise<void> {
+  await Bun.write(
+    join(SHAKA_HOME, "system", "hooks", "security-stub.ts"),
+    [
+      'import { pathToFileURL } from "node:url";',
+      'export const TRIGGER = ["tool.before"] as const;',
+      'export const MATCHER = ["Bash"] as const;',
+      'if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {',
+      ...body.map((line) => `  ${line}`),
+      "}",
+      "",
+    ].join("\n"),
+  );
 }
 
 async function writeStubPluginPackage(): Promise<void> {
@@ -428,6 +451,63 @@ describe.serial.skipIf(process.platform === "win32")(
         { args: { command: "echo ok" } },
       );
       expect(await Bun.file(hookLog).text()).toBe("Bash\n");
+    });
+
+    // opencode has no hook-driven prompt, so a confirm-tier command is
+    // allowed with a warning and left to opencode's own permission rules.
+    test("tool.execute.before warns on a confirm-tier command, naming the rule, and lets it run", async () => {
+      // The shape test/unit/hooks/security-validator.test.ts pins for the shipped hook.
+      const confirmation = {
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "ask",
+          permissionDecisionReason:
+            "[SHAKA SECURITY] Force push can lose commits\nRule bash.confirm: git push --force\nTarget: git push --force origin main",
+        },
+      };
+      await writeSecurityHookStub([
+        `console.log(${JSON.stringify(JSON.stringify(confirmation))});`,
+      ]);
+      const errorSpy = spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const ShakaPlugin = await loadPlugin();
+        const hooks = await ShakaPlugin({ directory: ROOT });
+        const beforeHook = hooks["tool.execute.before"] as ToolExecuteBeforeHook;
+
+        await beforeHook(
+          { tool: "bash", sessionID: "session-1", callID: "call-1" },
+          { args: { command: "git push --force origin main" } },
+        );
+
+        const logged = errorSpy.mock.calls.map((call) => call.join(" ")).join("\n");
+        expect(logged).toContain("[SHAKA SECURITY] Warning");
+        expect(logged).toContain("Force push can lose commits");
+        expect(logged).toContain("Rule bash.confirm: git push --force");
+      } finally {
+        errorSpy.mockRestore();
+      }
+    });
+
+    test("tool.execute.before aborts a blocked command with an error that names the rule", async () => {
+      await writeSecurityHookStub([
+        'console.error("[SHAKA SECURITY] BLOCKED: Filesystem destruction\\nRule bash.blocked: rm -rf /");',
+        "process.exit(2);",
+      ]);
+      const errorSpy = spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const ShakaPlugin = await loadPlugin();
+        const hooks = await ShakaPlugin({ directory: ROOT });
+        const beforeHook = hooks["tool.execute.before"] as ToolExecuteBeforeHook;
+
+        const attempt = beforeHook(
+          { tool: "bash", sessionID: "session-1", callID: "call-1" },
+          { args: { command: "sudo rm -rf /" } },
+        );
+
+        await expect(attempt).rejects.toThrow("Rule bash.blocked: rm -rf /");
+      } finally {
+        errorSpy.mockRestore();
+      }
     });
   },
 );

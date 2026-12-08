@@ -303,7 +303,9 @@ export const MATCHER = ["Bash"] as const;
       await configurer.install({ shakaHome: testShakaHome });
 
       const content = await Bun.file(`${testProjectRoot}/plugins/shaka.ts`).text();
-      expect(content).toContain('decision === "ask"');
+      // What the plugin does with a confirmation is exercised in
+      // test/integration/providers/opencode/plugin-load.test.ts.
+      expect(content).toContain('permissionDecision === "ask"');
       expect(content).toContain("[SHAKA SECURITY] Warning");
     });
 

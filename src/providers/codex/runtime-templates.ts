@@ -149,21 +149,39 @@ const [childStdout, childStderr, exitCode] = await Promise.all([
   child.exited,
 ]);
 
+// The reason a hook gave when asking for confirmation, or null when it did
+// not ask. Shaka's security hook asks in Claude Code's shape
+// (hookSpecificOutput.permissionDecision "ask"); the top-level
+// { decision: "ask" } is the older shape a custom hook may still print.
+function confirmationReason(parsed: Record<string, unknown>): string | null {
+  const specific = parsed.hookSpecificOutput as Record<string, unknown> | null | undefined;
+  if (specific?.permissionDecision === "ask") {
+    const reason = specific.permissionDecisionReason;
+    return typeof reason === "string" ? reason : "";
+  }
+  if (parsed.decision === "ask" && typeof parsed.message === "string") {
+    return parsed.message;
+  }
+  return null;
+}
+
 function adaptPreToolUseOutput(output: string): string {
   const trimmed = output.trim();
   if (!trimmed) return "";
 
   try {
     const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-    if (parsed.decision === "ask" && typeof parsed.message === "string") {
+    const reason = confirmationReason(parsed);
+    if (reason !== null) {
       return JSON.stringify({
         hookSpecificOutput: {
           hookEventName: "PreToolUse",
           permissionDecision: "deny",
-          permissionDecisionReason:
+          permissionDecisionReason: (
             "Shaka requires confirmation for this operation, but Codex PreToolUse cannot request it. " +
             "Run the operation manually after review.\\n\\n" +
-            parsed.message,
+            reason
+          ).trimEnd(),
         },
       });
     }

@@ -10,8 +10,14 @@
  *
  * Output:
  * - {"continue": true} → Allow operation
- * - {"decision": "ask", "message": "..."} → Prompt user
+ * - {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+ *    "permissionDecision": "ask", "permissionDecisionReason": "..."}} → Ask
  * - exit(2) → Hard block (catastrophic)
+ *
+ * The ask shape is Claude Code's. Claude Code validates hook output against a
+ * schema: the older {"decision": "ask"} failed it, and the tool then ran with
+ * no prompt (experiment 102, Claude Code 2.1.339). The Codex wrapper and the
+ * opencode plugin read this stdout and translate it for their provider.
  */
 
 import { randomUUID } from "node:crypto";
@@ -26,6 +32,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import {
+  type MatchedRule,
   type PatternsConfig,
   type ValidationResult,
   emptyPatternsConfig,
@@ -41,7 +48,7 @@ export const TRIGGER = ["tool.before"] as const;
 /** Tool matchers - which tools this hook validates */
 export const MATCHER = ["Bash", "Edit", "Write", "Read"] as const;
 
-export const HOOK_VERSION = "0.3.0";
+export const HOOK_VERSION = "0.4.0";
 
 // Types
 interface HookInput {
@@ -57,6 +64,7 @@ interface SecurityEvent {
   tool: string;
   target: string;
   reason?: string;
+  rule?: MatchedRule;
 }
 
 interface FileOperation {
@@ -268,6 +276,30 @@ function handleApplyPatch(input: HookInput, shakaHome: string, patterns: Pattern
   handleValidationResult(input, "apply_patch", selected.path, selected.result, shakaHome);
 }
 
+/**
+ * The text of a security message: why, which rule fired, and on what. Naming
+ * the rule lets a person or an agent tell a real hit from a false positive
+ * without opening patterns.yaml.
+ */
+function describeDecision(
+  headline: string,
+  result: ValidationResult,
+  target: string,
+  targetLimit: number,
+): string {
+  const lines = [`[SHAKA SECURITY] ${headline}`];
+  const rule = result.rule;
+  if (rule) {
+    lines.push(`Rule ${rule.section}: ${rule.pattern}`);
+    // A plain-text rule matches its own words; only a regex match adds news.
+    if (rule.matched && rule.matched.toLowerCase() !== rule.pattern.toLowerCase()) {
+      lines.push(`Matched: ${rule.matched.replace(/\s+/g, " ").slice(0, 120)}`);
+    }
+  }
+  lines.push(`Target: ${target.slice(0, targetLimit)}`);
+  return lines.join("\n");
+}
+
 function handleValidationResult(
   input: HookInput,
   tool: string,
@@ -282,13 +314,15 @@ function handleValidationResult(
     tool,
     target: target.slice(0, 500),
     reason: result.reason,
+    // An absent `matched` (path rules) is dropped when the event is serialized.
+    rule: result.rule && { ...result.rule, matched: result.rule.matched?.slice(0, 500) },
   };
+  const reason = result.reason ?? "Matched a security rule";
 
   switch (result.action) {
     case "block":
       logSecurityEvent(shakaHome, event);
-      console.error(`[SHAKA SECURITY] BLOCKED: ${result.reason}`);
-      console.error(`Target: ${target.slice(0, 100)}`);
+      console.error(describeDecision(`BLOCKED: ${reason}`, result, target, 100));
       process.exit(2);
       break; // unreachable, but satisfies linter
 
@@ -296,15 +330,18 @@ function handleValidationResult(
       logSecurityEvent(shakaHome, event);
       console.log(
         JSON.stringify({
-          decision: "ask",
-          message: `[SHAKA SECURITY] ${result.reason}\n\nTarget: ${target.slice(0, 200)}`,
+          hookSpecificOutput: {
+            hookEventName: "PreToolUse",
+            permissionDecision: "ask",
+            permissionDecisionReason: describeDecision(reason, result, target, 200),
+          },
         }),
       );
       break;
 
     case "alert":
       logSecurityEvent(shakaHome, event);
-      console.error(`[SHAKA SECURITY] Alert: ${result.reason}`);
+      console.error(describeDecision(`Alert: ${reason}`, result, target, 200));
       console.log(JSON.stringify({ continue: true }));
       break;
 

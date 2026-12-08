@@ -798,15 +798,27 @@ if (import.meta.main) {
       expect(entry.matcher).toBeUndefined();
     });
 
-    test("wrapper converts unsupported PreToolUse confirmation into a Codex denial", async () => {
+    // Codex PreToolUse cannot ask, so a hook's request for confirmation becomes
+    // a denial that carries the hook's reason. Shaka's security hook prints
+    // the first shape; the second is the older one a custom hook may still use.
+    test.each([
+      [
+        "permissionDecision ask",
+        {
+          hookSpecificOutput: {
+            hookEventName: "PreToolUse",
+            permissionDecision: "ask",
+            permissionDecisionReason: "Force push can lose commits",
+          },
+        },
+      ],
+      ["legacy decision ask", { decision: "ask", message: "Force push can lose commits" }],
+    ])("wrapper converts a PreToolUse %s into a Codex denial", async (_shape, hookOutput) => {
       const configurer = makeConfigurer();
       await configurer.install({ shakaHome: testShakaHome });
 
       const hookPath = join(requireTestRoot(), "confirmation-hook.ts");
-      await Bun.write(
-        hookPath,
-        `console.log(JSON.stringify({ decision: "ask", message: "Force push can lose commits" }));\n`,
-      );
+      await Bun.write(hookPath, `console.log(${JSON.stringify(JSON.stringify(hookOutput))});\n`);
 
       const wrapperPath = join(testCodexHome, "shaka-hook-wrapper.ts");
       const proc = Bun.spawn([process.execPath, wrapperPath, "PreToolUse", hookPath], {
@@ -837,6 +849,43 @@ if (import.meta.main) {
             "Shaka requires confirmation for this operation, but Codex PreToolUse cannot request it. Run the operation manually after review.\n\nForce push can lose commits",
         },
       });
+    });
+
+    // The two tests above feed the wrapper a stand-in hook. This one runs the
+    // hook Shaka ships, so a change to its output that the wrapper no longer
+    // recognises fails here instead of letting the command through on Codex.
+    test("wrapper denies what the shipped security hook asks to confirm, naming the rule", async () => {
+      const configurer = makeConfigurer();
+      await configurer.install({ shakaHome: testShakaHome });
+
+      const repoRoot = join(import.meta.dir, "../../../..");
+      const securityHome = join(requireTestRoot(), "security-home");
+      await mkdir(securityHome, { recursive: true });
+      await symlink(join(repoRoot, "defaults/system"), join(securityHome, "system"), "junction");
+
+      const wrapperPath = join(testCodexHome, "shaka-hook-wrapper.ts");
+      const hookPath = join(repoRoot, "defaults/system/hooks/security-validator.ts");
+      const proc = Bun.spawn([process.execPath, wrapperPath, "PreToolUse", hookPath], {
+        env: { ...process.env, SHAKA_HOME: securityHome },
+        stdin: Buffer.from(
+          JSON.stringify({
+            session_id: "test-session",
+            transcript_path: "/tmp/transcript.jsonl",
+            tool_name: "Bash",
+            tool_input: { command: "git push --force origin main" },
+          }),
+        ),
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [stdout, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+
+      expect(exitCode).toBe(0);
+      const decision = JSON.parse(stdout).hookSpecificOutput;
+      expect(decision.permissionDecision).toBe("deny");
+      expect(decision.permissionDecisionReason).toContain("Codex PreToolUse cannot request it");
+      expect(decision.permissionDecisionReason).toContain("Force push can lose commits");
+      expect(decision.permissionDecisionReason).toContain("Rule bash.confirm: git push --force");
     });
 
     test("wrapper script passes through supported tool-hook output and exit code 2", async () => {

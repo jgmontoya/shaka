@@ -68,7 +68,25 @@ interface ClaudeHookOutput {
   message?: string;
   hookSpecificOutput?: {
     additionalContext?: string;
+    permissionDecision?: string;
+    permissionDecisionReason?: string;
   };
+}
+
+/**
+ * The reason a hook gave when asking for confirmation, or null when it did
+ * not ask. Shaka's security hook asks in Claude Code's shape
+ * (hookSpecificOutput.permissionDecision "ask"); the top-level
+ * { decision: "ask" } is the older shape a custom hook may still print.
+ */
+function confirmationReason(output: ClaudeHookOutput | null): string | null {
+  if (output?.hookSpecificOutput?.permissionDecision === "ask") {
+    return output.hookSpecificOutput.permissionDecisionReason ?? "";
+  }
+  if (output?.decision === "ask") {
+    return output.message ?? "";
+  }
+  return null;
 }
 
 interface ToolHookConfig {
@@ -234,7 +252,7 @@ async function runBoundedProcess(
   }
 }
 
-async function runHookRaw(hookPath: string, input: unknown = {}): Promise<{ exitCode: number; output: ClaudeHookOutput | null; rawOutput: string }> {
+async function runHookRaw(hookPath: string, input: unknown = {}): Promise<{ exitCode: number; output: ClaudeHookOutput | null; rawOutput: string; stderr: string }> {
   try {
     const result = await runBoundedProcess(["bun", hookPath], {
       stdin: new Blob([JSON.stringify(input)]),
@@ -250,6 +268,7 @@ async function runHookRaw(hookPath: string, input: unknown = {}): Promise<{ exit
         exitCode: 1,
         output: null,
         rawOutput: \`Hook timed out after \${HOOK_TIMEOUT_MS}ms\`,
+        stderr: result.stderr,
       };
     }
 
@@ -261,10 +280,10 @@ async function runHookRaw(hookPath: string, input: unknown = {}): Promise<{ exit
       // Not JSON — plain text output, available via rawOutput
     }
 
-    return { exitCode: result.exitCode, output, rawOutput: result.stdout.trim() };
+    return { exitCode: result.exitCode, output, rawOutput: result.stdout.trim(), stderr: result.stderr };
   } catch (error) {
     console.error(\`[shaka] Error running hook \${hookPath}:\`, error);
-    return { exitCode: 1, output: null, rawOutput: "" };
+    return { exitCode: 1, output: null, rawOutput: "", stderr: "" };
   }
 }
 
@@ -483,17 +502,21 @@ ${
         // Filter by matcher (using normalized Claude Code tool name)
         if (!shouldRunForTool(hook, claudeToolName)) continue;
 
-        const { exitCode, output: hookOutput } = await runHookRaw(hook.path, claudeInput);
+        const { exitCode, output: hookOutput, stderr } = await runHookRaw(hook.path, claudeInput);
 
         // Handle Claude Code output format → opencode format
-        // exit(2) = hard block — throw to abort tool execution
+        // exit(2) = hard block — throw to abort tool execution. The hook's
+        // stderr says what was blocked and which rule fired, so it becomes
+        // the error the model sees.
         if (exitCode === 2) {
-          throw new Error("[SHAKA SECURITY] Operation blocked by security policy");
+          throw new Error(stderr.trim() || "[SHAKA SECURITY] Operation blocked by security policy");
         }
 
-        // { decision: "ask" } = confirm (log warning, let opencode's permission system handle)
-        if (hookOutput?.decision === "ask") {
-          console.error(\`[SHAKA SECURITY] Warning: \${hookOutput.message || "Operation flagged for review"}\`);
+        // A request for confirmation = log a warning and let opencode's
+        // permission system handle it.
+        const confirmation = confirmationReason(hookOutput);
+        if (confirmation !== null) {
+          console.error(\`[SHAKA SECURITY] Warning: \${confirmation || "Operation flagged for review"}\`);
           // Don't abort - let opencode's native permission system prompt if configured
         }
 
