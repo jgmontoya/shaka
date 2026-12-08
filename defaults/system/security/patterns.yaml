@@ -39,11 +39,17 @@ bash:
       reason: "Loses uncommitted changes"
     - pattern: "git clean -fd"
       reason: "Removes untracked files"
-    - pattern: "DROP DATABASE"
+    # "requires" is a second pattern that must also match the command. The SQL
+    # rules apply only when the command runs a database client, so the word
+    # "truncate" in a search, a log rotation or a commit message is left alone.
+    - pattern: "\\bdrop\\s+database\\s+\\S+"
+      requires: &sql_client "\\b(psql|pgcli|mysql|mycli|mariadb|sqlite3|litecli|duckdb|clickhouse|sqlcmd|sqlplus|snowsql|usql|dbshell)\\b|\\b(rails\\s+(db|dbconsole|runner)|prisma\\s+db\\s+execute|cockroach\\s+sql|bq\\s+query|wrangler\\s+d1|turso\\s+db)\\b"
       reason: "Database destruction"
-    - pattern: "DROP TABLE"
+    - pattern: "\\bdrop\\s+table\\s+\\S+"
+      requires: *sql_client
       reason: "Table destruction"
-    - pattern: "TRUNCATE"
+    - pattern: "\\btruncate\\s+(table\\s+)?[\\w.\"`]+"
+      requires: *sql_client
       reason: "Table data destruction"
     - pattern: "terraform destroy"
       reason: "Infrastructure destruction"
