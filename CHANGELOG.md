@@ -6,6 +6,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 
 ## [Unreleased]
 
+### Fixed
+
+- Confirm-tier security rules take effect on Claude Code. The security hook asked for confirmation in an output shape Claude Code rejects, so Claude Code logged a hook error and ran the command: `git reset --hard`, `git clean -fd`, `terraform destroy`, SQL drops and writes to `.env` files or shell profiles went through with no prompt. The hook now prints `hookSpecificOutput.permissionDecision: "ask"`. Claude Code holds the tool for your approval, also in `auto` and `bypassPermissions` modes, and denies it where nobody can answer, such as a headless run. Codex still denies these operations with the reason, opencode still warns and continues, and Pi still acts only on hard blocks. `shaka update` regenerates the Codex wrapper and the opencode plugin, which read this output; on a linked development checkout, run `shaka reload`.
+- The `TRUNCATE`, `DROP TABLE` and `DROP DATABASE` rules apply only when the command also runs a database client (`psql`, `mysql`, `sqlite3`, `rails runner` and similar). They used to match those words anywhere, so `truncate -s 0 app.log`, a search for "truncate" or a commit message mentioning a dropped table asked for confirmation, and on Codex was denied. A `customizations/security/patterns.yaml` of your own replaces the shipped rules: copy the three SQL rules into it, or its plain `TRUNCATE` rule will now ask on Claude Code whenever a command contains the word.
+
+### Added
+
+- A bash rule in `patterns.yaml` can carry `requires`, a second pattern that must also match the command for the rule to apply. An empty `requires`, or one that is not text, is ignored, so a mistake there cannot switch a rule off.
+- Security messages name the rule that fired: its section and pattern (`Rule bash.confirm: git push --force`) and, for a regex rule, the text it matched. Logged security events carry the same `rule`. `validateBashCommand` and `validatePath` return it as `rule`, and `findPatternMatch` is exported.
+
+### Changed
+
+- Path rule reasons no longer end with the glob, which is now in `rule.pattern`: `Writing to protected file` instead of `Writing to protected file: **/.env`.
+- On opencode, the error for a blocked operation is the security hook's message with the rule, not the fixed "Operation blocked by security policy".
+- The Codex wrapper and the opencode plugin recognise a hook asking for confirmation in either shape, `hookSpecificOutput.permissionDecision: "ask"` or the older top-level `decision: "ask"`. Claude Code accepts only the first.
+
 ## [0.17.0] - 2026-12-07
 
 ### Added

@@ -633,9 +633,18 @@ The security validator hook (`security-validator.ts`) runs on matched `tool.befo
 - **Bash commands** against patterns defined in `system/security/patterns.yaml`
 - **File paths** for matched read/write operations (blocks access to sensitive directories)
 - **Catastrophic operations** are blocked outright (e.g., `rm -rf /`)
-- **Dangerous operations** trigger confirmation prompts
+- **Dangerous operations** need your confirmation
 
-Security events are logged to `memory/security/`.
+What "need your confirmation" means depends on what the provider's hook can do:
+
+| Provider    | A confirm-tier operation                                                                          |
+| ----------- | ------------------------------------------------------------------------------------------------- |
+| Claude Code | Held for your approval, also in `auto` and `bypassPermissions` modes; denied in a headless run    |
+| Codex       | Denied with the reason, because its hook cannot ask. Run it yourself to proceed                   |
+| opencode    | Runs, with a warning in the log; opencode's own permission rules still apply                      |
+| Pi          | Runs. Pi acts only on hard blocks                                                                 |
+
+Every block, confirmation and alert names the rule that fired (`Rule bash.confirm: git push --force`) and, for a regex rule, the text it matched. Security events are logged to `memory/security/` with the same rule.
 
 ```yaml
 # system/security/patterns.yaml
@@ -648,6 +657,11 @@ bash:
   confirm:
     - pattern: "git push --force"
       reason: "Force push can lose commits"
+    # "requires" is a second pattern that must also match the command,
+    # so this rule ignores "drop table" in a search or a commit message.
+    - pattern: "\\bdrop\\s+table\\s+\\S+"
+      requires: "\\b(psql|mysql|sqlite3)\\b"
+      reason: "Table destruction"
   alert:
     - pattern: "curl.*\\|.*sh"
       reason: "Piping curl to shell"
