@@ -2,8 +2,6 @@ import { describe, expect, test } from "bun:test";
 import {
   CLAUDE_PERMISSION_DEFAULTS,
   type ClaudePermissions,
-  OPENCODE_PERMISSION_DEFAULTS,
-  hasExistingOpencodePermissions,
   mergeClaudePermissions,
 } from "../../../src/providers/permissions";
 
@@ -43,26 +41,6 @@ describe("permissions", () => {
 
     test("guards SSH key reads in ask list", () => {
       expect(CLAUDE_PERMISSION_DEFAULTS.ask).toContain("Read(~/.ssh/id_*)");
-    });
-  });
-
-  describe("OPENCODE_PERMISSION_DEFAULTS", () => {
-    test("allows edit", () => {
-      expect(OPENCODE_PERMISSION_DEFAULTS.edit).toBe("allow");
-    });
-
-    test("allows bash", () => {
-      expect(OPENCODE_PERMISSION_DEFAULTS.bash).toBe("allow");
-    });
-  });
-
-  describe("hasExistingOpencodePermissions", () => {
-    test("returns false for empty object", () => {
-      expect(hasExistingOpencodePermissions({})).toBe(false);
-    });
-
-    test("returns true when permission is defined", () => {
-      expect(hasExistingOpencodePermissions({ permission: { edit: "ask" } })).toBe(true);
     });
   });
 

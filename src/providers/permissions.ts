@@ -1,5 +1,5 @@
 /**
- * Default permission sets for Claude Code and OpenCode.
+ * Default permission set for Claude Code.
  *
  * Shaka applies these during `shaka init` when no existing permissions are found.
  * Philosophy: allow all standard dev tools, guard destructive operations in `ask`.
@@ -9,11 +9,6 @@ export interface ClaudePermissions {
   allow: string[];
   deny: string[];
   ask: string[];
-}
-
-export interface OpencodePermissions {
-  edit: "allow" | "ask";
-  bash: "allow" | "ask";
 }
 
 export const CLAUDE_PERMISSION_DEFAULTS: Readonly<ClaudePermissions> = {
@@ -70,18 +65,6 @@ export const CLAUDE_PERMISSION_DEFAULTS: Readonly<ClaudePermissions> = {
     "Edit(~/.ssh/*)",
   ],
 };
-
-export const OPENCODE_PERMISSION_DEFAULTS: Readonly<OpencodePermissions> = {
-  edit: "allow",
-  bash: "allow",
-};
-
-/**
- * Check if OpenCode config already has permissions configured.
- */
-export function hasExistingOpencodePermissions(config: Record<string, unknown>): boolean {
-  return config.permission !== undefined;
-}
 
 /**
  * Shaka versions up to 0.12.0 shipped this in the allow defaults. Claude Code
