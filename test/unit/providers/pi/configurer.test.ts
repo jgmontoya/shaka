@@ -143,10 +143,7 @@ describe("PiProviderConfigurer", () => {
     test("writes the Shaka extension to <piHome>/extensions/shaka.ts", async () => {
       const configurer = createConfigurer();
 
-      const result = await configurer.install({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const result = await configurer.install({ shakaHome: testShakaHome });
 
       expect(result.ok).toBe(true);
       const extensionPath = join(testPiHome, "extensions", "shaka.ts");
@@ -168,10 +165,7 @@ describe("PiProviderConfigurer", () => {
       );
       const configurer = createConfigurer();
 
-      const result = await configurer.install({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const result = await configurer.install({ shakaHome: testShakaHome });
 
       expect(result.ok).toBe(true);
       const { tools } = await loadInstalledExtension(join(testPiHome, "extensions", "shaka.ts"));
@@ -203,10 +197,7 @@ describe("PiProviderConfigurer", () => {
       );
       const configurer = createConfigurer();
 
-      const result = await configurer.install({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const result = await configurer.install({ shakaHome: testShakaHome });
 
       expect(result.ok).toBe(true);
       const { tools } = await loadInstalledExtension(join(testPiHome, "extensions", "shaka.ts"));
@@ -224,10 +215,7 @@ describe("PiProviderConfigurer", () => {
 
     test("installed extension embeds install-time shakaHome", async () => {
       const configurer = createConfigurer();
-      const result = await configurer.install({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const result = await configurer.install({ shakaHome: testShakaHome });
       expect(result.ok).toBe(true);
 
       const extensionContent = await Bun.file(join(testPiHome, "extensions", "shaka.ts")).text();
@@ -261,10 +249,7 @@ describe("PiProviderConfigurer", () => {
       );
       const configurer = createConfigurer();
 
-      const result = await configurer.install({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const result = await configurer.install({ shakaHome: testShakaHome });
 
       expect(result.ok).toBe(true);
       const { tools } = await loadInstalledExtension(join(testPiHome, "extensions", "shaka.ts"));
@@ -287,10 +272,7 @@ describe("PiProviderConfigurer", () => {
 
     test("schema validation failure preserves the previous extension", async () => {
       const configurer = createConfigurer();
-      const firstResult = await configurer.install({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const firstResult = await configurer.install({ shakaHome: testShakaHome });
       expect(firstResult.ok).toBe(true);
       const extensionPath = join(testPiHome, "extensions", "shaka.ts");
       const previousExtension = await Bun.file(extensionPath).text();
@@ -306,10 +288,7 @@ describe("PiProviderConfigurer", () => {
         };`,
       );
 
-      const result = await configurer.install({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const result = await configurer.install({ shakaHome: testShakaHome });
 
       expect(result.ok).toBe(false);
       expect(await Bun.file(extensionPath).text()).toBe(previousExtension);
@@ -331,10 +310,7 @@ describe("PiProviderConfigurer", () => {
         extensionTemplatePath: templatePath,
       });
 
-      const result = await configurer.install({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const result = await configurer.install({ shakaHome: testShakaHome });
 
       expect(result.ok).toBe(false);
       if (!result.ok) {
@@ -347,10 +323,7 @@ describe("PiProviderConfigurer", () => {
       await mkdir(join(testPiHome, "extensions", "shaka.ts"), { recursive: true });
       const configurer = createConfigurer();
 
-      const result = await configurer.install({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const result = await configurer.install({ shakaHome: testShakaHome });
 
       expect(result.ok).toBe(false);
       if (!result.ok) {
@@ -362,10 +335,7 @@ describe("PiProviderConfigurer", () => {
       "installed extension forwards install-time shakaHome to hook and tool subprocesses",
       async () => {
         const configurer = createConfigurer();
-        const result = await configurer.install({
-          shakaHome: testShakaHome,
-          permissionMode: "apply",
-        });
+        const result = await configurer.install({ shakaHome: testShakaHome });
         expect(result.ok).toBe(true);
 
         const extensionPath = join(testPiHome, "extensions", "shaka.ts");
@@ -420,10 +390,7 @@ describe("PiProviderConfigurer", () => {
       );
 
       const configurer = createConfigurer();
-      const result = await configurer.install({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const result = await configurer.install({ shakaHome: testShakaHome });
 
       expect(result.ok).toBe(true);
       const skillPath = `${testPiHome}/skills/shaka-agent-Architect/SKILL.md`;
@@ -437,10 +404,7 @@ describe("PiProviderConfigurer", () => {
       await Bun.write(`${testShakaHome}/skills/my-custom-skill/SKILL.md`, "# my-custom-skill\n");
 
       const configurer = createConfigurer();
-      const result = await configurer.install({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const result = await configurer.install({ shakaHome: testShakaHome });
 
       expect(result.ok).toBe(true);
       expect(await Bun.file(`${testPiHome}/skills/shaka-my-custom-skill/SKILL.md`).exists()).toBe(
@@ -460,10 +424,7 @@ describe("PiProviderConfigurer", () => {
       await Bun.write(`${testPiHome}/extensions/shaka.ts`, userContent);
 
       const configurer = createConfigurer();
-      const result = await configurer.install({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const result = await configurer.install({ shakaHome: testShakaHome });
 
       expect(result.ok).toBe(false);
       // User's file is untouched.
@@ -490,10 +451,7 @@ describe("PiProviderConfigurer", () => {
       await Bun.write(`${testPiHome}/skills/shaka-agent-Architect`, "blocker");
 
       const configurer = createConfigurer();
-      const result = await configurer.install({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const result = await configurer.install({ shakaHome: testShakaHome });
 
       expect(result.ok).toBe(false);
       // No Shaka artifacts left behind.
@@ -510,10 +468,7 @@ describe("PiProviderConfigurer", () => {
       );
 
       const configurer = createConfigurer();
-      const first = await configurer.install({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const first = await configurer.install({ shakaHome: testShakaHome });
       expect(first.ok).toBe(true);
       const installedExtension = await Bun.file(`${testPiHome}/extensions/shaka.ts`).text();
       const installedAgent = await Bun.file(
@@ -535,10 +490,7 @@ describe("PiProviderConfigurer", () => {
       // rewritten some managed artifacts.
       await Bun.write(`${testPiHome}/skills/shaka-agent-Reviewer`, "blocker");
 
-      const second = await configurer.install({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const second = await configurer.install({ shakaHome: testShakaHome });
 
       expect(second.ok).toBe(false);
       expect(await Bun.file(`${testPiHome}/extensions/shaka.ts`).text()).toBe(installedExtension);
@@ -555,14 +507,8 @@ describe("PiProviderConfigurer", () => {
       await Bun.write(`${testShakaHome}/system/skills/be-creative/SKILL.md`, "# be-creative\n");
 
       const configurer = createConfigurer();
-      const first = await configurer.install({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
-      const second = await configurer.install({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const first = await configurer.install({ shakaHome: testShakaHome });
+      const second = await configurer.install({ shakaHome: testShakaHome });
 
       expect(first.ok).toBe(true);
       expect(second.ok).toBe(true);
@@ -577,10 +523,7 @@ describe("PiProviderConfigurer", () => {
       await Bun.write(`${testShakaHome}/system/skills/tdd/SKILL.md`, "# tdd\n");
 
       const configurer = createConfigurer();
-      const result = await configurer.install({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const result = await configurer.install({ shakaHome: testShakaHome });
 
       expect(result.ok).toBe(true);
       // Pi auto-loads ~/.agents/skills/ regardless of PI_CODING_AGENT_DIR
@@ -605,10 +548,7 @@ describe("PiProviderConfigurer", () => {
         }),
       });
 
-      const result = await configurer.install({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const result = await configurer.install({ shakaHome: testShakaHome });
 
       expect(result.ok).toBe(false);
       if (!result.ok) {
@@ -623,10 +563,7 @@ describe("PiProviderConfigurer", () => {
         runSmokeLoad: async () => ({ exitCode: 0, stderr: "" }),
       });
 
-      const result = await configurer.install({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const result = await configurer.install({ shakaHome: testShakaHome });
 
       expect(result.ok).toBe(true);
       expect(await Bun.file(`${testPiHome}/extensions/shaka.ts`).exists()).toBe(true);
@@ -645,10 +582,7 @@ describe("PiProviderConfigurer", () => {
         }),
       });
 
-      const result = await configurer.install({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const result = await configurer.install({ shakaHome: testShakaHome });
 
       expect(result.ok).toBe(false);
       if (!result.ok) {
@@ -794,10 +728,7 @@ describe("PiProviderConfigurer", () => {
         },
       });
 
-      const result = await configurer.install({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const result = await configurer.install({ shakaHome: testShakaHome });
 
       expect(result.ok).toBe(false);
       if (!result.ok) {
@@ -813,10 +744,7 @@ describe("PiProviderConfigurer", () => {
       // without `pi` installed; this unit test just pins that a clean
       // smoke-load return doesn't block install.
       const configurer = createConfigurer();
-      const result = await configurer.install({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const result = await configurer.install({ shakaHome: testShakaHome });
       expect(result.ok).toBe(true);
     });
   });
@@ -885,12 +813,9 @@ describe("PiProviderConfigurer", () => {
   describe("uninstall", () => {
     test("removes the Shaka-generated extension file", async () => {
       const configurer = createConfigurer();
-      await configurer.install({ shakaHome: testShakaHome, permissionMode: "apply" });
+      await configurer.install({ shakaHome: testShakaHome });
 
-      const result = await configurer.uninstall({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const result = await configurer.uninstall({ shakaHome: testShakaHome });
 
       expect(result.ok).toBe(true);
       expect(await Bun.file(`${testPiHome}/extensions/shaka.ts`).exists()).toBe(false);
@@ -904,10 +829,7 @@ describe("PiProviderConfigurer", () => {
       await Bun.write(`${testPiHome}/extensions/shaka.ts`, userContent);
 
       const configurer = createConfigurer();
-      const result = await configurer.uninstall({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const result = await configurer.uninstall({ shakaHome: testShakaHome });
 
       expect(result.ok).toBe(true);
       // User's file is untouched.
@@ -940,10 +862,7 @@ describe("PiProviderConfigurer", () => {
       // Sanity: both files exist before uninstall.
       expect(await Bun.file(`${testPiHome}/prompts/shaka-commit.md`).exists()).toBe(true);
 
-      const result = await configurer.uninstall({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const result = await configurer.uninstall({ shakaHome: testShakaHome });
       expect(result.ok).toBe(true);
 
       // Shaka prompt removed; user's prompt preserved.
@@ -958,17 +877,14 @@ describe("PiProviderConfigurer", () => {
         "---\nname: Architect\n---\nBody.\n",
       );
       const configurer = createConfigurer();
-      await configurer.install({ shakaHome: testShakaHome, permissionMode: "apply" });
+      await configurer.install({ shakaHome: testShakaHome });
 
       // Sanity: agent skill exists after install.
       expect(await Bun.file(`${testPiHome}/skills/shaka-agent-Architect/SKILL.md`).exists()).toBe(
         true,
       );
 
-      const result = await configurer.uninstall({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const result = await configurer.uninstall({ shakaHome: testShakaHome });
 
       expect(result.ok).toBe(true);
       expect(await Bun.file(`${testPiHome}/skills/shaka-agent-Architect/SKILL.md`).exists()).toBe(
@@ -981,16 +897,13 @@ describe("PiProviderConfigurer", () => {
       await Bun.write(`${testShakaHome}/system/skills/tdd/SKILL.md`, "# tdd\n");
 
       const configurer = createConfigurer();
-      await configurer.install({ shakaHome: testShakaHome, permissionMode: "apply" });
+      await configurer.install({ shakaHome: testShakaHome });
 
       // Drop a user skill alongside the Shaka-installed one.
       await mkdir(`${testPiHome}/skills/my-personal-skill`, { recursive: true });
       await Bun.write(`${testPiHome}/skills/my-personal-skill/SKILL.md`, "# my-personal-skill\n");
 
-      const result = await configurer.uninstall({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const result = await configurer.uninstall({ shakaHome: testShakaHome });
 
       expect(result.ok).toBe(true);
       expect(await Bun.file(`${testPiHome}/skills/shaka-tdd/SKILL.md`).exists()).toBe(false);
@@ -1001,12 +914,9 @@ describe("PiProviderConfigurer", () => {
   describe("checkInstallation", () => {
     test("hooks report ok after install writes the extension file", async () => {
       const configurer = createConfigurer();
-      await configurer.install({ shakaHome: testShakaHome, permissionMode: "apply" });
+      await configurer.install({ shakaHome: testShakaHome });
 
-      const status = await configurer.checkInstallation({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const status = await configurer.checkInstallation({ shakaHome: testShakaHome });
 
       expect(status.hooks.ok).toBe(true);
     });
@@ -1018,12 +928,9 @@ describe("PiProviderConfigurer", () => {
       );
 
       const configurer = createConfigurer();
-      await configurer.install({ shakaHome: testShakaHome, permissionMode: "apply" });
+      await configurer.install({ shakaHome: testShakaHome });
 
-      const status = await configurer.checkInstallation({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const status = await configurer.checkInstallation({ shakaHome: testShakaHome });
 
       expect(status.agents.ok).toBe(true);
     });
@@ -1040,7 +947,7 @@ describe("PiProviderConfigurer", () => {
         "---\nname: Architect\n---\nBody.\n",
       );
       const configurer = createConfigurer();
-      await configurer.install({ shakaHome: testShakaHome, permissionMode: "apply" });
+      await configurer.install({ shakaHome: testShakaHome });
       // Sanity: Architect is installed.
       expect(await Bun.file(`${testPiHome}/skills/shaka-agent-Architect/SKILL.md`).exists()).toBe(
         true,
@@ -1058,7 +965,7 @@ describe("PiProviderConfigurer", () => {
       await mkdir(`${testPiHome}/skills/my-personal-agent`, { recursive: true });
       await Bun.write(`${testPiHome}/skills/my-personal-agent/SKILL.md`, "# mine\n");
 
-      await configurer.install({ shakaHome: testShakaHome, permissionMode: "apply" });
+      await configurer.install({ shakaHome: testShakaHome });
 
       expect(await Bun.file(`${testPiHome}/skills/shaka-agent-Architect/SKILL.md`).exists()).toBe(
         false,
@@ -1076,14 +983,14 @@ describe("PiProviderConfigurer", () => {
         "---\nname: Architect\n---\nBody.\n",
       );
       const configurer = createConfigurer();
-      await configurer.install({ shakaHome: testShakaHome, permissionMode: "apply" });
+      await configurer.install({ shakaHome: testShakaHome });
       expect(await Bun.file(`${testPiHome}/skills/shaka-agent-Architect/SKILL.md`).exists()).toBe(
         true,
       );
 
       await rm(`${testShakaHome}/system/agents`, { recursive: true, force: true });
 
-      await configurer.install({ shakaHome: testShakaHome, permissionMode: "apply" });
+      await configurer.install({ shakaHome: testShakaHome });
 
       expect(await Bun.file(`${testPiHome}/skills/shaka-agent-Architect/SKILL.md`).exists()).toBe(
         false,
@@ -1101,7 +1008,7 @@ describe("PiProviderConfigurer", () => {
       await Bun.write(`${testPiHome}/skills/shaka-orphan-realdir/SKILL.md`, "# precious\n");
 
       const configurer = createConfigurer();
-      await configurer.install({ shakaHome: testShakaHome, permissionMode: "apply" });
+      await configurer.install({ shakaHome: testShakaHome });
 
       // Real directory is preserved — not in the expected set, but also
       // not a symlink, so prune leaves it alone.
@@ -1122,10 +1029,7 @@ describe("PiProviderConfigurer", () => {
       await Bun.write(`${testShakaHome}/skills/shared-name/SKILL.md`, "# user\n");
 
       const configurer = createConfigurer();
-      const result = await configurer.install({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const result = await configurer.install({ shakaHome: testShakaHome });
 
       expect(result.ok).toBe(false);
       if (!result.ok) {
@@ -1150,7 +1054,7 @@ describe("PiProviderConfigurer", () => {
       await Bun.write(`${testShakaHome}/skills/my-custom-skill/SKILL.md`, "# mine\n");
 
       const configurer = createConfigurer();
-      await configurer.install({ shakaHome: testShakaHome, permissionMode: "apply" });
+      await configurer.install({ shakaHome: testShakaHome });
       // Sanity: both shaka-* links exist.
       expect((await lstat(`${testPiHome}/skills/shaka-be-creative`)).isSymbolicLink()).toBe(true);
       expect((await lstat(`${testPiHome}/skills/shaka-my-custom-skill`)).isSymbolicLink()).toBe(
@@ -1165,7 +1069,7 @@ describe("PiProviderConfigurer", () => {
       await mkdir(`${testPiHome}/skills/my-personal-skill`, { recursive: true });
       await Bun.write(`${testPiHome}/skills/my-personal-skill/SKILL.md`, "# user\n");
 
-      await configurer.install({ shakaHome: testShakaHome, permissionMode: "apply" });
+      await configurer.install({ shakaHome: testShakaHome });
 
       // Both shaka-* links pruned. lstat distinguishes "link gone" from
       // "link exists pointing at a deleted source" (Bun.file().exists()
@@ -1183,7 +1087,7 @@ describe("PiProviderConfigurer", () => {
       );
 
       const configurer = createConfigurer();
-      await configurer.install({ shakaHome: testShakaHome, permissionMode: "apply" });
+      await configurer.install({ shakaHome: testShakaHome });
 
       // Manually delete one of the installed agent-skill directories to
       // simulate post-install drift (manual rm, partial uninstall, etc.).
@@ -1192,10 +1096,7 @@ describe("PiProviderConfigurer", () => {
         force: true,
       });
 
-      const status = await configurer.checkInstallation({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const status = await configurer.checkInstallation({ shakaHome: testShakaHome });
 
       expect(status.agents.ok).toBe(false);
       expect(status.agents.issue).toContain("Architect");
@@ -1208,13 +1109,10 @@ describe("PiProviderConfigurer", () => {
       );
 
       const configurer = createConfigurer();
-      await configurer.install({ shakaHome: testShakaHome, permissionMode: "apply" });
+      await configurer.install({ shakaHome: testShakaHome });
       await rm(`${testShakaHome}/system/agents/Architect.md`);
 
-      const status = await configurer.checkInstallation({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const status = await configurer.checkInstallation({ shakaHome: testShakaHome });
 
       expect(status.agents.ok).toBe(false);
       expect(status.agents.issue).toContain("stale Shaka-managed agent skill");
@@ -1226,12 +1124,9 @@ describe("PiProviderConfigurer", () => {
       await Bun.write(`${testShakaHome}/system/skills/be-creative/SKILL.md`, "# be-creative\n");
 
       const configurer = createConfigurer();
-      await configurer.install({ shakaHome: testShakaHome, permissionMode: "apply" });
+      await configurer.install({ shakaHome: testShakaHome });
 
-      const status = await configurer.checkInstallation({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const status = await configurer.checkInstallation({ shakaHome: testShakaHome });
 
       expect(status.skills.ok).toBe(true);
     });
@@ -1245,7 +1140,7 @@ describe("PiProviderConfigurer", () => {
       await mkdir(`${testShakaHome}/decoy-target`, { recursive: true });
 
       const configurer = createConfigurer();
-      await configurer.install({ shakaHome: testShakaHome, permissionMode: "apply" });
+      await configurer.install({ shakaHome: testShakaHome });
 
       // Repoint the installed symlink at a decoy.
       const { unlink, symlink } = await import("node:fs/promises");
@@ -1256,10 +1151,7 @@ describe("PiProviderConfigurer", () => {
         "junction",
       );
 
-      const status = await configurer.checkInstallation({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const status = await configurer.checkInstallation({ shakaHome: testShakaHome });
 
       expect(status.skills.ok).toBe(false);
       expect(status.skills.issue).toContain("be-creative");
@@ -1270,12 +1162,9 @@ describe("PiProviderConfigurer", () => {
       await Bun.write(`${testShakaHome}/skills/my-custom-skill/SKILL.md`, "# my-custom-skill\n");
 
       const configurer = createConfigurer();
-      await configurer.install({ shakaHome: testShakaHome, permissionMode: "apply" });
+      await configurer.install({ shakaHome: testShakaHome });
 
-      const status = await configurer.checkInstallation({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const status = await configurer.checkInstallation({ shakaHome: testShakaHome });
 
       expect(status.installedSkills.ok).toBe(true);
     });
@@ -1285,13 +1174,10 @@ describe("PiProviderConfigurer", () => {
       await Bun.write(`${testShakaHome}/system/skills/be-creative/SKILL.md`, "# be-creative\n");
 
       const configurer = createConfigurer();
-      await configurer.install({ shakaHome: testShakaHome, permissionMode: "apply" });
+      await configurer.install({ shakaHome: testShakaHome });
       await rm(`${testShakaHome}/system/skills/be-creative`, { recursive: true });
 
-      const status = await configurer.checkInstallation({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const status = await configurer.checkInstallation({ shakaHome: testShakaHome });
 
       expect(status.skills.ok).toBe(false);
       expect(status.skills.issue).toContain("stale Shaka-managed skill");
@@ -1303,12 +1189,9 @@ describe("PiProviderConfigurer", () => {
       await Bun.write(`${testShakaHome}/skills/my-custom-skill/SKILL.md`, "# my-custom-skill\n");
 
       const configurer = createConfigurer();
-      await configurer.install({ shakaHome: testShakaHome, permissionMode: "apply" });
+      await configurer.install({ shakaHome: testShakaHome });
 
-      const status = await configurer.checkInstallation({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const status = await configurer.checkInstallation({ shakaHome: testShakaHome });
 
       expect(status.skills.ok).toBe(true);
       expect(status.installedSkills.ok).toBe(true);
@@ -1316,12 +1199,9 @@ describe("PiProviderConfigurer", () => {
 
     test("commands report ok after a fresh install with no broken artifacts", async () => {
       const configurer = createConfigurer();
-      await configurer.install({ shakaHome: testShakaHome, permissionMode: "apply" });
+      await configurer.install({ shakaHome: testShakaHome });
 
-      const status = await configurer.checkInstallation({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const status = await configurer.checkInstallation({ shakaHome: testShakaHome });
 
       // Pi commands are written by `installCommands` (a separate
       // orchestration step). `install()` alone produces no command files,
@@ -1336,7 +1216,7 @@ describe("PiProviderConfigurer", () => {
         "---\ndescription: Commit\n---\nCommit body",
       );
       const configurer = createConfigurer();
-      await configurer.install({ shakaHome: testShakaHome, permissionMode: "apply" });
+      await configurer.install({ shakaHome: testShakaHome });
       await configurer.installCommands({
         commands: [
           {
@@ -1350,10 +1230,7 @@ describe("PiProviderConfigurer", () => {
       });
       await rm(`${testPiHome}/prompts/shaka-commit.md`, { force: true });
 
-      const status = await configurer.checkInstallation({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const status = await configurer.checkInstallation({ shakaHome: testShakaHome });
 
       expect(status.commands.ok).toBe(false);
       expect(status.commands.issue).toContain("run shaka reload");
@@ -1361,17 +1238,14 @@ describe("PiProviderConfigurer", () => {
 
     test("commands report not ok when a stale Pi prompt remains", async () => {
       const configurer = createConfigurer();
-      await configurer.install({ shakaHome: testShakaHome, permissionMode: "apply" });
+      await configurer.install({ shakaHome: testShakaHome });
       await mkdir(`${testPiHome}/prompts`, { recursive: true });
       await Bun.write(
         `${testPiHome}/prompts/shaka-stale.md`,
         "---\ndescription: stale\n---\nStale body",
       );
 
-      const status = await configurer.checkInstallation({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const status = await configurer.checkInstallation({ shakaHome: testShakaHome });
 
       expect(status.commands.ok).toBe(false);
       expect(status.commands.issue).toContain("stale");
@@ -1379,12 +1253,9 @@ describe("PiProviderConfigurer", () => {
 
     test("no field reports the legacy 'not implemented yet' placeholder", async () => {
       const configurer = createConfigurer();
-      await configurer.install({ shakaHome: testShakaHome, permissionMode: "apply" });
+      await configurer.install({ shakaHome: testShakaHome });
 
-      const status = await configurer.checkInstallation({
-        shakaHome: testShakaHome,
-        permissionMode: "apply",
-      });
+      const status = await configurer.checkInstallation({ shakaHome: testShakaHome });
 
       // Regression guard: the v0.11 doctor reported every Pi field as
       // "Pi provider install not implemented yet" even though install

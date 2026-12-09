@@ -367,7 +367,7 @@ if (import.meta.main) {
 
     async function installClaudeRules(): Promise<void> {
       const configurer = new ClaudeProviderConfigurer({ claudeHome: join(userHome(), ".claude") });
-      const installed = await configurer.install({ shakaHome, permissionMode: "skip" });
+      const installed = await configurer.install({ shakaHome });
       expect(installed.ok).toBe(true);
     }
 

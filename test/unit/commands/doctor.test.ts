@@ -189,6 +189,24 @@ describe("logProviderStatus — standing instructions", () => {
   });
 });
 
+describe("logProviderStatus — permission rules", () => {
+  test("reports out-of-date permission rules as an issue", async () => {
+    const status = { ...OK_STATUS, permissions: { ok: false, issue: "run `shaka reload`" } };
+
+    const hasIssues = await logProviderStatus(createProvider(), true, status, true);
+
+    expect(hasIssues).toBe(true);
+    expect(captured.join("\n")).toMatch(/Permissions:.*run `shaka reload`/);
+  });
+
+  test("prints no permissions line for a provider Shaka writes no rules for", async () => {
+    const hasIssues = await logProviderStatus(createProvider(), true, OK_STATUS, true);
+
+    expect(hasIssues).toBe(false);
+    expect(captured.join("\n")).not.toContain("Permissions:");
+  });
+});
+
 describe("logNewlyEnabledHealth", () => {
   test("checks the health of a provider that --fix enabled, which the first pass skipped", async () => {
     const provider = createProvider({
@@ -229,6 +247,14 @@ describe("findConfigMismatches", () => {
   test("an out-of-date instructions file does not make an enabled provider look uninstalled", () => {
     const provider = createProvider({ name: "claude" });
     const status = { ...OK_STATUS, instructions: { ok: false, issue: "out of date" } };
+    const config = { providers: { claude: { enabled: true } } } as unknown as ShakaConfig;
+
+    expect(findConfigMismatches(config, [{ provider, cliInstalled: true, status }])).toEqual([]);
+  });
+
+  test("out-of-date permission rules do not make an enabled provider look uninstalled", () => {
+    const provider = createProvider({ name: "claude" });
+    const status = { ...OK_STATUS, permissions: { ok: false, issue: "out of date" } };
     const config = { providers: { claude: { enabled: true } } } as unknown as ShakaConfig;
 
     expect(findConfigMismatches(config, [{ provider, cliInstalled: true, status }])).toEqual([]);

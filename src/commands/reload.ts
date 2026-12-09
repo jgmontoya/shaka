@@ -9,12 +9,7 @@
  */
 
 import { Command } from "commander";
-import {
-  ensureConfigComplete,
-  isPermissionsManaged,
-  loadConfig,
-  resolveShakaHome,
-} from "../domain/config";
+import { ensureConfigComplete, loadConfig, resolveShakaHome } from "../domain/config";
 import { installCommandsForProviders } from "../providers/command-orchestrator";
 import { warnAboutProviderHealth } from "../providers/health";
 import { createProvider, getEnabledProviderNames } from "../providers/registry";
@@ -39,13 +34,11 @@ async function reloadProviders(shakaHome: string): Promise<void> {
 
   console.log("Reloading configuration...\n");
 
-  const permissionMode = isPermissionsManaged(config) ? undefined : "skip";
-
   const installedProviders: ProviderConfigurer[] = [];
   const failedProviders: string[] = [];
   for (const providerName of providerNames) {
     const provider = createProvider(providerName);
-    const result = await provider.install({ shakaHome, permissionMode });
+    const result = await provider.install({ shakaHome });
     if (!result.ok) {
       console.error(`  ✗ Failed to reload ${provider.label}: ${result.error.message}`);
       failedProviders.push(providerName);

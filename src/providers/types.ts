@@ -120,12 +120,8 @@ export interface CommandInstallConfig {
   manifest: CommandManifest;
 }
 
-export type PermissionMode = "apply" | "merge" | "skip";
-
 export interface InstallConfig {
   shakaHome: string;
-  /** How to handle permissions. Default: merge (union-dedupe for Claude, apply-if-missing for opencode). */
-  permissionMode?: PermissionMode;
 }
 
 /**
@@ -147,4 +143,6 @@ export interface InstallationStatus {
   installedSkills: ComponentStatus;
   /** Only for providers with an always-loaded instructions file. */
   instructions?: ComponentStatus;
+  /** Only for providers Shaka writes permission rules for, while it manages permissions. */
+  permissions?: ComponentStatus;
 }
