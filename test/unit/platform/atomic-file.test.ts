@@ -88,4 +88,20 @@ describe("replaceFileAtomically", () => {
       expect((await lstat(first)).isSymbolicLink()).toBe(true);
     },
   );
+
+  test.skipIf(process.platform === "win32")(
+    "puts a regular file in place of a link when told not to follow it",
+    async () => {
+      const target = join(dir, "elsewhere.json");
+      const link = join(dir, "settings.json");
+      await Bun.write(target, "first");
+      await symlink(target, link);
+
+      await replaceFileAtomically(link, "second", { followLink: false });
+
+      expect((await lstat(link)).isFile()).toBe(true);
+      expect(await Bun.file(link).text()).toBe("second");
+      expect(await Bun.file(target).text()).toBe("first");
+    },
+  );
 });

@@ -40,12 +40,17 @@ async function permissionsOf(path: string): Promise<number | undefined> {
 
 /**
  * Replace a file's content in one step, so no reader ever sees half of it.
- * A link is followed, and the file it leads to is the one replaced. The new
+ * A link is followed, and the file it leads to is the one replaced, unless
+ * `followLink` is false: then a regular file takes the link's place. The new
  * file keeps the old one's permissions; a file that did not exist gets the
  * default ones.
  */
-export async function replaceFileAtomically(path: string, content: string): Promise<void> {
-  const target = await resolveTarget(path);
+export async function replaceFileAtomically(
+  path: string,
+  content: string,
+  { followLink = true }: { followLink?: boolean } = {},
+): Promise<void> {
+  const target = followLink ? await resolveTarget(path) : path;
   const permissions = await permissionsOf(target);
   const tempPath = join(dirname(target), `.${basename(target)}.tmp.${process.pid}.${randomUUID()}`);
   try {

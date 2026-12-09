@@ -11,6 +11,7 @@ import type {
   CodexListedHook,
 } from "../../../../src/providers/codex/app-server";
 import { CodexProviderConfigurer, findCodexHome } from "../../../../src/providers/codex/configurer";
+import { CODEX_RULES } from "../../../../src/providers/codex/rules";
 
 describe("CodexProviderConfigurer", () => {
   // Per-test temp roots — never share a fixed path under $HOME because
@@ -989,6 +990,73 @@ if (import.meta.main) {
       expect(stat.isSymbolicLink()).toBe(true);
       const target = await readlink(linkPath);
       expect(resolve(target)).toBe(resolve(skillDir));
+    });
+  });
+
+  describe("permission rules", () => {
+    const rulesFile = () => join(testCodexHome, "rules", "shaka.rules");
+
+    function userManagesPermissions(): Promise<number> {
+      return Bun.write(
+        join(testShakaHome, "config.json"),
+        JSON.stringify({
+          version: "0.1.0",
+          reasoning: { enabled: true },
+          permissions: { managed: false },
+          providers: { claude: { enabled: false }, opencode: { enabled: false } },
+          assistant: { name: "Shaka" },
+          principal: { name: "User" },
+        }),
+      );
+    }
+
+    test("install writes Shaka's rules file, and it is then current", async () => {
+      const configurer = makeConfigurer();
+
+      const result = await configurer.install({ shakaHome: testShakaHome });
+
+      expect(result.ok).toBe(true);
+      expect(await Bun.file(rulesFile()).text()).toBe(CODEX_RULES);
+      const status = await configurer.checkInstallation({ shakaHome: testShakaHome });
+      expect(status.permissions).toEqual({ ok: true });
+    });
+
+    test("install finishes without the rules when this Codex will not load them", async () => {
+      const configurer = makeConfigurer({
+        runCommand: async (args) =>
+          args.includes("execpolicy")
+            ? { exitCode: 1, stderr: "Error: failed to parse policy" }
+            : { exitCode: 0, stderr: "" },
+      });
+
+      const result = await configurer.install({ shakaHome: testShakaHome });
+
+      expect(result.ok).toBe(true);
+      expect(await Bun.file(rulesFile()).exists()).toBe(false);
+      expect(await Bun.file(join(testCodexHome, "hooks.json")).exists()).toBe(true);
+      const status = await configurer.checkInstallation({ shakaHome: testShakaHome });
+      expect(status.permissions?.ok).toBe(false);
+    });
+
+    test("install writes no rules, and reports none, when the user manages permissions", async () => {
+      await userManagesPermissions();
+      const configurer = makeConfigurer();
+
+      await configurer.install({ shakaHome: testShakaHome });
+
+      expect(await Bun.file(rulesFile()).exists()).toBe(false);
+      const status = await configurer.checkInstallation({ shakaHome: testShakaHome });
+      expect(status.permissions).toBeUndefined();
+    });
+
+    test("uninstall removes the rules file", async () => {
+      const configurer = makeConfigurer();
+      await configurer.install({ shakaHome: testShakaHome });
+
+      const result = await configurer.uninstall({ shakaHome: testShakaHome });
+
+      expect(result.ok).toBe(true);
+      expect(await Bun.file(rulesFile()).exists()).toBe(false);
     });
   });
 

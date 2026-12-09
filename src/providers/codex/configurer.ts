@@ -14,6 +14,7 @@ import { mkdir, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isPermissionsManaged, loadConfig } from "../../domain/config";
 import { type Result, err, ok } from "../../domain/result";
 import { replaceFileAtomically } from "../../platform/atomic-file";
 import {
@@ -41,6 +42,7 @@ import {
   unregisterCodexMcpServer,
 } from "./cli";
 import { checkCodexCommands, installCodexCommands, uninstallCodexCommands } from "./commands";
+import { checkCodexRules, installCodexRules, uninstallCodexRules } from "./rules";
 import {
   CODEX_CAPTURE_RUNTIME,
   renderCodexDebounce,
@@ -206,6 +208,13 @@ function countMovedForeignHandlers(
   ).length;
 }
 
+function warnAboutRejectedRules(installed: Result<void, Error>): void {
+  if (installed.ok) return;
+  console.error(
+    `  ⚠ Codex permissions: Shaka's rules file was left out because this Codex would not load it: ${installed.error.message}`,
+  );
+}
+
 function warnAboutMovedForeignHandlers(moved: number, hooksPath: string): void {
   if (moved === 0) return;
   console.error(
@@ -325,6 +334,11 @@ export class CodexProviderConfigurer implements ProviderConfigurer {
       // Installed third-party skills: per-skill symlinks
       await installPerSkillSymlinks(join(config.shakaHome, "skills"), this.skillsDir);
 
+      // 9. Install the rules Codex asks about, unless the user manages permissions
+      if (isPermissionsManaged(await loadConfig(config.shakaHome))) {
+        warnAboutRejectedRules(await installCodexRules(this.codexHome, this.runCommand));
+      }
+
       return ok(undefined);
     } catch (e) {
       return err(e instanceof Error ? e : new Error(String(e)));
@@ -366,6 +380,8 @@ export class CodexProviderConfigurer implements ProviderConfigurer {
         await unlink(captureRuntimePath);
       }
 
+      await uninstallCodexRules(this.codexHome);
+
       // Remove agent symlinks
       await uninstallAssetSymlink(
         join(config.shakaHome, "system", "agents"),
@@ -405,8 +421,11 @@ export class CodexProviderConfigurer implements ProviderConfigurer {
       "installed skills",
     );
     const commands = await checkCodexCommands(config, this.skillsDir);
+    const permissions = isPermissionsManaged(await loadConfig(config.shakaHome))
+      ? await checkCodexRules(this.codexHome)
+      : undefined;
 
-    return { hooks, agents, skills, installedSkills, commands };
+    return { hooks, agents, skills, installedSkills, commands, permissions };
   }
 
   /**
