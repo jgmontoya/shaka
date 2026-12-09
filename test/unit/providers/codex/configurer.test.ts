@@ -798,56 +798,122 @@ if (import.meta.main) {
       expect(entry.matcher).toBeUndefined();
     });
 
-    test("wrapper converts unsupported PreToolUse confirmation into a Codex denial", async () => {
-      const configurer = makeConfigurer();
-      await configurer.install({ shakaHome: testShakaHome });
+    describe("wrapper on a PreToolUse hook", () => {
+      async function runWrapper(hookSource: string) {
+        await makeConfigurer().install({ shakaHome: testShakaHome });
+        const hookPath = join(requireTestRoot(), "tool-before-hook.ts");
+        await Bun.write(hookPath, hookSource);
 
-      const hookPath = join(requireTestRoot(), "confirmation-hook.ts");
-      await Bun.write(
-        hookPath,
-        `console.log(JSON.stringify({ decision: "ask", message: "Force push can lose commits" }));\n`,
+        const wrapperPath = join(testCodexHome, "shaka-hook-wrapper.ts");
+        const proc = Bun.spawn([process.execPath, wrapperPath, "PreToolUse", hookPath], {
+          stdin: Buffer.from(
+            JSON.stringify({
+              session_id: "test-session",
+              transcript_path: "/tmp/transcript.jsonl",
+              tool_name: "Bash",
+              tool_input: { command: "deploy production" },
+            }),
+          ),
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        const [stdout, stderr, exitCode] = await Promise.all([
+          new Response(proc.stdout).text(),
+          new Response(proc.stderr).text(),
+          proc.exited,
+        ]);
+        return { stdout, stderr, exitCode };
+      }
+
+      function printing(answer: object): string {
+        return `console.log(${JSON.stringify(JSON.stringify(answer))});`;
+      }
+
+      function decision(permissionDecision: string, permissionDecisionReason?: string) {
+        return {
+          hookSpecificOutput: {
+            hookEventName: "PreToolUse",
+            permissionDecision,
+            permissionDecisionReason,
+          },
+        };
+      }
+
+      test("turns the hook's ask into a denial, because a Codex hook cannot ask", async () => {
+        const { stdout, stderr, exitCode } = await runWrapper(
+          printing(decision("ask", "confirm the deploy")),
+        );
+
+        expect(exitCode).toBe(0);
+        expect(stderr).toBe("");
+        expect(JSON.parse(stdout)).toEqual(
+          decision(
+            "deny",
+            "A hook asked to confirm this operation, and a Codex hook cannot ask. The user can run it after review.\n\nconfirm the deploy",
+          ),
+        );
+      });
+
+      // Codex reads only stderr when a hook exits 2, and runs the tool when
+      // stderr is empty (codex-rs/hooks/src/events/pre_tool_use.rs, 0.174.0).
+      test.each([
+        [
+          "exits 2",
+          `console.error("production is frozen"); process.exit(2);`,
+          "production is frozen",
+        ],
+        [
+          "exits 2 with nothing on stderr",
+          "process.exit(2);",
+          "A Shaka hook blocked this tool call.",
+        ],
+        [
+          "exits 2 and answers deny",
+          `${printing(decision("deny", "production is frozen"))} console.error("detail"); process.exit(2);`,
+          "production is frozen",
+        ],
+        [
+          "exits 2 and answers ask",
+          `${printing(decision("ask", "no deploys on a Friday"))} console.error("production is frozen"); process.exit(2);`,
+          "production is frozen",
+        ],
+        [
+          "answers deny without a reason",
+          printing(decision("deny")),
+          "A Shaka hook refused this tool call.",
+        ],
+      ])(
+        "gives Codex Claude Code's reason as a denial when the hook %s",
+        async (_case, hookSource, reason) => {
+          const { stdout, exitCode } = await runWrapper(hookSource);
+
+          expect(exitCode).toBe(0);
+          expect(JSON.parse(stdout)).toEqual(decision("deny", reason));
+        },
       );
 
-      const wrapperPath = join(testCodexHome, "shaka-hook-wrapper.ts");
-      const proc = Bun.spawn([process.execPath, wrapperPath, "PreToolUse", hookPath], {
-        stdin: Buffer.from(
-          JSON.stringify({
-            session_id: "test-session",
-            transcript_path: "/tmp/transcript.jsonl",
-            tool_name: "Bash",
-            tool_input: { command: "git push --force" },
-          }),
-        ),
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      const [stdout, stderr, exitCode] = await Promise.all([
-        new Response(proc.stdout).text(),
-        new Response(proc.stderr).text(),
-        proc.exited,
-      ]);
+      test("passes any other answer through with its exit code", async () => {
+        const answer = {
+          hookSpecificOutput: {
+            hookEventName: "PreToolUse",
+            permissionDecision: "allow",
+            updatedInput: { command: "deploy staging" },
+          },
+        };
 
-      expect(exitCode).toBe(0);
-      expect(stderr).toBe("");
-      expect(JSON.parse(stdout)).toEqual({
-        hookSpecificOutput: {
-          hookEventName: "PreToolUse",
-          permissionDecision: "deny",
-          permissionDecisionReason:
-            "Shaka requires confirmation for this operation, but Codex PreToolUse cannot request it. Run the operation manually after review.\n\nForce push can lose commits",
-        },
+        const { stdout, exitCode } = await runWrapper(printing(answer));
+
+        expect(exitCode).toBe(0);
+        expect(JSON.parse(stdout)).toEqual(answer);
       });
     });
 
-    test("wrapper script passes through supported tool-hook output and exit code 2", async () => {
+    test("wrapper script passes the other events' output and exit code 2 through", async () => {
       const configurer = makeConfigurer();
       await configurer.install({ shakaHome: testShakaHome });
 
       const content = await Bun.file(join(testCodexHome, "shaka-hook-wrapper.ts")).text();
-      // Verify event branching for PreToolUse/PostToolUse passthrough
-      expect(content).toContain('eventName === "PreToolUse"');
       expect(content).toContain('eventName === "PostToolUse"');
-      // Verify exit code 2 passthrough
       expect(content).toContain("exitCode === 2");
       expect(content).toContain("process.exit(2)");
       // Verify SessionStart/UserPromptSubmit wrapping

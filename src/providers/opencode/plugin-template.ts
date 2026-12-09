@@ -64,11 +64,35 @@ interface ClaudeHookInput {
 
 interface ClaudeHookOutput {
   continue?: boolean;
-  decision?: "ask";
-  message?: string;
   hookSpecificOutput?: {
     additionalContext?: string;
+    permissionDecision?: string;
+    permissionDecisionReason?: string;
   };
+}
+
+interface HookRun {
+  exitCode: number;
+  output: ClaudeHookOutput | null;
+  rawOutput: string;
+  stderr: string;
+}
+
+/**
+ * Why a tool.before hook refused the tool, or null when it let the tool run.
+ * A hook refuses by exiting 2, or by answering "deny" or "ask" the way a
+ * Claude Code PreToolUse hook does, and the reason comes in Claude Code's
+ * order: a printed "deny", then stderr on exit 2, then a printed "ask". A
+ * plugin cannot ask the user, so an ask refuses too.
+ */
+function refusalReason({ exitCode, output, stderr }: HookRun): string | null {
+  const decision = output?.hookSpecificOutput?.permissionDecision;
+  const printedReason =
+    output?.hookSpecificOutput?.permissionDecisionReason || "A Shaka hook refused this tool call.";
+  if (decision === "deny") return printedReason;
+  if (exitCode === 2) return stderr.trim() || "A Shaka hook blocked this tool call.";
+  if (decision === "ask") return printedReason;
+  return null;
 }
 
 interface ToolHookConfig {
@@ -234,7 +258,7 @@ async function runBoundedProcess(
   }
 }
 
-async function runHookRaw(hookPath: string, input: unknown = {}): Promise<{ exitCode: number; output: ClaudeHookOutput | null; rawOutput: string }> {
+async function runHookRaw(hookPath: string, input: unknown = {}): Promise<HookRun> {
   try {
     const result = await runBoundedProcess(["bun", hookPath], {
       stdin: new Blob([JSON.stringify(input)]),
@@ -250,6 +274,7 @@ async function runHookRaw(hookPath: string, input: unknown = {}): Promise<{ exit
         exitCode: 1,
         output: null,
         rawOutput: \`Hook timed out after \${HOOK_TIMEOUT_MS}ms\`,
+        stderr: result.stderr,
       };
     }
 
@@ -261,10 +286,10 @@ async function runHookRaw(hookPath: string, input: unknown = {}): Promise<{ exit
       // Not JSON — plain text output, available via rawOutput
     }
 
-    return { exitCode: result.exitCode, output, rawOutput: result.stdout.trim() };
+    return { exitCode: result.exitCode, output, rawOutput: result.stdout.trim(), stderr: result.stderr };
   } catch (error) {
     console.error(\`[shaka] Error running hook \${hookPath}:\`, error);
-    return { exitCode: 1, output: null, rawOutput: "" };
+    return { exitCode: 1, output: null, rawOutput: "", stderr: "" };
   }
 }
 
@@ -483,22 +508,10 @@ ${
         // Filter by matcher (using normalized Claude Code tool name)
         if (!shouldRunForTool(hook, claudeToolName)) continue;
 
-        const { exitCode, output: hookOutput } = await runHookRaw(hook.path, claudeInput);
-
-        // Handle Claude Code output format → opencode format
-        // exit(2) = hard block — throw to abort tool execution
-        if (exitCode === 2) {
-          throw new Error("[SHAKA SECURITY] Operation blocked by security policy");
-        }
-
-        // { decision: "ask" } = confirm (log warning, let opencode's permission system handle)
-        if (hookOutput?.decision === "ask") {
-          console.error(\`[SHAKA SECURITY] Warning: \${hookOutput.message || "Operation flagged for review"}\`);
-          // Don't abort - let opencode's native permission system prompt if configured
-        }
-
-        // { continue: true } = allow, keep going
-        // null/error = fail open, keep going
+        // Throwing is how a plugin stops a tool. A hook that crashed or
+        // timed out refuses nothing, so the tool runs.
+        const refusal = refusalReason(await runHookRaw(hook.path, claudeInput));
+        if (refusal !== null) throw new Error(refusal);
       }
     },
 `

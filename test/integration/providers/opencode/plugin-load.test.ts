@@ -55,6 +55,46 @@ interface RecordedSchema {
   description?: string;
 }
 
+type ToolExecuteBeforeHook = (
+  input: { tool: string; sessionID: string; callID: string },
+  output: { args: Record<string, unknown> },
+) => Promise<void>;
+
+/** Installs a tool.before hook for Bash whose body decides each call, and returns the plugin's handler. */
+async function loadBeforeHook(body: string[]): Promise<ToolExecuteBeforeHook> {
+  await Bun.write(
+    join(SHAKA_HOME, "system", "hooks", "pre-tool.ts"),
+    [
+      'import { pathToFileURL } from "node:url";',
+      'export const TRIGGER = ["tool.before"] as const;',
+      'export const MATCHER = ["Bash"] as const;',
+      'if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {',
+      ...body.map((line) => `  ${line}`),
+      "}",
+      "",
+    ].join("\n"),
+  );
+  const ShakaPlugin = await loadPlugin();
+  const hooks = await ShakaPlugin({ directory: ROOT });
+  return hooks["tool.execute.before"] as ToolExecuteBeforeHook;
+}
+
+function preToolDecision(permissionDecision: "ask" | "deny", reason: string): string {
+  const output = {
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision,
+      permissionDecisionReason: reason,
+    },
+  };
+  return `console.log(${JSON.stringify(JSON.stringify(output))});`;
+}
+
+const BASH_CALL = [
+  { tool: "bash", sessionID: "session-1", callID: "call-1" },
+  { args: { command: "deploy production" } },
+] as const;
+
 type ToolExecuteAfterHook = (
   input: { tool: string; sessionID: string; callID: string },
   output: { args: Record<string, unknown> },
@@ -393,6 +433,49 @@ describe.serial.skipIf(process.platform === "win32")(
       const elapsedMs = performance.now() - started;
       expect(elapsedMs).toBeLessThan(500);
       expect(result).toBe("Error: shaka tool memory-search timed out after 30ms");
+    });
+
+    test("a tool.before hook that exits 2 stops the tool with the hook's reason", async () => {
+      const beforeHook = await loadBeforeHook([
+        'console.error("no deploys on a Friday");',
+        "process.exit(2);",
+      ]);
+
+      await expect(beforeHook(...BASH_CALL)).rejects.toThrow("no deploys on a Friday");
+    });
+
+    test.each([
+      ["deny", "production is frozen"],
+      ["ask", "no deploys on a Friday"],
+    ] as const)(
+      "a tool.before hook that exits 2 and answers %s gives Claude Code's reason (experiment 111)",
+      async (decision, reason) => {
+        const beforeHook = await loadBeforeHook([
+          preToolDecision(decision, "production is frozen"),
+          'console.error("no deploys on a Friday");',
+          "process.exit(2);",
+        ]);
+
+        await expect(beforeHook(...BASH_CALL)).rejects.toThrow(reason);
+      },
+    );
+
+    test("a tool.before hook that denies stops the tool with the hook's reason", async () => {
+      const beforeHook = await loadBeforeHook([preToolDecision("deny", "production is frozen")]);
+
+      await expect(beforeHook(...BASH_CALL)).rejects.toThrow("production is frozen");
+    });
+
+    test("a tool.before hook that asks stops the tool, because a plugin cannot ask", async () => {
+      const beforeHook = await loadBeforeHook([preToolDecision("ask", "confirm the deploy")]);
+
+      await expect(beforeHook(...BASH_CALL)).rejects.toThrow("confirm the deploy");
+    });
+
+    test("a tool.before hook that decides nothing lets the tool run", async () => {
+      const beforeHook = await loadBeforeHook(["console.log(JSON.stringify({ continue: true }));"]);
+
+      await expect(beforeHook(...BASH_CALL)).resolves.toBeUndefined();
     });
 
     test("tool.execute.after only runs post-tool hooks whose matcher includes the tool", async () => {

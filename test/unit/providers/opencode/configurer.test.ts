@@ -274,39 +274,6 @@ export const MATCHER = ["Bash"] as const;
       expect(content).toContain("tool_input: claudeArgs");
     });
 
-    test("generates exit code handling for blocked operations", async () => {
-      await Bun.write(
-        `${testShakaHome}/system/hooks/security.ts`,
-        `export const TRIGGER = ["tool.before"] as const;
-export const MATCHER = ["Bash"] as const;
-`,
-      );
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
-
-      await configurer.install({ shakaHome: testShakaHome });
-
-      const content = await Bun.file(`${testProjectRoot}/plugins/shaka.ts`).text();
-      expect(content).toContain("exitCode === 2");
-      expect(content).toContain("throw new Error");
-      expect(content).toContain("[SHAKA SECURITY] Operation blocked");
-    });
-
-    test("generates warning handling for confirm decisions", async () => {
-      await Bun.write(
-        `${testShakaHome}/system/hooks/security.ts`,
-        `export const TRIGGER = ["tool.before"] as const;
-export const MATCHER = ["Bash"] as const;
-`,
-      );
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
-
-      await configurer.install({ shakaHome: testShakaHome });
-
-      const content = await Bun.file(`${testProjectRoot}/plugins/shaka.ts`).text();
-      expect(content).toContain('decision === "ask"');
-      expect(content).toContain("[SHAKA SECURITY] Warning");
-    });
-
     test("generates event handler for session.end hooks", async () => {
       await Bun.write(
         `${testShakaHome}/system/hooks/session-end.ts`,
