@@ -26,6 +26,7 @@ const CONTAINMENT = {
     assertContained({ args = [] }) {
       expect(flagValue(args, "--disable")).toBe("hooks");
       expect(args).toContain("--ephemeral");
+      expect(flagValue(args, "--sandbox")).toBe("read-only");
     },
     async fakeCli({ args = [] }) {
       await Bun.write(flagValue(args, "-o") ?? "", "OK");
