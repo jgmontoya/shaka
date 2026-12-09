@@ -149,18 +149,4 @@ describe("collectMeasurements", () => {
       expect(m.formatReminder.classificationPrompt.chars).toBe(0);
     });
   });
-
-  describe("security measurement", () => {
-    test("always reports zero injected chars", async () => {
-      await setupMinimalHome(testDir);
-      const secDir = join(testDir, "system", "security");
-      await mkdir(secDir, { recursive: true });
-      await Bun.write(join(secDir, "patterns.yaml"), "patterns:\n  - test: true\n");
-
-      const m = await collectMeasurements(testDir, cwd, now);
-
-      expect(m.security.chars).toBe(0);
-      expect(m.security.detail).toContain("NOT injected");
-    });
-  });
 });

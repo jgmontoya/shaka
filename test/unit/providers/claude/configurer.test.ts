@@ -336,7 +336,7 @@ console.log("logger");
 
       const settings = await Bun.file(`${testClaudeHome}/settings.json`).json();
 
-      // Bash matcher should have security hook
+      // Bash matcher should have the tool.before hook
       const bashEntry = settings.hooks.PreToolUse.find(
         (h: { matcher?: string }) => h.matcher === "Bash",
       );
@@ -1255,17 +1255,17 @@ console.log("multi");
 
     test("discovers hooks with matchers", async () => {
       await Bun.write(
-        `${testShakaHome}/system/hooks/security-validator.ts`,
+        `${testShakaHome}/system/hooks/tool-gate.ts`,
         `export const TRIGGER = ["tool.before"] as const;
 export const MATCHER = ["Bash", "Edit", "Write"] as const;
 console.log("security");
 `,
       );
       const hooks = await discoverHooks(`${testShakaHome}/system/hooks`);
-      const securityHooks = hooks.filter((h) => h.filename === "security-validator.ts");
-      expect(securityHooks).toHaveLength(1);
-      expect(securityHooks[0]?.event).toBe("tool.before");
-      expect(securityHooks[0]?.matchers).toEqual(["Bash", "Edit", "Write"]);
+      const gateHooks = hooks.filter((h) => h.filename === "tool-gate.ts");
+      expect(gateHooks).toHaveLength(1);
+      expect(gateHooks[0]?.event).toBe("tool.before");
+      expect(gateHooks[0]?.matchers).toEqual(["Bash", "Edit", "Write"]);
     });
   });
 

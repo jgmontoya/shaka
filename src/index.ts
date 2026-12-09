@@ -195,19 +195,6 @@ export {
   findNewerLocalTag,
 } from "./domain/version";
 
-export {
-  matchesPattern,
-  expandPath,
-  matchesPathPattern,
-  type Pattern,
-  type PatternsConfig,
-  type ValidationAction,
-  type ValidationResult,
-  validateBashCommand,
-  validatePath,
-  emptyPatternsConfig,
-} from "./security";
-
 export { expandTilde, normalizeCwd } from "./domain/paths";
 
 export type {

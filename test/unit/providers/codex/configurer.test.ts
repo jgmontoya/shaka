@@ -202,7 +202,7 @@ describe("CodexProviderConfigurer", () => {
 
     test("preserves non-Shaka hooks when reinstalling", async () => {
       await Bun.write(
-        join(testShakaHome, "system", "hooks", "security-validator.ts"),
+        join(testShakaHome, "system", "hooks", "tool-gate.ts"),
         `export const TRIGGER = ["tool.before"] as const;\nexport const MATCHER = ["Bash"] as const;\n`,
       );
       await Bun.write(
@@ -217,7 +217,7 @@ describe("CodexProviderConfigurer", () => {
                   { type: "command", command: "bun /opt/user-security-hook.ts" },
                   {
                     type: "command",
-                    command: "bun /old/shaka-hook-wrapper.ts PreToolUse /old/security-validator.ts",
+                    command: "bun /old/shaka-hook-wrapper.ts PreToolUse /old/tool-gate.ts",
                   },
                 ],
               },
@@ -345,7 +345,7 @@ describe("CodexProviderConfigurer", () => {
 
       test("matches Shaka entries by matcher, not by generation order", async () => {
         await Bun.write(
-          join(testShakaHome, "system", "hooks", "security-validator.ts"),
+          join(testShakaHome, "system", "hooks", "tool-gate.ts"),
           `export const TRIGGER = ["tool.before"] as const;\nexport const MATCHER = ["Bash", "Read"] as const;\n`,
         );
         const [bash, read] = (await installOnce()).hooks.PreToolUse ?? [];
@@ -720,7 +720,7 @@ if (import.meta.main) {
 
     test("hooks.json uses matchers for tool hooks", async () => {
       await Bun.write(
-        join(testShakaHome, "system", "hooks", "security-validator.ts"),
+        join(testShakaHome, "system", "hooks", "tool-gate.ts"),
         `export const TRIGGER = ["tool.before"] as const;\nexport const MATCHER = ["Bash"] as const;\nconsole.log("validate");\n`,
       );
 
@@ -735,7 +735,7 @@ if (import.meta.main) {
 
     test("maps file-write aliases to one canonical apply_patch matcher", async () => {
       await Bun.write(
-        join(testShakaHome, "system", "hooks", "security-validator.ts"),
+        join(testShakaHome, "system", "hooks", "tool-gate.ts"),
         `export const TRIGGER = ["tool.before"] as const;\nexport const MATCHER = ["Edit", "MultiEdit", "Write", "apply_patch"] as const;\n`,
       );
 
