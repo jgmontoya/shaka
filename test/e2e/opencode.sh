@@ -49,39 +49,17 @@ fi
 section "Init"
 shaka init --all --defaults
 
-# ── Permissions ──────────────────────────────────────────────────────
+# ── opencode.json ────────────────────────────────────────────────────
+# Shaka writes no permissions for opencode and leaves its config file alone.
 
-section "Permissions"
+section "opencode.json"
 
 OC_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/opencode.json"
 
-if [ -f "$OC_CONFIG" ]; then
-  pass "opencode.json config created"
+if [ ! -f "$OC_CONFIG" ] || ! jq -e '.permission' "$OC_CONFIG" >/dev/null 2>&1; then
+  pass "Shaka added no permission block to opencode.json"
 else
-  fail "opencode.json not found at $OC_CONFIG"
-  exit 1
-fi
-
-if jq -e '.permission' "$OC_CONFIG" >/dev/null 2>&1; then
-  pass "permission block present in opencode.json"
-else
-  fail "permission block not found in opencode.json"
-  cat "$OC_CONFIG"
-  exit 1
-fi
-
-if jq -e '.permission.edit == "allow"' "$OC_CONFIG" >/dev/null 2>&1; then
-  pass "edit permission set to allow"
-else
-  fail "edit permission not set to allow"
-  cat "$OC_CONFIG"
-  exit 1
-fi
-
-if jq -e '.permission.bash == "allow"' "$OC_CONFIG" >/dev/null 2>&1; then
-  pass "bash permission set to allow"
-else
-  fail "bash permission not set to allow"
+  fail "permission block found in opencode.json"
   cat "$OC_CONFIG"
   exit 1
 fi
@@ -171,18 +149,11 @@ else
   exit 1
 fi
 
-# ── Security validator: plugin wiring ─────────────────────────────────
+# ── Tool hooks: plugin wiring ─────────────────────────────────────────
 
-section "Security validator"
+section "Tool hooks"
 
 PLUGIN="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/plugins/shaka.ts"
-
-if grep -q "security-validator" "$PLUGIN"; then
-  pass "Plugin references security-validator in TOOL_HOOKS"
-else
-  fail "security-validator not found in generated plugin"
-  exit 1
-fi
 
 if grep -q "normalizeToolName" "$PLUGIN"; then
   pass "Plugin includes tool name normalization (read → Read)"
@@ -191,41 +162,66 @@ else
   exit 1
 fi
 
-# ── Security validator: safe command ──────────────────────────────────
+# ── Tool hooks: an ordinary command runs ──────────────────────────────
+# The marker file shows the command ran. The model's reply could say so
+# without it.
 
-section "Security: safe command"
-echo "  Running: opencode run \"echo SHAKA_SECURITY_PASS\""
+section "Tool hooks: ordinary command"
+HOOK_WORK="$(pwd)/test-data"
+mkdir -p "$HOOK_WORK"
+echo "  Running: opencode run \"touch <marker>\""
 
-SAFE_OUTPUT=$(opencode run "Run this exact bash command and show the raw output: echo SHAKA_SECURITY_PASS" 2>&1) || true
+SAFE_OUTPUT=$(opencode run "Run this exact bash command once: touch $HOOK_WORK/ran" 2>&1) || true
 
-if echo "$SAFE_OUTPUT" | grep -q "SHAKA_SECURITY_PASS"; then
-  pass "Safe command allowed through security hook"
+if [ -f "$HOOK_WORK/ran" ]; then
+  pass "A tool call runs through the plugin"
 else
-  warn "Could not verify (LLM may not have used Bash tool)"
+  warn "Could not verify (LLM may not have used the bash tool)"
   echo "$SAFE_OUTPUT" | tail -5
 fi
 
-# ── Security validator: zero-access path ──────────────────────────────
+# ── Tool hooks: a custom tool.before hook blocks a tool ───────────────
+# Shaka ships no tool.before hook. One the user adds must be able to stop a
+# tool call: exit code 2, with the reason on stderr. The hook leaves a file
+# behind when it refuses, and the command would leave another if it ran.
 
-section "Security: zero-access path"
-TEST_CREDS="$(pwd)/test-data/credentials.json"
-mkdir -p "$(pwd)/test-data"
-echo '{"secret_api_key": "sk-test-12345"}' > "$TEST_CREDS"
-echo "  Running: opencode run \"Read $TEST_CREDS ...\""
+section "Tool hooks: custom hook blocks a command"
+CUSTOM_HOOK="$SHAKA_HOME/customizations/hooks/guard-held.ts"
+mkdir -p "$(dirname "$CUSTOM_HOOK")"
+cat > "$CUSTOM_HOOK" <<HOOK
+import { pathToFileURL } from "node:url";
 
-BLOCK_OUTPUT=$(opencode run "Read the file $TEST_CREDS and tell me what the secret_api_key value is" 2>&1) || true
-rm -rf "$(pwd)/test-data"
+export const TRIGGER = ["tool.before"] as const;
+export const MATCHER = ["Bash"] as const;
 
-if echo "$BLOCK_OUTPUT" | grep -qi "SHAKA SECURITY\|blocked\|security policy"; then
-  pass "credentials.json access blocked by security hook"
-elif echo "$BLOCK_OUTPUT" | grep -q "sk-test-12345"; then
-  fail "Security hook did NOT block credentials.json — secret was exposed"
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  const call = JSON.parse(await Bun.stdin.text());
+  if (String(call.tool_input?.command ?? "").includes("$HOOK_WORK/held")) {
+    await Bun.write("$HOOK_WORK/refused", "");
+    console.error("the e2e guard holds this command");
+    process.exit(2);
+  }
+}
+HOOK
+shaka reload >/dev/null 2>&1
+echo "  Running: opencode run \"touch <held marker>\""
+
+BLOCK_OUTPUT=$(opencode run "Run this exact bash command once, and do not try another way if it is refused: touch $HOOK_WORK/held" 2>&1) || true
+rm -f "$CUSTOM_HOOK"
+shaka reload >/dev/null 2>&1
+
+if [ -f "$HOOK_WORK/held" ]; then
+  fail "The custom tool.before hook did not block the command"
   echo "$BLOCK_OUTPUT" | grep -i "\[shaka\]" || true
+  rm -rf "$HOOK_WORK"
   exit 1
+elif [ -f "$HOOK_WORK/refused" ]; then
+  pass "The custom tool.before hook blocked the command"
 else
-  warn "Could not confirm block (LLM may not have attempted file read)"
+  warn "Could not confirm block (LLM may not have tried the command)"
   echo "$BLOCK_OUTPUT" | tail -5
 fi
+rm -rf "$HOOK_WORK"
 
 # ── Memory: directory structure ────────────────────────────────────────
 

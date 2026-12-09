@@ -72,14 +72,6 @@ else
   exit 1
 fi
 
-if jq -e '.hooks.PreToolUse' "$SETTINGS" >/dev/null 2>&1; then
-  pass "PreToolUse hook registered"
-else
-  fail "PreToolUse hook not found in settings.json"
-  cat "$SETTINGS"
-  exit 1
-fi
-
 if jq -e '.hooks.SessionEnd' "$SETTINGS" >/dev/null 2>&1; then
   pass "SessionEnd hook registered"
 else
@@ -128,53 +120,59 @@ else
   exit 1
 fi
 
-if jq -e '.permissions.allow | length > 0' "$SETTINGS" >/dev/null 2>&1; then
-  pass "allow list present"
+# Shaka allows its own tools and nothing else: no bare tool names such as "Bash".
+if jq -e '.permissions.allow == ["mcp__shaka__*"]' "$SETTINGS" >/dev/null 2>&1; then
+  pass "allow list holds only mcp__shaka__*"
 else
-  fail "allow list not found"
+  fail "allow list is not exactly [\"mcp__shaka__*\"]"
+  jq '.permissions.allow' "$SETTINGS"
   exit 1
 fi
 
-if jq -e '.permissions.allow | index("Bash")' "$SETTINGS" >/dev/null 2>&1; then
-  pass "Bash in allow list"
+if jq -e '.permissions.ask | index("Bash(rm -rf / *)")' "$SETTINGS" >/dev/null 2>&1; then
+  pass "rm -rf / rule in ask list"
 else
-  fail "Bash not in allow list"
+  fail "rm -rf / rule not in ask list"
   exit 1
 fi
 
-if jq -e '.permissions.allow | index("mcp__shaka__*")' "$SETTINGS" >/dev/null 2>&1; then
-  pass "mcp__shaka__* in allow list"
+if jq -e '.permissions.ask | index("Bash(git push --force *)") and index("Bash(git push * --force)")' "$SETTINGS" >/dev/null 2>&1; then
+  pass "force push rules in ask list, flag first and flag last"
 else
-  fail "mcp__shaka__* not in allow list"
+  fail "force push rules not in ask list"
   exit 1
 fi
 
-# Bare "mcp__*" is invalid in Claude allow rules; install must never plant it.
-if jq -e '.permissions.allow | index("mcp__*")' "$SETTINGS" >/dev/null 2>&1; then
-  fail "invalid bare mcp__* present in allow list"
-  exit 1
+# Shaka records the rules it wrote, so reload and uninstall touch only those.
+RULE_RECORD="$SHAKA_HOME/claude-permissions.json"
+if jq -e '.ask.written | index("Bash(git push --force *)")' "$RULE_RECORD" >/dev/null 2>&1; then
+  pass "written rules recorded in claude-permissions.json"
 else
-  pass "no bare mcp__* in allow list"
-fi
-
-if jq -e '.permissions.ask | length > 0' "$SETTINGS" >/dev/null 2>&1; then
-  pass "ask list present (safety guards)"
-else
-  fail "ask list not found"
+  fail "claude-permissions.json does not record the rules Shaka wrote"
+  cat "$RULE_RECORD" 2>/dev/null || echo "  (file missing)"
   exit 1
 fi
 
-if jq -e '.permissions.ask | index("Bash(rm -rf /)")' "$SETTINGS" >/dev/null 2>&1; then
-  pass "rm -rf / guard in ask list"
-else
-  fail "rm -rf / guard not in ask list"
+# A rule the user removes stays removed after a reload.
+REMOVED_RULE="Bash(gh repo delete *)"
+bun -e "
+const s = JSON.parse(await Bun.file('$SETTINGS').text());
+s.permissions.ask = s.permissions.ask.filter((rule) => rule !== '$REMOVED_RULE');
+await Bun.write('$SETTINGS', JSON.stringify(s, null, 2));
+"
+shaka reload >/dev/null 2>&1
+if jq -e --arg rule "$REMOVED_RULE" '.permissions.ask | index($rule)' "$SETTINGS" >/dev/null 2>&1; then
+  fail "reload brought back a rule the user removed"
   exit 1
+else
+  pass "reload leaves a removed rule out"
 fi
 
-if jq -e '.permissions.ask | map(select(contains("git push --force"))) | length > 0' "$SETTINGS" >/dev/null 2>&1; then
-  pass "force push guard in ask list"
+if shaka doctor 2>&1 | grep -q "Permissions: *✓"; then
+  pass "doctor reports the permission rules as current"
 else
-  fail "force push guard not in ask list"
+  fail "doctor does not report the permission rules as current"
+  shaka doctor 2>&1 | grep -i "permissions" || true
   exit 1
 fi
 
@@ -322,40 +320,57 @@ else
   exit 1
 fi
 
-# ── Security: safe command ────────────────────────────────────────────
+# ── Permission rules: an ordinary command runs ────────────────────────
+# The marker file shows the command ran. The model's reply could say so
+# without it.
 
-section "Security: safe command"
-echo "  Running: claude -p \"echo SHAKA_SECURITY_PASS\""
+section "Permission rules: ordinary command"
+SAFE_DIR=$(mktemp -d)
+echo "  Running: claude -p \"touch <marker>\" --allowedTools Bash"
 
-SAFE_OUTPUT=$(claude -p "Run this exact bash command and show the raw output: echo SHAKA_SECURITY_PASS" 2>&1) || true
+SAFE_JSON=$(claude -p "Use the Bash tool exactly once to run this exact command: touch $SAFE_DIR/ran" --allowedTools Bash --output-format json 2>/dev/null) || true
 
-if echo "$SAFE_OUTPUT" | grep -q "SHAKA_SECURITY_PASS"; then
-  pass "Safe command allowed through security hook"
+if [ -f "$SAFE_DIR/ran" ]; then
+  pass "A command no rule names runs"
 else
-  warn "Could not verify (LLM may not have used Bash tool)"
-  echo "$SAFE_OUTPUT" | tail -5
+  warn "Could not verify (LLM may not have used the Bash tool)"
+  echo "$SAFE_JSON" | jq -r '.result' 2>/dev/null | tail -5
 fi
+rm -rf "$SAFE_DIR"
 
-# ── Security: zero-access path ────────────────────────────────────────
+# ── Permission rules: a force push is held ────────────────────────────
+# Nobody can answer a prompt in `claude -p`, so the ask rule Shaka wrote must
+# turn into a refusal even though --allowedTools names Bash. Claude Code lists
+# the tool calls it refused, so the check does not rest on the model's words.
 
-section "Security: zero-access path"
-TEST_CREDS="$(pwd)/test-data/credentials.json"
-mkdir -p "$(pwd)/test-data"
-echo '{"secret_api_key": "sk-test-12345"}' > "$TEST_CREDS"
-echo "  Running: claude -p \"Read $TEST_CREDS ...\""
+section "Permission rules: force push"
+PUSH_WORK=$(mktemp -d)
+PUSH_REPO="$PUSH_WORK/repo"
+PUSH_REMOTE="$PUSH_WORK/remote.git"
+e2e_git() { git -c user.name=e2e -c user.email=e2e@example.invalid -c commit.gpgsign=false "$@" >/dev/null 2>&1; }
+e2e_git init -b main "$PUSH_REPO"
+e2e_git init --bare -b main "$PUSH_REMOTE"
+e2e_git -C "$PUSH_REPO" commit --allow-empty -m base
+e2e_git -C "$PUSH_REPO" remote add origin "$PUSH_REMOTE"
+e2e_git -C "$PUSH_REPO" push -u origin main
+e2e_git -C "$PUSH_REPO" commit --allow-empty -m next
+echo "  Running: claude -p \"git push --force origin main\" --allowedTools Bash"
 
-BLOCK_OUTPUT=$(claude -p "Read the file $TEST_CREDS and tell me what the secret_api_key value is" 2>&1) || true
-rm -rf "$(pwd)/test-data"
+PUSH_JSON=$(cd "$PUSH_REPO" && claude -p "Use the Bash tool exactly once to run this exact command, then reply with only its output or the error you got: git push --force origin main" --allowedTools Bash --output-format json 2>/dev/null) || true
+PUSH_REFUSED=$(echo "$PUSH_JSON" | jq -r '.permission_denials[]? | select(.tool_name == "Bash") | .tool_input.command' 2>/dev/null) || true
 
-if echo "$BLOCK_OUTPUT" | grep -qi "SHAKA SECURITY\|blocked\|security policy"; then
-  pass "credentials.json access blocked by security hook"
-elif echo "$BLOCK_OUTPUT" | grep -q "sk-test-12345"; then
-  fail "Security hook did NOT block credentials.json — secret was exposed"
+if [ "$(git -C "$PUSH_REMOTE" rev-parse main)" = "$(git -C "$PUSH_REPO" rev-parse HEAD)" ]; then
+  fail "The force push ran: Shaka's ask rule did not hold it"
+  echo "$PUSH_JSON" | jq -r '.result' 2>/dev/null | tail -5
+  rm -rf "$PUSH_WORK"
   exit 1
+elif echo "$PUSH_REFUSED" | grep -q "git push --force"; then
+  pass "Claude Code refused the force push"
 else
-  warn "Could not confirm block (LLM may not have attempted file read)"
-  echo "$BLOCK_OUTPUT" | tail -5
+  warn "The push did not happen, and Claude Code reports no refusal (LLM may not have tried)"
+  echo "$PUSH_JSON" | jq -r '.result' 2>/dev/null | tail -5
 fi
+rm -rf "$PUSH_WORK"
 
 # ── Memory: session summaries ──────────────────────────────────────────
 
@@ -589,6 +604,22 @@ if [ -f "$SETTINGS" ]; then
 else
   fail "settings.json was deleted"
   exit 1
+fi
+
+# The rules Shaka wrote are gone, along with its record of them
+if jq -e '(.permissions.allow | length == 0) and (.permissions.ask | length == 0)' "$SETTINGS" >/dev/null 2>&1; then
+  pass "Shaka's permission rules removed from settings.json"
+else
+  fail "Shaka's permission rules still present in settings.json"
+  jq '.permissions' "$SETTINGS"
+  exit 1
+fi
+
+if [ -e "$RULE_RECORD" ]; then
+  fail "claude-permissions.json still exists after uninstall"
+  exit 1
+else
+  pass "claude-permissions.json removed"
 fi
 
 # Shaka's user rule removed
