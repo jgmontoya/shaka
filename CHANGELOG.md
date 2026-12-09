@@ -6,6 +6,37 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 
 ## [Unreleased]
 
+Shaka's security layer moves out of its own hook and into the permission systems Claude Code and Codex already have. Run `shaka reload` after upgrading.
+
+### Added
+
+- Permission rules for Claude Code and Codex. A reload adds a short list of `ask` rules to `~/.claude/settings.json` and writes `~/.codex/rules/shaka.rules`. The provider then asks before `rm -rf /` or `rm -rf ~`, a disk erase, `git push --force` (`--force-with-lease` runs), `gh repo delete` and `gh repo edit --visibility public`. Claude Code also asks before reading private keys and cloud credentials and before editing `~/.ssh/*` or its own `settings.json`. Where nobody can answer (`claude -p`, `codex exec` with a person as reviewer, Codex with approvals off) the command is refused. The README's Security section lists the rules and what gets past them.
+- Shaka records which Claude Code rules it wrote, in `claude-permissions.json` in its home. A reload touches only those rules. One you remove from `settings.json` stays removed after a one-line notice, a rule Shaka stops shipping is taken out, and `shaka uninstall` removes the rest. Versions up to 0.17 kept no record, so the first reload counts the `ask` rules they wrote as Shaka's, including one you wrote yourself with the same text: the reload updates them to the current list, and `shaka uninstall` removes them. The Codex rules file is checked by the installed Codex (`codex execpolicy check`) before it is placed, because Codex drops every rules file, yours included, when one fails to load.
+- `shaka doctor` shows a `Permissions` line for Claude Code and Codex: whether the rules are in place and current.
+
+### Changed
+
+- **Breaking for custom hooks.** A `tool.before` hook now means the same thing on every provider. Exit code 2, or `hookSpecificOutput.permissionDecision: "deny"`, blocks the tool on Claude Code, Codex, opencode and Pi. `"permissionDecision": "ask"` asks you on Claude Code and blocks on the other three, which cannot ask from a hook. The older `{"decision": "ask", "message": "..."}` output is no longer read: Claude Code never accepted it, opencode printed a warning and ran the tool, and Pi ignored it.
+- Shaka no longer writes bare tool allows into Claude Code's settings (`Bash`, `Read`, `Write`, `Edit`, `MultiEdit`, `Glob`, `Grep`, `WebFetch`, `WebSearch`, `NotebookRead`, `NotebookEdit`, `TodoWrite`, `ExitPlanMode`, `Task`, `Skill`). Its only allow rule is `mcp__shaka__*`, for its own tools. Allows an earlier version wrote stay in `permissions.allow`, because nothing tells them apart from allows you added. With `Bash` in that list, Claude Code runs every shell command without asking; remove the entries if you did not mean to grant that.
+- Shaka no longer reads or writes `opencode.json`. The `permission: {edit: "allow", bash: "allow"}` block an earlier version wrote stays. It matches opencode's defaults, so deleting it changes nothing.
+- Workflow steps carry their permissions on the command line: `claude -p --allowedTools ...` for Claude Code and `codex exec --sandbox workspace-write` for Codex. They no longer depend on allow rules in your settings, and your `ask` and `deny` rules apply to them.
+- `InstallConfig` no longer has `permissionMode`, and the `PermissionMode` type is gone. A provider reads `permissions.managed` from `config.json` itself.
+
+### Removed
+
+- **Breaking.** The regex security hook and everything behind it: `system/hooks/security-validator.ts`, `system/security/patterns.yaml`, the event log under `memory/security/`, and the security line of `shaka doctor --context`. A `patterns.yaml` in `customizations/security/` is no longer read. Log files already written stay on disk. In ten months the hook's 161 blocks and 210 alerts held no real catch, its confirmations were mostly false positives, and it added about 160 ms to every Bash, Read, Edit and Write call. What it guarded maps as follows. Its blocks of `rm -rf /` and `rm -rf ~`, and its force-push and repository confirmations, are `ask` rules on Claude Code and Codex. Its blocks of `mkfs` and `dd if=/dev/zero` became `ask` rules on Claude Code only, where the `dd` rule covers writing to a disk device. Credential reads are `ask` rules on Claude Code. The fork-bomb block, the confirmations for `git reset --hard`, `git clean`, SQL and infrastructure teardown, the alerts, and the read-only, confirm-write and no-delete path lists are gone. opencode and Pi get no rules. To keep any of these, write a `tool.before` hook in `customizations/hooks/`.
+- **Breaking.** The package exports `validateBashCommand`, `validatePath`, `matchesPattern`, `matchesPathPattern`, `expandPath` and `emptyPatternsConfig`, with the types `Pattern`, `PatternsConfig`, `ValidationAction` and `ValidationResult`.
+
+### Fixed
+
+- Codex workflow steps run again on codex-cli 0.174.0, which removed the `--full-auto` flag Shaka passed.
+- Codex inference passes `--sandbox read-only`. Codex ignored the `-c sandbox="read-only"` override Shaka passed before.
+- A reload no longer drops `defaultMode`, `additionalDirectories` and other keys from `permissions` in Claude Code's settings. It used to rewrite the block with only `allow`, `ask` and `deny`.
+- `shaka commands enable` and `disable` respect `permissions.managed: false`. They used to rewrite Claude Code's permissions regardless.
+- Claude Code's `settings.json` is replaced in one step and keeps its permission bits, so a reader never sees half a file. A `permissions` block Shaka cannot read stops the reload with an error instead of being overwritten.
+- On Pi, a `tool.before` hook that answers `deny` in JSON now blocks the tool. Only exit code 2 did before.
+- On Codex, a `tool.before` hook that exits 2 with nothing on stderr, or answers `deny` without a reason, now blocks the tool. Codex ran the tool before.
+
 ## [0.17.0] - 2026-12-07
 
 ### Added

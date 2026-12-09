@@ -9,11 +9,11 @@ AI-assisted development depends on more than the model. The surrounding runtime 
 Shaka is organized around a few concrete pieces:
 
 - **MCP tools** expose Shaka tools, including inference and memory search, to providers that speak MCP.
-- **Hooks** run on session and tool events, loading context at session start, writing memory at session end, and validating tool use before execution.
+- **Hooks** run on session and tool events, loading context at session start and writing memory at session end.
 - **Skills** are markdown-based playbooks for recurring tasks, domains, and operating styles.
 - **Workflows** chain commands, prompts, and shell steps into repeatable multi-step processes.
 - **Memory search** queries stored session summaries, active learnings, and archived learnings so future sessions can recover useful context without rereading every transcript.
-- **Command security validation** checks matched bash commands and file paths against safety patterns before execution.
+- **Permission rules** make Claude Code and Codex ask before a short list of destructive commands, such as a force push or deleting a repository.
 
 ## Getting Started
 
@@ -56,7 +56,7 @@ After `shaka init`, Shaka works through provider hooks:
 
 2. **You work normally.** Type prompts, ask questions, write code. Shaka is transparent.
 
-3. **The AI tries to run a command.** The `security-validator` hook intercepts it, checks the command against your security patterns, and blocks anything catastrophic before it executes.
+3. **The AI reaches for something destructive.** On Claude Code and Codex, a force push, a repository delete or an erase of a disk waits for your approval first. Shaka writes those rules into the provider's own permission system; see [Security](#security).
 
 4. **You want to customize.** Copy any file from `system/` to `customizations/` and edit it. Your version takes priority. Upgrades never touch your files.
 
@@ -100,7 +100,7 @@ For the rationale behind key structural decisions, see [Architecture Decisions](
 │       └── ...
 │
 ├── memory/                   # What Shaka learns about you (dynamic)
-│   └── ...                   # Summaries, learnings, rollups, security logs, rendered Claude rules
+│   └── ...                   # Summaries, learnings, rollups, rendered Claude rules
 │
 ├── customizations/           # Your OVERRIDES for system/
 │   ├── base-reasoning-framework.md  # (example) Your reasoning variant
@@ -538,12 +538,11 @@ Event-driven automation. TypeScript scripts that run on specific events.
 
 **Shipped hooks:**
 
-| Hook                    | Event           | What it does                                                      |
-| ----------------------- | --------------- | ----------------------------------------------------------------- |
-| `session-start.ts`      | `session.start` | Loads reasoning framework, user context, recent session summaries |
-| `session-end.ts`        | `session.end`   | Parses transcript and generates session summary for memory        |
-| `security-validator.ts` | `tool.before`   | Validates bash commands and file paths against security patterns  |
-| `format-reminder.ts`    | `prompt.submit` | Reminds the AI to follow the reasoning framework format           |
+| Hook                 | Event           | What it does                                                      |
+| -------------------- | --------------- | ----------------------------------------------------------------- |
+| `session-start.ts`   | `session.start` | Loads reasoning framework, user context, recent session summaries |
+| `session-end.ts`     | `session.end`   | Parses transcript and generates session summary for memory        |
+| `format-reminder.ts` | `prompt.submit` | Reminds the AI to follow the reasoning framework format           |
 
 **Supported events:**
 
@@ -570,7 +569,6 @@ Persistent context that survives sessions. The memory system captures what happe
 - **Review** - `shaka memory review` provides an interactive TUI for browsing, deleting, and correcting learning scope. Excluding a CWD rewrites the active `cwds`; including it reverses the stored exclusion. Use `--cwd <path>` to review another project. `--prune` adds AI-assisted quality scoring to flag low-value entries.
 - **Consolidation** - `shaka memory consolidate` runs duplicate, contradiction, and condensation passes, then applies deterministic scope generalization. Interactive runs may offer a broader ancestor or global scope after the automatic step. Unattended runs apply the deterministic step and skip the prompts. Condensation archives its source entries so they remain searchable and recoverable.
 - **Automatic maintenance** - After each session, the system checks time (24h) and volume (10+ new learnings) gates. When triggered, it runs consolidation, applies deterministic scope generalization, and may prune low-quality entries under budget pressure (capped at 3 per run, with exposure and age safety floors). Learnings with scope evidence or `nonglobal: true` are excluded from lossy pruning and condensation. Configurable via `memory.maintenance.enabled`.
-- **Security event logging** — The security validator writes logs to `memory/security/`
 
 Active `cwds` is the only runtime applicability rule. Promotion metadata records positive source CWDs and exclusions for review and deterministic consolidation; readers do not interpret it as a second filter. Legacy global learnings stay global while migration backfills every source CWD that can be recovered without guessing.
 
@@ -628,42 +626,37 @@ You write hooks once — provider-specific adapters handle the translation. For 
 
 ## Security
 
-The security validator hook (`security-validator.ts`) runs on matched `tool.before` events, checking:
+Shaka adds a short list of rules to the permission systems Claude Code and Codex already have. Each rule makes the provider ask you before it runs one kind of destructive command. Where nobody can answer, the provider refuses the command: `claude -p` denies it, and `codex exec` rejects approval requests when the reviewer is a person.
 
-- **Bash commands** against patterns defined in `system/security/patterns.yaml`
-- **File paths** for matched read/write operations (blocks access to sensitive directories)
-- **Catastrophic operations** are blocked outright (e.g., `rm -rf /`)
-- **Dangerous operations** trigger confirmation prompts
+| Shaka's rules ask before | Claude Code | Codex |
+| --- | --- | --- |
+| `rm -rf /` and `rm -rf ~`, with or without `sudo` | yes, and `rm -rf ~/.claude` | yes |
+| Erasing or formatting a disk: `diskutil` erase commands, `mkfs`, `dd` onto a disk device | yes | `diskutil` only |
+| `git push --force` and `-f`. `--force-with-lease` runs | yes, wherever the flag sits | when the flag follows `push` directly |
+| `gh repo delete` | yes | yes |
+| `gh repo edit --visibility public` | yes, wherever the flag sits | when the flag follows `edit` directly |
+| Reading private keys and cloud credentials: `~/.ssh/id_*`, `~/.ssh/*.pem`, `~/.aws/credentials`, `~/.gnupg/private*` | yes | no |
+| Editing `~/.ssh/*` or `~/.claude/settings.json` | yes | no |
 
-Security events are logged to `memory/security/`.
+The rules catch plain spellings. A command inside a script, behind `sh -c` or built from a variable gets past them, and so does anything a rule does not name. For containment, use the provider's sandbox or run the agent in a container. opencode and Pi get no rules from Shaka: opencode has `permission` settings of its own, and Pi leaves safety to the environment it runs in.
 
-```yaml
-# system/security/patterns.yaml
-version: "1.0"
+On Codex, who answers depends on your Codex settings. With `approvals_reviewer = "auto_review"` a reviewer model decides. With approvals turned off (approval policy `never`, or T3 Code's Full access mode) Codex refuses a held command outright.
 
-bash:
-  blocked:
-    - pattern: "rm -rf /"
-      reason: "Filesystem destruction"
-  confirm:
-    - pattern: "git push --force"
-      reason: "Force push can lose commits"
-  alert:
-    - pattern: "curl.*\\|.*sh"
-      reason: "Piping curl to shell"
+### Where the rules live
 
-paths:
-  zeroAccess:
-    - "~/.ssh/id_*"
-  readOnly:
-    - "/etc/**"
-  confirmWrite:
-    - "**/.env"
-  noDelete:
-    - "**/.git/**"
-```
+On Claude Code, Shaka adds its `ask` rules, plus one `allow` rule for its own tools (`mcp__shaka__*`), to `~/.claude/settings.json`. It records which rules it wrote in `claude-permissions.json` in its home, and a reload touches only those. If you remove one of them from `settings.json`, the next reload tells you once and then leaves it out. `shaka uninstall` removes the rest. Your own rules, `deny` list and other permission settings are never changed.
 
-**Planned:** Config-driven allow/deny directory lists, per-agent capability grants.
+On Codex, Shaka writes `~/.codex/rules/shaka.rules` next to your own rules files, after the installed Codex confirms it can load the file. A reload rewrites it and `shaka uninstall` deletes it.
+
+`shaka doctor` reports both under `Permissions`. To keep Shaka out of permissions altogether, set `permissions.managed` to `false` in `config.json`: Shaka then writes no rules and leaves the ones already there alone.
+
+### Your own checks
+
+A hook in `customizations/hooks/` that triggers on `tool.before` can stop a tool call on every provider. It answers the way a Claude Code `PreToolUse` hook does:
+
+- Exit code 2 blocks the call. Whatever the hook wrote to stderr is the reason the model sees.
+- `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "..."}}` on stdout blocks the call too. Its reason is the one the model sees, even when the hook also exits 2.
+- `"permissionDecision": "ask"` asks you on Claude Code. Codex, opencode and Pi cannot ask from a hook, so there it blocks. On Codex the model is also told that you can run the command yourself.
 
 ## Planned Features
 
