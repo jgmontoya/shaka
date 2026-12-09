@@ -10,11 +10,12 @@
  */
 
 import { realpathSync } from "node:fs";
-import { mkdir, rename, unlink } from "node:fs/promises";
+import { mkdir, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Result, err, ok } from "../../domain/result";
+import { replaceFileAtomically } from "../../platform/atomic-file";
 import {
   installAssetSymlink,
   installPerSkillSymlinks,
@@ -231,17 +232,6 @@ function resolveLinks(path: string): string {
   }
 }
 
-async function writeAtomically(path: string, content: string): Promise<void> {
-  const tempPath = `${path}.shaka-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`;
-  try {
-    await Bun.write(tempPath, content);
-    await rename(tempPath, path);
-  } catch (error) {
-    await unlink(tempPath).catch(() => {});
-    throw error;
-  }
-}
-
 export class CodexProviderConfigurer implements ProviderConfigurer {
   readonly name = "codex" as const;
   readonly label = "Codex";
@@ -291,14 +281,14 @@ export class CodexProviderConfigurer implements ProviderConfigurer {
       );
 
       if (debouncePath) {
-        await writeAtomically(
+        await replaceFileAtomically(
           join(this.codexHome, CODEX_CAPTURE_RUNTIME),
           await bundleCaptureRuntime(),
         );
       }
 
       // 3. Generate hook wrapper script (includes marker deletion for UserPromptSubmit)
-      await writeAtomically(
+      await replaceFileAtomically(
         wrapperPath,
         renderCodexWrapper(config.shakaHome, sessionEndHooks.length > 0),
       );
@@ -306,12 +296,15 @@ export class CodexProviderConfigurer implements ProviderConfigurer {
       // 4. Generate debounce scripts if session.end hooks exist
       if (debouncePath) {
         const workerPath = join(this.codexHome, "shaka-debounce-worker.ts");
-        await writeAtomically(debouncePath, renderCodexDebounce(config.shakaHome, workerPath));
-        await writeAtomically(workerPath, renderCodexDebounceWorker(sessionEndHooks));
+        await replaceFileAtomically(
+          debouncePath,
+          renderCodexDebounce(config.shakaHome, workerPath),
+        );
+        await replaceFileAtomically(workerPath, renderCodexDebounceWorker(sessionEndHooks));
       }
 
       // 5. Write hooks.json
-      await writeAtomically(hooksPath, JSON.stringify(hooksJson, null, 2));
+      await replaceFileAtomically(hooksPath, JSON.stringify(hooksJson, null, 2));
       warnAboutMovedForeignHandlers(
         countMovedForeignHandlers(existingHooks.hooks, hooksJson.hooks),
         hooksPath,
@@ -482,7 +475,7 @@ export class CodexProviderConfigurer implements ProviderConfigurer {
     if (Object.keys(config.hooks).length === 0 && !hasOtherConfig) {
       await unlink(hooksPath);
     } else {
-      await writeAtomically(hooksPath, JSON.stringify(config, null, 2));
+      await replaceFileAtomically(hooksPath, JSON.stringify(config, null, 2));
       warnAboutMovedForeignHandlers(
         countMovedForeignHandlers(existing.hooks, config.hooks),
         hooksPath,
