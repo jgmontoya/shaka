@@ -368,6 +368,51 @@ function hookMatchesPayload(
   return hook.matchers.includes(payload.tool_name as string);
 }
 
+type CompletedHook = Extract<HookProcessResult, { state: "completed" }>;
+
+interface PrintedDecision {
+  readonly decision: "deny" | "ask";
+  readonly reason: string;
+}
+
+/** A "deny" or "ask" the hook printed the way a Claude Code PreToolUse hook does. */
+function printedDecision(hookStdout: string): PrintedDecision | null {
+  let output: { hookSpecificOutput?: Record<string, unknown> } | null;
+  try {
+    output = JSON.parse(hookStdout);
+  } catch {
+    return null;
+  }
+  const decision = output?.hookSpecificOutput?.permissionDecision;
+  if (decision !== "deny" && decision !== "ask") return null;
+  const reason = output?.hookSpecificOutput?.permissionDecisionReason;
+  return {
+    decision,
+    reason: typeof reason === "string" && reason ? reason : "A Shaka hook refused this tool call.",
+  };
+}
+
+/**
+ * Why a tool.before hook refused the tool, or null when it let the tool run.
+ * The reason comes in Claude Code's order (experiment 111): a printed "deny",
+ * then stderr on exit 2, then a printed "ask". Only Claude Code can turn an
+ * ask into a prompt, so on Pi an ask refuses the tool.
+ */
+function refusalReason(result: CompletedHook): string | null {
+  const printed = printedDecision(result.stdout);
+  if (printed?.decision === "deny") return printed.reason;
+  if (result.exitCode === 2) return result.stderr;
+  if (printed?.decision === "ask") return printed.reason;
+  return null;
+}
+
+/** A refused tool leaves here as an exit 2 with the reason on stderr. */
+function blockOnRefusal(event: HookEvent, result: CompletedHook): CompletedHook {
+  if (event !== "tool.before") return result;
+  const reason = refusalReason(result);
+  return reason === null ? result : { ...result, exitCode: 2, stderr: reason };
+}
+
 function compareHooks(left: DiscoveredHook, right: DiscoveredHook): number {
   if (left.filename < right.filename) return -1;
   if (left.filename > right.filename) return 1;
@@ -410,14 +455,15 @@ async function executeHooks(
     if (remainingMs <= 0) {
       return formatFailure(event, "command deadline expired before hook execution");
     }
-    const result = await dependencies.runProcess(hook.path, request.rawInput, {
+    const run = await dependencies.runProcess(hook.path, request.rawInput, {
       cwd: request.cwd,
       env: request.env,
       timeoutMs: remainingMs,
     });
-    if (result.state !== "completed") {
-      return formatFailure(event, result.stderr);
+    if (run.state !== "completed") {
+      return formatFailure(event, run.stderr);
     }
+    const result = blockOnRefusal(event, run);
 
     const output = result.stdout.trim();
     const outputError = appendCapturedOutput(stdout, output);

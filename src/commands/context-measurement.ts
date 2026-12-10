@@ -37,7 +37,6 @@ export interface ContextMeasurement {
   cwd: string;
   sessionStart: SessionContext;
   formatReminder: FormatReminderComponents;
-  security: Component;
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -60,15 +59,6 @@ function bar(fraction: number, width = 30): string {
   const f = Number.isFinite(fraction) ? fraction : 0;
   const filled = Math.max(0, Math.min(width, Math.round(f * width)));
   return "█".repeat(filled) + "░".repeat(width - filled);
-}
-
-async function fileCharCount(path: string): Promise<number> {
-  try {
-    const f = Bun.file(path);
-    return (await f.exists()) ? (await f.text()).length : 0;
-  } catch {
-    return 0;
-  }
 }
 
 async function fileText(path: string): Promise<string> {
@@ -125,16 +115,6 @@ async function measureFormatReminder(shakaHome: string): Promise<FormatReminderC
   };
 }
 
-async function measureSecurityValidator(shakaHome: string): Promise<Component> {
-  const chars = await fileCharCount(join(shakaHome, "system", "security", "patterns.yaml"));
-  return {
-    name: "Security Patterns",
-    chars: 0,
-    detail: `patterns.yaml (${fmt(chars)} chars) loaded internally, NOT injected into context`,
-    hook: "PreToolUse (internal)",
-  };
-}
-
 // ─── Public API ──────────────────────────────────────────────────────────────
 
 /**
@@ -146,12 +126,11 @@ export async function collectMeasurements(
   cwd = process.cwd(),
   now = new Date(),
 ): Promise<ContextMeasurement> {
-  const [sessionStart, formatReminder, security] = await Promise.all([
+  const [sessionStart, formatReminder] = await Promise.all([
     assembleSessionContext({ shakaHome, cwd, now }),
     measureFormatReminder(shakaHome),
-    measureSecurityValidator(shakaHome),
   ]);
-  return { shakaHome, cwd, sessionStart, formatReminder, security };
+  return { shakaHome, cwd, sessionStart, formatReminder };
 }
 
 // ─── Presentation ────────────────────────────────────────────────────────────
@@ -222,18 +201,6 @@ function printMeasurement(m: ContextMeasurement): void {
 
   console.log("  Note: Only ONE reminder variant is injected per message (based on");
   console.log("  AI classification). FULL is the most common.");
-  console.log();
-
-  // ─── PRE-TOOL-USE ────────────────────────────────────────────────────────
-
-  console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-  console.log("  🔒 SECURITY VALIDATOR HOOK (tool.before → PreToolUse)");
-  console.log("  Fires before Bash/Edit/Write/Read. No context injected.");
-  console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-  console.log();
-  console.log(`  ⚙ ${m.security.name}`);
-  console.log(`     ${m.security.detail}`);
-  console.log("     Returns JSON decisions only — no tokens added to conversation.");
   console.log();
 
   // ─── TOTAL COST PER SESSION ──────────────────────────────────────────────

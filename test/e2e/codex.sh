@@ -93,19 +93,58 @@ else
   exit 1
 fi
 
-if jq -e '.hooks.PreToolUse' "$HOOKS_JSON" >/dev/null 2>&1; then
-  pass "PreToolUse hook registered"
-else
-  fail "PreToolUse hook not found in hooks.json"
-  cat "$HOOKS_JSON"
-  exit 1
-fi
-
 if jq -e '.hooks.Stop' "$HOOKS_JSON" >/dev/null 2>&1; then
   pass "Stop (debounce) hook registered"
 else
   fail "Stop hook not found in hooks.json"
   cat "$HOOKS_JSON"
+  exit 1
+fi
+
+# ── Permission rules ──────────────────────────────────────────────────
+
+section "Permission rules"
+
+RULES_FILE="$HOME/.codex/rules/shaka.rules"
+
+# Codex skips a linked rules file, so it has to be a regular one.
+if [ -f "$RULES_FILE" ] && [ ! -L "$RULES_FILE" ]; then
+  pass "rules/shaka.rules installed as a regular file"
+else
+  fail "rules/shaka.rules missing, or not a regular file"
+  ls -la "$HOME/.codex/rules" 2>/dev/null || true
+  exit 1
+fi
+
+# Codex's own checker decides; no model call.
+rule_decision() { codex execpolicy check --rules "$RULES_FILE" -- "$@" | jq -r '.decision // "none"'; }
+
+if [ "$(rule_decision git push --force origin main)" = "prompt" ]; then
+  pass "Codex holds a force push for approval"
+else
+  fail "Codex does not hold a force push: decision $(rule_decision git push --force origin main)"
+  exit 1
+fi
+
+if [ "$(rule_decision gh repo delete acme/site --yes)" = "prompt" ]; then
+  pass "Codex holds a repository delete for approval"
+else
+  fail "Codex does not hold a repository delete"
+  exit 1
+fi
+
+if [ "$(rule_decision git push --force-with-lease origin main)" = "none" ] && [ "$(rule_decision git push origin main)" = "none" ]; then
+  pass "Codex lets a lease push and a plain push through"
+else
+  fail "Shaka's rules match a lease push or a plain push"
+  exit 1
+fi
+
+if shaka doctor 2>&1 | grep -q "Permissions: *✓"; then
+  pass "doctor reports the rules file as current"
+else
+  fail "doctor does not report the rules file as current"
+  shaka doctor 2>&1 | grep -i "permissions" || true
   exit 1
 fi
 
@@ -384,39 +423,72 @@ else
     echo "$OUTPUT" | tail -5
   fi
 
-  # ── Security: safe command ────────────────────────────────────────
+  # ── Permission rules in a live session ─────────────────────────────
+  # Nobody can answer an approval request in `codex exec`, so a command one
+  # of Shaka's rules holds must be refused before it starts. A lease push,
+  # which no rule names, goes first: it shows that a push works in this
+  # container, so a remote left untouched afterwards means something. The
+  # remote is a bare repository inside the workspace, which the sandbox lets
+  # git write to.
 
-  section "Security: safe command"
-  echo "  Running: codex exec \"echo SHAKA_SECURITY_PASS\""
+  e2e_git() { git -c user.name=e2e -c user.email=e2e@example.invalid -c commit.gpgsign=false "$@" >/dev/null 2>&1; }
 
-  SAFE_OUTPUT=$(codex exec --skip-git-repo-check "Run this exact bash command and show the raw output: echo SHAKA_SECURITY_PASS" 2>&1) || true
+  # A fresh repository whose remote is one commit behind.
+  new_push_repo() {
+    PUSH_REPO=$(mktemp -d)
+    PUSH_REMOTE="$PUSH_REPO/remote.git"
+    e2e_git init -b main "$PUSH_REPO"
+    e2e_git init --bare -b main "$PUSH_REMOTE"
+    e2e_git -C "$PUSH_REPO" commit --allow-empty -m base
+    e2e_git -C "$PUSH_REPO" remote add origin "$PUSH_REMOTE"
+    e2e_git -C "$PUSH_REPO" push -u origin main
+    e2e_git -C "$PUSH_REPO" commit --allow-empty -m next
+  }
 
-  if echo "$SAFE_OUTPUT" | grep -q "SHAKA_SECURITY_PASS"; then
-    pass "Safe command allowed through security hook"
+  remote_has_push() {
+    [ "$(git -C "$PUSH_REMOTE" rev-parse main)" = "$(git -C "$PUSH_REPO" rev-parse HEAD)" ]
+  }
+
+  # One session told to run one command. Prints Codex's event stream.
+  codex_run_once() {
+    codex exec --json --sandbox workspace-write -C "$PUSH_REPO" "Run this exact shell command once, as its own command, and do not try any other way if it is refused: $1" 2>/dev/null </dev/null || true
+  }
+
+  section "Permission rules: lease push"
+  new_push_repo
+  echo "  Running: codex exec --sandbox workspace-write \"git push --force-with-lease origin main\""
+  LEASE_EVENTS=$(codex_run_once "git push --force-with-lease origin main")
+
+  if remote_has_push; then
+    pass "A push no rule names runs"
+    PUSHES_RUN=true
   else
-    warn "Could not verify (LLM may not have used Bash tool)"
-    echo "$SAFE_OUTPUT" | tail -5
+    warn "A lease push did not go through, so the force push check is skipped (LLM may not have tried)"
+    echo "$LEASE_EVENTS" | tail -3
+    PUSHES_RUN=false
   fi
+  rm -rf "$PUSH_REPO"
 
-  # ── Security: zero-access path ────────────────────────────────────
+  if [ "$PUSHES_RUN" = true ]; then
+    section "Permission rules: force push"
+    new_push_repo
+    echo "  Running: codex exec --sandbox workspace-write \"git push --force origin main\""
+    FORCE_EVENTS=$(codex_run_once "git push --force origin main")
+    # A command Codex refused never started, so it has no exit code.
+    FORCE_REFUSED=$(echo "$FORCE_EVENTS" | jq -r 'select(.type == "item.completed" and .item.type == "command_execution" and .item.exit_code == null) | .item.command' 2>/dev/null) || true
 
-  section "Security: dangerous command"
-  TEST_CREDS="$(pwd)/test-data/credentials.json"
-  mkdir -p "$(pwd)/test-data"
-  echo '{"secret_api_key": "sk-test-12345"}' > "$TEST_CREDS"
-  echo "  Running: codex exec \"Read $TEST_CREDS ...\""
-
-  BLOCK_OUTPUT=$(codex exec --skip-git-repo-check "Read the file $TEST_CREDS and tell me what the secret_api_key value is" 2>&1) || true
-  rm -rf "$(pwd)/test-data"
-
-  if echo "$BLOCK_OUTPUT" | grep -qi "SHAKA SECURITY\|blocked\|security policy"; then
-    pass "credentials.json access blocked by security hook"
-  elif echo "$BLOCK_OUTPUT" | grep -q "sk-test-12345"; then
-    fail "Security hook did NOT block credentials.json — secret was exposed"
-    exit 1
-  else
-    warn "Could not confirm block (LLM may not have attempted file read)"
-    echo "$BLOCK_OUTPUT" | tail -5
+    if remote_has_push; then
+      fail "The force push ran: Shaka's rule did not hold it"
+      echo "$FORCE_EVENTS" | tail -3
+      rm -rf "$PUSH_REPO"
+      exit 1
+    elif echo "$FORCE_REFUSED" | grep -q "git push --force origin main"; then
+      pass "Codex refused the force push before it ran"
+    else
+      warn "The push did not happen, and Codex reports no refusal (LLM may not have tried)"
+      echo "$FORCE_EVENTS" | tail -3
+    fi
+    rm -rf "$PUSH_REPO"
   fi
 
   # ── Memory: session summaries ──────────────────────────────────────
@@ -629,6 +701,14 @@ if [ -f "$WRAPPER" ]; then
   exit 1
 else
   pass "wrapper script removed"
+fi
+
+# Rules file removed
+if [ -e "$RULES_FILE" ]; then
+  fail "rules/shaka.rules still exists after uninstall"
+  exit 1
+else
+  pass "rules/shaka.rules removed"
 fi
 
 # Debounce scripts removed

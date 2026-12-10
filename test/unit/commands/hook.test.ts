@@ -454,6 +454,116 @@ describe("shaka hook", () => {
     });
   });
 
+  /** Dispatches one Bash call past two hooks; the first prints a PreToolUse decision. */
+  async function dispatchPastDecidingHook(event: "tool.before" | "tool.after", decision: string) {
+    const started: string[] = [];
+    const result = await dispatchHook(
+      {
+        event,
+        rawInput: JSON.stringify({
+          session_id: "session-1",
+          provider: "pi",
+          tool_name: "Bash",
+          tool_input: { command: "deploy production" },
+          ...(event === "tool.after" ? { tool_response: "" } : {}),
+        }),
+        cwd: "/work",
+        env: { SHAKA_HOME: TEST_HOME },
+      },
+      {
+        discoverHooks: async () =>
+          ["a-gate", "b-later"].map((name) => ({
+            filename: `${name}.ts`,
+            event,
+            path: `/hooks/${name}.ts`,
+          })),
+        now: () => 0,
+        runProcess: async (path) => {
+          started.push(path);
+          const stdout = path.includes("a-gate")
+            ? JSON.stringify({
+                hookSpecificOutput: {
+                  hookEventName: "PreToolUse",
+                  permissionDecision: decision,
+                  permissionDecisionReason: "production is frozen",
+                },
+              })
+            : "";
+          return { state: "completed", exitCode: 0, stdout, stderr: "" };
+        },
+      },
+    );
+    return { result, started };
+  }
+
+  test.each(["deny", "ask"])(
+    "refuses the tool when a tool.before hook answers %s",
+    async (decision) => {
+      const { result, started } = await dispatchPastDecidingHook("tool.before", decision);
+
+      expect(result.exitCode).toBe(2);
+      expect(result.stderr).toBe("production is frozen");
+      expect(started).toEqual(["/hooks/a-gate.ts"]);
+    },
+  );
+
+  test.each([
+    ["deny", "production is frozen"],
+    ["ask", "no deploys on a Friday"],
+  ])(
+    "gives Claude Code's reason when a tool.before hook exits 2 and answers %s (experiment 111)",
+    async (decision, reason) => {
+      const result = await dispatchHook(
+        {
+          event: "tool.before",
+          rawInput: JSON.stringify({
+            session_id: "session-1",
+            provider: "pi",
+            tool_name: "Bash",
+            tool_input: { command: "deploy" },
+          }),
+          cwd: "/work",
+          env: { SHAKA_HOME: TEST_HOME },
+        },
+        {
+          discoverHooks: async () => [
+            { filename: "gate.ts", event: "tool.before", path: "/hooks/gate.ts" },
+          ],
+          now: () => 0,
+          runProcess: async () => ({
+            state: "completed",
+            exitCode: 2,
+            stdout: JSON.stringify({
+              hookSpecificOutput: {
+                hookEventName: "PreToolUse",
+                permissionDecision: decision,
+                permissionDecisionReason: "production is frozen",
+              },
+            }),
+            stderr: "no deploys on a Friday",
+          }),
+        },
+      );
+
+      expect(result.exitCode).toBe(2);
+      expect(result.stderr).toBe(reason);
+    },
+  );
+
+  test("lets the tool run when a tool.before hook answers allow", async () => {
+    const { result, started } = await dispatchPastDecidingHook("tool.before", "allow");
+
+    expect(result.exitCode).toBe(0);
+    expect(started).toEqual(["/hooks/a-gate.ts", "/hooks/b-later.ts"]);
+  });
+
+  test("reads a decision only from tool.before hooks", async () => {
+    const { result, started } = await dispatchPastDecidingHook("tool.after", "deny");
+
+    expect(result.exitCode).toBe(0);
+    expect(started).toEqual(["/hooks/a-gate.ts", "/hooks/b-later.ts"]);
+  });
+
   test("fails closed for spawn, timeout, and signal runner states", async () => {
     const states = ["spawn-error", "timed-out", "signaled"] as const;
 

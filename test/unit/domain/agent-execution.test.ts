@@ -135,7 +135,7 @@ describe("agent-execution", () => {
       );
 
       expect(result.exitCode).toBe(0);
-      expect(result.stdout).toContain("args=exec --full-auto -");
+      expect(result.stdout).toContain("args=exec --sandbox workspace-write -");
       expect(result.stdout).toContain("stdin=---\nread this prompt from stdin");
     } finally {
       if (oldPath === undefined) {

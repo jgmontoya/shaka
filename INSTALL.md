@@ -47,7 +47,7 @@ shaka doctor
 
 2. **Symlinks `system/`** — Points `~/.config/shaka/system/` to `<repo>/defaults/system/`. This means `git pull` or `shaka update` instantly updates the framework without copying files.
 
-3. **Links the shaka library** — Runs `bun link` so that hooks can `import { ... } from "shaka"` to access shared utilities (config, inference, security, etc.).
+3. **Links the shaka library** — Runs `bun link` so that hooks can `import { ... } from "shaka"` to access shared utilities (config, inference, etc.).
 
 4. **Copies user templates** — Deploys starter files from `defaults/user/` to `~/.config/shaka/user/` (per-file, never overwrites existing files). New templates added in future versions are deployed automatically.
 

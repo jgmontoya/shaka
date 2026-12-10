@@ -39,6 +39,11 @@ services:
       context: .
       dockerfile: dockerfile-codex
     image: shaka-codex
+    # Codex runs commands inside bubblewrap, which needs user namespaces.
+    # Docker's default seccomp profile refuses them, and every sandboxed
+    # command then fails before it starts (experiment 108).
+    security_opt:
+      - seccomp:unconfined
     volumes:
       # Mount host Codex auth for LLM integration tests (read-only, optional).
       # Long syntax + create_host_path: false so Docker doesn't auto-create

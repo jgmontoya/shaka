@@ -22,8 +22,8 @@ export const codexInference = {
         "hooks",
         "--ephemeral",
         "--skip-git-repo-check",
-        "-c",
-        'sandbox="read-only"',
+        "--sandbox",
+        "read-only",
       ];
       if (options.model) args.push("-m", options.model);
       const prompt = options.systemPrompt

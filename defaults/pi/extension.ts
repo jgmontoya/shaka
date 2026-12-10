@@ -159,9 +159,9 @@ interface HookResult {
 //
 // Distinguishes a clean non-zero exit (hook ran and returned a status) from
 // a true internal failure (binary missing, killed by signal, timed out).
-// Internal failures fail CLOSED via exitCode 2 so the security gate isn't
-// silently disabled by a misconfigured SHAKA_BIN; hook-emitted exit codes
-// pass through verbatim so "exit 1 = advisory" semantics survive.
+// Internal failures fail CLOSED via exitCode 2 so a hook that guards a tool
+// isn't silently switched off by a misconfigured SHAKA_BIN; hook-emitted exit
+// codes pass through verbatim so "exit 1 = advisory" semantics survive.
 function runHook(eventName: string, payload: unknown): HookResult {
   const result = spawnSync(shakaBin(), ["hook", eventName], {
     input: JSON.stringify(payload),
@@ -170,7 +170,7 @@ function runHook(eventName: string, payload: unknown): HookResult {
     timeout: 30_000,
     // Hard kill on timeout — the default SIGTERM is catchable, so a hook
     // that ignores it would block this synchronous call indefinitely on
-    // Pi's request thread, defeating the fail-closed security gate.
+    // Pi's request thread, defeating the fail-closed gate.
     killSignal: "SIGKILL",
   });
   if (result.error || result.status === null) {
@@ -365,7 +365,7 @@ export default function (pi: ExtensionAPI) {
         provider: "pi",
       });
       if (r.exitCode === 2) {
-        const reason = r.stderr.trim() || "blocked by Shaka security policy";
+        const reason = r.stderr.trim() || "blocked by a Shaka hook";
         // ctx.ui.notify is a no-op in print mode (Exp 49 H2 rejected) — log
         // to stderr explicitly so headless contexts see the block reason.
         console.error(`[shaka] BLOCKED ${shakaToolName}: ${reason}`);

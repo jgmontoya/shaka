@@ -149,29 +149,32 @@ const [childStdout, childStderr, exitCode] = await Promise.all([
   child.exited,
 ]);
 
-function adaptPreToolUseOutput(output: string): string {
-  const trimmed = output.trim();
-  if (!trimmed) return "";
-
+function printedAnswer(output: string): Record<string, unknown> | undefined {
   try {
-    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-    if (parsed.decision === "ask" && typeof parsed.message === "string") {
-      return JSON.stringify({
-        hookSpecificOutput: {
-          hookEventName: "PreToolUse",
-          permissionDecision: "deny",
-          permissionDecisionReason:
-            "Shaka requires confirmation for this operation, but Codex PreToolUse cannot request it. " +
-            "Run the operation manually after review.\\n\\n" +
-            parsed.message,
-        },
-      });
-    }
+    return JSON.parse(output)?.hookSpecificOutput;
   } catch {
-    // Preserve non-JSON output so Codex can report the hook's actual response.
+    return undefined;
   }
+}
 
-  return trimmed;
+// A hook answers the way a Claude Code PreToolUse hook does, and the model gets
+// the reason Claude Code would give: a printed "deny" first, then stderr on
+// exit 2, then a printed "ask". A Codex hook cannot ask, so an ask refuses too.
+function refusalReason(output: string, errorOutput: string, code: number): string | null {
+  const answer = printedAnswer(output);
+  const reason = answer?.permissionDecisionReason;
+  const printedReason = typeof reason === "string" ? reason : "";
+  if (answer?.permissionDecision === "deny") {
+    return printedReason || "A Shaka hook refused this tool call.";
+  }
+  if (code === 2) return errorOutput.trim() || "A Shaka hook blocked this tool call.";
+  if (answer?.permissionDecision === "ask") {
+    return [
+      "A hook asked to confirm this operation, and a Codex hook cannot ask. The user can run it after review.",
+      ...(printedReason ? [printedReason] : []),
+    ].join("\\n\\n");
+  }
+  return null;
 }
 
 // Forward stderr passthrough in all cases
@@ -179,7 +182,25 @@ if (childStderr.trim()) {
   console.error(childStderr.trimEnd());
 }
 
-// Exit code 2 = hard block for ALL events
+// A refusal reaches Codex as a "deny" on exit 0. On exit 2 Codex reads only
+// stderr, and it runs the tool when stderr is empty.
+if (eventName === "PreToolUse") {
+  const reason = refusalReason(childStdout, childStderr, exitCode);
+  if (reason !== null) {
+    console.log(
+      JSON.stringify({
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "deny",
+          permissionDecisionReason: reason,
+        },
+      }),
+    );
+    process.exit(0);
+  }
+}
+
+// Exit code 2 = hard block for the other events
 if (exitCode === 2) {
   if (childStdout.trim()) {
     console.log(childStdout.trimEnd());
@@ -188,13 +209,7 @@ if (exitCode === 2) {
 }
 
 // Branch on event type for output handling
-if (eventName === "PreToolUse") {
-  const output = adaptPreToolUseOutput(childStdout);
-  if (output) {
-    console.log(output);
-  }
-  process.exit(exitCode);
-} else if (eventName === "PostToolUse") {
+if (eventName === "PreToolUse" || eventName === "PostToolUse") {
   if (childStdout.trim()) {
     console.log(childStdout.trimEnd());
   }

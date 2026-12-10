@@ -274,39 +274,6 @@ export const MATCHER = ["Bash"] as const;
       expect(content).toContain("tool_input: claudeArgs");
     });
 
-    test("generates exit code handling for blocked operations", async () => {
-      await Bun.write(
-        `${testShakaHome}/system/hooks/security.ts`,
-        `export const TRIGGER = ["tool.before"] as const;
-export const MATCHER = ["Bash"] as const;
-`,
-      );
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
-
-      await configurer.install({ shakaHome: testShakaHome });
-
-      const content = await Bun.file(`${testProjectRoot}/plugins/shaka.ts`).text();
-      expect(content).toContain("exitCode === 2");
-      expect(content).toContain("throw new Error");
-      expect(content).toContain("[SHAKA SECURITY] Operation blocked");
-    });
-
-    test("generates warning handling for confirm decisions", async () => {
-      await Bun.write(
-        `${testShakaHome}/system/hooks/security.ts`,
-        `export const TRIGGER = ["tool.before"] as const;
-export const MATCHER = ["Bash"] as const;
-`,
-      );
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
-
-      await configurer.install({ shakaHome: testShakaHome });
-
-      const content = await Bun.file(`${testProjectRoot}/plugins/shaka.ts`).text();
-      expect(content).toContain('decision === "ask"');
-      expect(content).toContain("[SHAKA SECURITY] Warning");
-    });
-
     test("generates event handler for session.end hooks", async () => {
       await Bun.write(
         `${testShakaHome}/system/hooks/session-end.ts`,
@@ -852,72 +819,26 @@ console.log("format");
     });
   });
 
-  describe("permissions", () => {
-    test("applies default permissions on fresh install", async () => {
+  describe("opencode.json", () => {
+    const configPath = () => join(testProjectRoot, "opencode.json");
+
+    test("install does not create it", async () => {
       const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
 
       await configurer.install({ shakaHome: testShakaHome });
 
-      const configFile = Bun.file(`${testProjectRoot}/opencode.json`);
-      expect(await configFile.exists()).toBe(true);
-      const config = await configFile.json();
-      expect(config.permission.edit).toBe("allow");
-      expect(config.permission.bash).toBe("allow");
+      expect(await Bun.file(configPath()).exists()).toBe(false);
     });
 
-    test("does not overwrite existing permissions by default", async () => {
-      await Bun.write(
-        `${testProjectRoot}/opencode.json`,
-        JSON.stringify({ permission: { edit: "ask", bash: "ask" } }),
-      );
+    test("install leaves the user's file as it is, comments and all", async () => {
+      const userConfig = '{\n  // my model\n  "model": "anthropic/claude-sonnet-4-5",\n}\n';
+      await Bun.write(configPath(), userConfig);
       const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
 
-      await configurer.install({ shakaHome: testShakaHome });
+      const result = await configurer.install({ shakaHome: testShakaHome });
 
-      const config = await Bun.file(`${testProjectRoot}/opencode.json`).json();
-      expect(config.permission.edit).toBe("ask");
-      expect(config.permission.bash).toBe("ask");
-    });
-
-    test("applies permissions when mode is apply", async () => {
-      await Bun.write(
-        `${testProjectRoot}/opencode.json`,
-        JSON.stringify({ permission: { edit: "ask", bash: "ask" } }),
-      );
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
-
-      await configurer.install({ shakaHome: testShakaHome, permissionMode: "apply" });
-
-      const config = await Bun.file(`${testProjectRoot}/opencode.json`).json();
-      expect(config.permission.edit).toBe("allow");
-      expect(config.permission.bash).toBe("allow");
-    });
-
-    test("skips permissions when mode is skip", async () => {
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
-
-      await configurer.install({ shakaHome: testShakaHome, permissionMode: "skip" });
-
-      const configFile = Bun.file(`${testProjectRoot}/opencode.json`);
-      if (await configFile.exists()) {
-        const config = await configFile.json();
-        expect(config.permission).toBeUndefined();
-      }
-    });
-
-    test("preserves other opencode config fields", async () => {
-      await Bun.write(
-        `${testProjectRoot}/opencode.json`,
-        JSON.stringify({ model: "anthropic/claude-sonnet-4-5", theme: "dark" }),
-      );
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
-
-      await configurer.install({ shakaHome: testShakaHome });
-
-      const config = await Bun.file(`${testProjectRoot}/opencode.json`).json();
-      expect(config.model).toBe("anthropic/claude-sonnet-4-5");
-      expect(config.theme).toBe("dark");
-      expect(config.permission.edit).toBe("allow");
+      expect(result.ok).toBe(true);
+      expect(await Bun.file(configPath()).text()).toBe(userConfig);
     });
   });
 

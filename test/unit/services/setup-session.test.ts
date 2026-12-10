@@ -125,7 +125,12 @@ test("runSetupOneshot composes prompt with skill body, objective, and the no-use
   // The agent runner resolves the CLI to an absolute path when installed —
   // the dispatch contract is the executable name, not its location.
   expect(basename(captured[0]?.command ?? "")).toBe("claude");
-  expect(captured[0]?.args).toEqual(["-p"]);
+  // Nobody can answer a permission prompt in a headless step, so it names its tools.
+  expect(captured[0]?.args).toEqual([
+    "-p",
+    "--allowedTools",
+    "Bash,Read,Edit,Write,NotebookEdit,WebFetch,WebSearch,Skill,mcp__shaka__*",
+  ]);
   expect(captured[0]?.cwd).toBe("/tmp/wt");
   expect(captured[0]?.timeout).toBe(DEFAULT_SETUP_TIMEOUT_MS);
 
@@ -148,7 +153,7 @@ test("runSetupOneshot dispatches directly to the selected provider setup capabil
 
   expect(captured).toHaveLength(1);
   expect(basename(captured[0]?.command ?? "")).toBe("codex");
-  expect(captured[0]?.args?.slice(0, 2)).toEqual(["exec", "--full-auto"]);
+  expect(captured[0]?.args).toEqual(["exec", "--sandbox", "workspace-write", "-"]);
   expect(result.provider).toBe("codex");
 });
 

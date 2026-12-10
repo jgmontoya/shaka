@@ -10,9 +10,12 @@
  * Each hook declares its trigger event via: TRIGGER: EventName
  */
 
+import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { isPermissionsManaged, loadConfig } from "../../domain/config";
 import { type Result, err, ok } from "../../domain/result";
+import { replaceFileAtomically } from "../../platform/atomic-file";
 import { shellQuotePosix } from "../../platform/paths";
 import {
   installAssetSymlink,
@@ -28,18 +31,26 @@ import {
   SHAKA_TO_CLAUDE_EVENT,
   discoverAllHooks,
 } from "../hook-discovery";
-import { CLAUDE_PERMISSION_DEFAULTS, mergeClaudePermissions } from "../permissions";
 import type {
   CommandInstallConfig,
   ComponentStatus,
   InstallConfig,
   InstallationStatus,
   InstructionChannelStatus,
-  PermissionMode,
   ProviderConfigurer,
 } from "../types";
 import { checkClaudeCommands, installClaudeCommands, uninstallClaudeCommands } from "./commands";
 import { checkClaudeRules, installClaudeRules, uninstallClaudeRules } from "./instructions";
+import {
+  type RuleRevision,
+  parseClaudePermissions,
+  readRuleLedger,
+  removeRuleLedger,
+  reviseRules,
+  rulesAreCurrent,
+  withoutWrittenRules,
+  writeRuleLedger,
+} from "./permissions";
 
 /**
  * Hooks told which provider runs them: session.start checks whether Claude's rules
@@ -56,6 +67,13 @@ const RULES_STATUS: Record<InstructionChannelStatus, ComponentStatus> = {
     issue: "rules/shaka is not Shaka's link; move it aside, then run `shaka reload`",
   },
 };
+
+function warnAboutDeclinedRules(rules: readonly string[]): void {
+  if (rules.length === 0) return;
+  console.error(
+    `  ⚠ Claude Code permissions: removed from settings.json since Shaka wrote them, and left out from now on: ${rules.join(", ")}. Add a rule back yourself to restore it.`,
+  );
+}
 
 /** Default command runner using Bun.spawn. */
 async function defaultRunCommand(args: string[]): Promise<{ exitCode: number; stderr: string }> {
@@ -227,9 +245,15 @@ export class ClaudeProviderConfigurer implements ProviderConfigurer {
       const hooksByEvent = groupHooksByEvent(discoveredHooks);
       this.registerAllHooks(settings, hooksByEvent);
 
-      this.applyPermissions(settings, config.permissionMode);
-
+      const ruleRevision = await this.revisePermissions(settings, config.shakaHome);
       await this.saveSettings(settings);
+      if (ruleRevision !== null) {
+        // The record follows the settings. Written first and then cut off, it
+        // would list rules the settings never got, and the next reload would
+        // take those for rules the user removed.
+        await writeRuleLedger(config.shakaHome, ruleRevision.ledger);
+        warnAboutDeclinedRules(ruleRevision.newlyDeclined);
+      }
 
       // Install agents from defaults/system/agents/
       await installAssetSymlink(
@@ -316,25 +340,30 @@ export class ClaudeProviderConfigurer implements ProviderConfigurer {
     }
   }
 
-  private applyPermissions(settings: ClaudeSettings, mode?: PermissionMode): void {
-    if (mode === "skip") return;
+  /** Bring Shaka's rules in `settings` up to date, unless the user manages permissions. */
+  private async revisePermissions(
+    settings: ClaudeSettings,
+    shakaHome: string,
+  ): Promise<RuleRevision | null> {
+    if (!isPermissionsManaged(await loadConfig(shakaHome))) return null;
 
-    if (mode === "apply") {
-      settings.permissions = {
-        allow: [...CLAUDE_PERMISSION_DEFAULTS.allow],
-        deny: [...CLAUDE_PERMISSION_DEFAULTS.deny],
-        ask: [...CLAUDE_PERMISSION_DEFAULTS.ask],
-      };
-      return;
-    }
+    const revision = reviseRules(
+      parseClaudePermissions(settings.permissions),
+      await readRuleLedger(shakaHome),
+    );
+    settings.permissions = revision.permissions;
+    return revision;
+  }
 
-    // Default and explicit "merge": union-dedupe defaults into existing
-    const existing = (settings.permissions ?? {}) as Record<string, string[]>;
-    settings.permissions = mergeClaudePermissions({
-      allow: existing.allow,
-      deny: existing.deny,
-      ask: existing.ask,
-    });
+  /** Take the rules Shaka wrote out of `settings`. */
+  private async removeWrittenRules(settings: ClaudeSettings, shakaHome: string): Promise<void> {
+    const ledger = await readRuleLedger(shakaHome);
+    if (ledger === null || settings.permissions === undefined) return;
+
+    settings.permissions = withoutWrittenRules(
+      parseClaudePermissions(settings.permissions),
+      ledger,
+    );
   }
 
   private async loadSettings(): Promise<ClaudeSettings> {
@@ -348,8 +377,11 @@ export class ClaudeProviderConfigurer implements ProviderConfigurer {
   }
 
   private async saveSettings(settings: ClaudeSettings): Promise<void> {
-    const settingsPath = join(this.claudeHome, "settings.json");
-    await Bun.write(settingsPath, JSON.stringify(settings, null, 2));
+    await mkdir(this.claudeHome, { recursive: true });
+    await replaceFileAtomically(
+      join(this.claudeHome, "settings.json"),
+      JSON.stringify(settings, null, 2),
+    );
   }
 
   private registerAllHooks(
@@ -398,8 +430,10 @@ export class ClaudeProviderConfigurer implements ProviderConfigurer {
           }
         }
 
-        await Bun.write(settingsPath, JSON.stringify(settings, null, 2));
+        await this.removeWrittenRules(settings, config.shakaHome);
+        await this.saveSettings(settings);
       }
+      await removeRuleLedger(config.shakaHome);
 
       // Remove agents and skills installed by shaka
       await uninstallAssetSymlink(
@@ -450,8 +484,29 @@ export class ClaudeProviderConfigurer implements ProviderConfigurer {
     );
     const commands = await this.checkCommands(config);
     const instructions = await this.checkInstructions(config);
+    const permissions = await this.checkPermissions(config);
 
-    return { hooks, agents, skills, installedSkills, commands, instructions };
+    return { hooks, agents, skills, installedSkills, commands, instructions, permissions };
+  }
+
+  private async checkPermissions(config: InstallConfig): Promise<ComponentStatus | undefined> {
+    if (!isPermissionsManaged(await loadConfig(config.shakaHome))) return undefined;
+
+    try {
+      const settings = await this.loadSettings();
+      const current = rulesAreCurrent(
+        parseClaudePermissions(settings.permissions),
+        await readRuleLedger(config.shakaHome),
+      );
+      return current
+        ? { ok: true }
+        : { ok: false, issue: "permission rules are out of date; run `shaka reload`" };
+    } catch (e) {
+      return {
+        ok: false,
+        issue: `permission rules could not be checked: ${e instanceof Error ? e.message : String(e)}`,
+      };
+    }
   }
 
   private async checkInstructions(config: InstallConfig): Promise<ComponentStatus> {

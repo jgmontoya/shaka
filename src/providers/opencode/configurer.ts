@@ -25,13 +25,11 @@ import {
   verifyPerSkillSymlinks,
 } from "../asset-installer";
 import { discoverAllHooks } from "../hook-discovery";
-import { OPENCODE_PERMISSION_DEFAULTS, hasExistingOpencodePermissions } from "../permissions";
 import { buildToolManifests } from "../tool-manifest";
 import type {
   CommandInstallConfig,
   InstallConfig,
   InstallationStatus,
-  PermissionMode,
   ProviderConfigurer,
 } from "../types";
 import {
@@ -138,34 +136,10 @@ export class OpencodeProviderConfigurer implements ProviderConfigurer {
       const skillsTarget = join(this.opencodeConfigDir, "skills");
       await installPerSkillSymlinks(join(config.shakaHome, "skills"), skillsTarget);
 
-      await this.applyPermissions(config.permissionMode);
-
       return ok(undefined);
     } catch (e) {
       return err(e instanceof Error ? e : new Error(String(e)));
     }
-  }
-
-  private async applyPermissions(mode?: PermissionMode): Promise<void> {
-    if (mode === "skip") return;
-
-    const configPath = join(this.opencodeConfigDir, "opencode.json");
-    const file = Bun.file(configPath);
-
-    let config: Record<string, unknown> = {};
-    if (await file.exists()) {
-      config = (await file.json()) as Record<string, unknown>;
-    }
-
-    const hasExisting = hasExistingOpencodePermissions(config);
-
-    // "merge" (default): apply defaults only if no permissions exist yet.
-    // opencode's simple model (edit/bash) doesn't support union-merge.
-    if ((mode ?? "merge") === "merge" && hasExisting) return;
-
-    // "apply" or "merge" with no existing → set defaults
-    config.permission = { ...OPENCODE_PERMISSION_DEFAULTS };
-    await Bun.write(configPath, `${JSON.stringify(config, null, 2)}\n`);
   }
 
   async uninstall(config: InstallConfig): Promise<Result<void, Error>> {

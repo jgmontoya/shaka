@@ -7,7 +7,7 @@
 
 import { createInterface } from "node:readline";
 import { Command } from "commander";
-import { isPermissionsManaged, loadConfig, resolveShakaHome } from "../domain/config";
+import { loadConfig, resolveShakaHome } from "../domain/config";
 import { findNewerLocalTag, getGitRef } from "../domain/version";
 import { resolveFromModule } from "../platform/paths";
 import { installCommandsForProviders } from "../providers/command-orchestrator";
@@ -191,16 +191,13 @@ async function installProviders(
   providers: InitResult["providers"],
   shakaHome: string,
 ): Promise<string[]> {
-  const config = await loadConfig(shakaHome);
-  const permissionMode = isPermissionsManaged(config) ? undefined : "skip";
-
   const installedProviders: ProviderConfigurer[] = [];
   const failedProviders: string[] = [];
 
   for (const name of getProviderNames()) {
     if (providers[name].installed) {
       const provider = createProvider(name);
-      const result = await provider.install({ shakaHome, permissionMode });
+      const result = await provider.install({ shakaHome });
       if (!result.ok) {
         console.error(`  ✗ Failed to install ${name} configuration: ${result.error.message}`);
         failedProviders.push(name);

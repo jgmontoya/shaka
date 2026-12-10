@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, readdir, realpath, rm, symlink } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, realpath, rm, stat, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeLink } from "../../../../src/platform/paths";
@@ -336,7 +336,7 @@ console.log("logger");
 
       const settings = await Bun.file(`${testClaudeHome}/settings.json`).json();
 
-      // Bash matcher should have security hook
+      // Bash matcher should have the tool.before hook
       const bashEntry = settings.hooks.PreToolUse.find(
         (h: { matcher?: string }) => h.matcher === "Bash",
       );
@@ -400,110 +400,201 @@ console.log("custom");
   });
 
   describe("permissions", () => {
-    test("applies default permissions on fresh install", async () => {
-      const configurer = new ClaudeProviderConfigurer({ claudeHome: testClaudeHome });
+    const FORCE_PUSH_RULE = "Bash(git push --force *)";
+    const settingsPath = () => join(testClaudeHome, "settings.json");
+    const recordPath = () => join(testShakaHome, "claude-permissions.json");
+    const writeSettings = (settings: object) => Bun.write(settingsPath(), JSON.stringify(settings));
+    const readPermissions = async () => (await Bun.file(settingsPath()).json()).permissions;
 
-      await configurer.install({ shakaHome: testShakaHome });
-
-      const settings = await Bun.file(`${testClaudeHome}/settings.json`).json();
-      expect(settings.permissions).toBeDefined();
-      expect(settings.permissions.allow).toContain("Bash");
-      expect(settings.permissions.allow).toContain("mcp__shaka__*");
-      expect(settings.permissions.ask).toContain("Bash(rm -rf /)");
-      expect(settings.permissions.deny).toEqual([]);
-    });
-
-    test("merges defaults into existing permissions by default", async () => {
-      await Bun.write(
-        `${testClaudeHome}/settings.json`,
+    function userManagesPermissions(): Promise<number> {
+      return Bun.write(
+        join(testShakaHome, "config.json"),
         JSON.stringify({
-          permissions: {
-            allow: ["CustomTool"],
-            deny: ["WebFetch"],
-            ask: ["Bash(custom:*)"],
-          },
+          version: "0.1.0",
+          reasoning: { enabled: true },
+          permissions: { managed: false },
+          providers: { claude: { enabled: true }, opencode: { enabled: false } },
+          assistant: { name: "Shaka" },
+          principal: { name: "User" },
         }),
       );
+    }
+
+    async function reload(): Promise<void> {
       const configurer = new ClaudeProviderConfigurer({ claudeHome: testClaudeHome });
+      const result = await configurer.install({ shakaHome: testShakaHome });
+      if (!result.ok) throw result.error;
+    }
 
-      await configurer.install({ shakaHome: testShakaHome });
+    test("a first install asks before destructive commands and allows only Shaka's own tools", async () => {
+      await reload();
 
-      const settings = await Bun.file(`${testClaudeHome}/settings.json`).json();
-      // Existing entries preserved
-      expect(settings.permissions.allow).toContain("CustomTool");
-      expect(settings.permissions.deny).toEqual(["WebFetch"]);
-      expect(settings.permissions.ask).toContain("Bash(custom:*)");
-      // Defaults merged in
-      expect(settings.permissions.allow).toContain("Bash");
-      expect(settings.permissions.allow).toContain("mcp__shaka__*");
-      expect(settings.permissions.ask).toContain("Bash(rm -rf /)");
+      const permissions = await readPermissions();
+      expect(permissions.allow).toEqual(["mcp__shaka__*"]);
+      expect(permissions.ask).toContain(FORCE_PUSH_RULE);
+      expect(permissions.deny).toBeUndefined();
     });
 
-    test("applies permissions when mode is apply", async () => {
-      await Bun.write(
-        `${testClaudeHome}/settings.json`,
-        JSON.stringify({
-          permissions: {
-            allow: ["Bash"],
-            deny: ["WebFetch"],
-            ask: [],
-          },
-        }),
+    test("an install keeps the user's rules and their other permission settings", async () => {
+      await writeSettings({
+        permissions: {
+          allow: ["Bash(npm test *)"],
+          ask: ["Bash(mine *)"],
+          deny: ["WebFetch"],
+          defaultMode: "acceptEdits",
+          additionalDirectories: ["../docs"],
+        },
+      });
+
+      await reload();
+
+      const permissions = await readPermissions();
+      expect(permissions.allow).toEqual(["Bash(npm test *)", "mcp__shaka__*"]);
+      expect(permissions.ask.slice(0, 2)).toEqual(["Bash(mine *)", "Bash(rm -rf / *)"]);
+      expect(permissions.deny).toEqual(["WebFetch"]);
+      expect(permissions.defaultMode).toBe("acceptEdits");
+      expect(permissions.additionalDirectories).toEqual(["../docs"]);
+    });
+
+    test("a second install changes nothing", async () => {
+      await reload();
+      const first = await Bun.file(settingsPath()).text();
+
+      await reload();
+
+      expect(await Bun.file(settingsPath()).text()).toBe(first);
+    });
+
+    test("a rule the user removed stays removed across reloads", async () => {
+      await reload();
+      const settings = await Bun.file(settingsPath()).json();
+      settings.permissions.ask = settings.permissions.ask.filter(
+        (rule: string) => rule !== FORCE_PUSH_RULE,
       );
-      const configurer = new ClaudeProviderConfigurer({ claudeHome: testClaudeHome });
+      await writeSettings(settings);
 
-      await configurer.install({ shakaHome: testShakaHome, permissionMode: "apply" });
+      await reload();
+      await reload();
 
-      const settings = await Bun.file(`${testClaudeHome}/settings.json`).json();
-      expect(settings.permissions.allow).toContain("mcp__shaka__*");
-      expect(settings.permissions.deny).toEqual([]);
+      expect((await readPermissions()).ask).not.toContain(FORCE_PUSH_RULE);
     });
 
-    test("merges permissions when mode is merge", async () => {
-      await Bun.write(
-        `${testClaudeHome}/settings.json`,
-        JSON.stringify({
-          permissions: {
-            allow: ["CustomTool"],
-            deny: ["WebFetch"],
-            ask: ["Bash(custom:*)"],
-          },
-        }),
-      );
-      const configurer = new ClaudeProviderConfigurer({ claudeHome: testClaudeHome });
+    test("upgrading replaces the rules an older version wrote and keeps its tool allows", async () => {
+      await writeSettings({
+        permissions: {
+          allow: ["Bash", "Read", "mcp__*", "mcp__shaka__*"],
+          deny: [],
+          ask: ["Bash(git push --force:*)", "Write(~/.ssh/*)", "Bash(mine:*)"],
+        },
+      });
 
-      await configurer.install({ shakaHome: testShakaHome, permissionMode: "merge" });
+      await reload();
 
-      const settings = await Bun.file(`${testClaudeHome}/settings.json`).json();
-      expect(settings.permissions.allow).toContain("CustomTool");
-      expect(settings.permissions.allow).toContain("Bash");
-      expect(settings.permissions.deny).toEqual(["WebFetch"]);
-      expect(settings.permissions.ask).toContain("Bash(custom:*)");
-      expect(settings.permissions.ask).toContain("Bash(rm -rf /)");
+      const permissions = await readPermissions();
+      expect(permissions.allow).toEqual(["Bash", "Read", "mcp__shaka__*"]);
+      expect(permissions.ask).not.toContain("Bash(git push --force:*)");
+      expect(permissions.ask).not.toContain("Write(~/.ssh/*)");
+      expect(permissions.ask).toContain("Bash(mine:*)");
+      expect(permissions.ask).toContain(FORCE_PUSH_RULE);
     });
 
-    test("skips permissions when mode is skip", async () => {
-      const configurer = new ClaudeProviderConfigurer({ claudeHome: testClaudeHome });
+    test("an install leaves permissions alone when the user manages them", async () => {
+      await userManagesPermissions();
+      await writeSettings({ permissions: { allow: ["Bash"] } });
 
-      await configurer.install({ shakaHome: testShakaHome, permissionMode: "skip" });
+      await reload();
 
-      const settings = await Bun.file(`${testClaudeHome}/settings.json`).json();
-      expect(settings.permissions).toBeUndefined();
+      expect(await readPermissions()).toEqual({ allow: ["Bash"] });
+      expect(await Bun.file(recordPath()).exists()).toBe(false);
     });
 
-    test("merge is idempotent across repeated installs", async () => {
+    test("an install refuses settings whose rule lists it cannot read, and leaves them as they are", async () => {
+      const settings = JSON.stringify({ permissions: { ask: "Bash(mine *)" } });
+      await Bun.write(settingsPath(), settings);
       const configurer = new ClaudeProviderConfigurer({ claudeHome: testClaudeHome });
 
-      await configurer.install({ shakaHome: testShakaHome });
-      await configurer.install({ shakaHome: testShakaHome });
+      const result = await configurer.install({ shakaHome: testShakaHome });
 
-      const settings = await Bun.file(`${testClaudeHome}/settings.json`).json();
-      // Merging twice produces the same result
-      expect(settings.permissions.allow).toContain("Bash");
-      expect(settings.permissions.allow).toContain("mcp__shaka__*");
-      // No duplicates
-      const bashCount = settings.permissions.allow.filter((p: string) => p === "Bash").length;
-      expect(bashCount).toBe(1);
+      expect(result.ok).toBe(false);
+      expect(await Bun.file(settingsPath()).text()).toBe(settings);
+    });
+
+    test.skipIf(process.platform === "win32")(
+      "an install keeps the settings file private when it was",
+      async () => {
+        await writeSettings({});
+        await chmod(settingsPath(), 0o600);
+
+        await reload();
+
+        expect((await stat(settingsPath())).mode & 0o777).toBe(0o600);
+      },
+    );
+
+    test("uninstall removes the rules Shaka wrote, and nothing else", async () => {
+      await writeSettings({
+        permissions: { allow: ["Bash(npm test *)"], ask: ["Bash(mine *)"], deny: ["WebFetch"] },
+      });
+      await reload();
+      const configurer = new ClaudeProviderConfigurer({ claudeHome: testClaudeHome });
+
+      const result = await configurer.uninstall({ shakaHome: testShakaHome });
+
+      expect(result.ok).toBe(true);
+      expect(await readPermissions()).toEqual({
+        allow: ["Bash(npm test *)"],
+        ask: ["Bash(mine *)"],
+        deny: ["WebFetch"],
+      });
+      expect(await Bun.file(recordPath()).exists()).toBe(false);
+    });
+
+    test("installing again after an uninstall brings every rule back", async () => {
+      await reload();
+      const installed = await readPermissions();
+      const configurer = new ClaudeProviderConfigurer({ claudeHome: testClaudeHome });
+      await configurer.uninstall({ shakaHome: testShakaHome });
+
+      await reload();
+
+      expect(await readPermissions()).toEqual(installed);
+    });
+
+    test("the rules are out of date before an install and current after it", async () => {
+      await writeSettings({});
+      const configurer = new ClaudeProviderConfigurer({ claudeHome: testClaudeHome });
+      const before = await configurer.checkInstallation({ shakaHome: testShakaHome });
+
+      await reload();
+      const after = await configurer.checkInstallation({ shakaHome: testShakaHome });
+
+      expect(before.permissions).toEqual({
+        ok: false,
+        issue: "permission rules are out of date; run `shaka reload`",
+      });
+      expect(after.permissions).toEqual({ ok: true });
+    });
+
+    test("the rules are not checked when the user manages permissions", async () => {
+      await userManagesPermissions();
+      const configurer = new ClaudeProviderConfigurer({ claudeHome: testClaudeHome });
+
+      const status = await configurer.checkInstallation({ shakaHome: testShakaHome });
+
+      expect(status.permissions).toBeUndefined();
+    });
+
+    test("a record Shaka cannot read is reported, not guessed around", async () => {
+      await reload();
+      await Bun.write(recordPath(), "{ not json");
+      const configurer = new ClaudeProviderConfigurer({ claudeHome: testClaudeHome });
+
+      const installed = await configurer.install({ shakaHome: testShakaHome });
+      const status = await configurer.checkInstallation({ shakaHome: testShakaHome });
+
+      expect(installed.ok).toBe(false);
+      expect(status.permissions?.ok).toBe(false);
+      expect(status.permissions?.issue).toContain("claude-permissions.json");
     });
   });
 
@@ -1255,17 +1346,17 @@ console.log("multi");
 
     test("discovers hooks with matchers", async () => {
       await Bun.write(
-        `${testShakaHome}/system/hooks/security-validator.ts`,
+        `${testShakaHome}/system/hooks/tool-gate.ts`,
         `export const TRIGGER = ["tool.before"] as const;
 export const MATCHER = ["Bash", "Edit", "Write"] as const;
 console.log("security");
 `,
       );
       const hooks = await discoverHooks(`${testShakaHome}/system/hooks`);
-      const securityHooks = hooks.filter((h) => h.filename === "security-validator.ts");
-      expect(securityHooks).toHaveLength(1);
-      expect(securityHooks[0]?.event).toBe("tool.before");
-      expect(securityHooks[0]?.matchers).toEqual(["Bash", "Edit", "Write"]);
+      const gateHooks = hooks.filter((h) => h.filename === "tool-gate.ts");
+      expect(gateHooks).toHaveLength(1);
+      expect(gateHooks[0]?.event).toBe("tool.before");
+      expect(gateHooks[0]?.matchers).toEqual(["Bash", "Edit", "Write"]);
     });
   });
 

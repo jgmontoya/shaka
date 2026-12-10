@@ -83,6 +83,40 @@ Shaka uses canonical event names internally. Each provider maps them to its nati
 - **Codex:** `shaka init` registers a wrapper script in `~/.codex/hooks.json`; the wrapper sets `SHAKA_CODEX_SUBAGENT=true` for spawned subagents. Codex runs a hook only after you approve it, and only its terminal UI asks: after `shaka init`, or a reload that changes a hook, run `codex` in a terminal and approve the hooks. Codex stores each approval under the hook's position, so `shaka reload` leaves Shaka's entries and handlers where they are. Removing a Shaka hook still shifts the entries after it, and reload and uninstall warn when that moves another tool's hooks. `shaka doctor` reports the Shaka hooks Codex skips.
 - **Pi:** `shaka init` generates `~/.pi/agent/extensions/shaka.ts` from `defaults/pi/extension.ts`, injecting the install-time `SHAKA_HOME` and resolved tool manifests. Each handler shells to `shaka hook <event>` and short-circuits when `SHAKA_PI_SUBAGENT=true`.
 
+### What a `tool.before` Hook Can Decide
+
+Shaka ships no `tool.before` hook. One you add under `customizations/hooks/` answers the way a Claude Code `PreToolUse` hook does, and each adapter carries that answer to its provider:
+
+| Hook answer                                        | Claude Code                    | Codex                                             | opencode                              | Pi                                            |
+| -------------------------------------------------- | ------------------------------ | ------------------------------------------------- | ------------------------------------- | --------------------------------------------- |
+| Exit code 2                                        | Blocks; stderr is the reason   | Blocks; the wrapper turns it into a denial        | Blocks; the plugin throws with stderr | Blocks; the dispatcher exits 2 with stderr    |
+| `hookSpecificOutput.permissionDecision: "deny"`    | Blocks                         | Blocks                                            | Blocks; the plugin throws the reason  | Blocks; the dispatcher turns it into exit 2   |
+| `hookSpecificOutput.permissionDecision: "ask"`     | Asks the user                  | Blocks, and tells the model the user can run it   | Blocks                                | Blocks                                        |
+| Anything else, exit code 0                         | Runs                           | Runs                                              | Runs                                  | Runs                                          |
+
+A hook that exits 2 and also prints a decision gets Claude Code's reason (experiment 111): a printed `deny` gives its own reason in place of stderr, and a printed `ask` leaves stderr as the reason. The opencode plugin, Pi's dispatcher and the Codex wrapper follow the same order. The Codex wrapper hands Codex every refusal as a `deny`, because on exit 2 Codex reads only stderr and runs the tool when stderr is empty (Codex 0.174.0's source).
+
+Only Claude Code lets a hook ask. A Codex hook that answers `ask` fails open in Codex itself, an opencode 1.x plugin has no way to raise a permission prompt, and Pi's dispatcher runs in a subprocess without a UI, so the three adapters turn an ask into a block.
+
+## Permission Rules
+
+Shaka writes a short list of `ask` rules into the permission systems of the two providers that have one. The README's [Security](../README.md#security) section lists what the rules hold. This is where they live and who owns them:
+
+| Provider    | What Shaka writes                                                                                   | Record of ownership                                                       | Uninstall                         |
+| ----------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | --------------------------------- |
+| Claude Code | `permissions.ask` rules and `permissions.allow: mcp__shaka__*` in `~/.claude/settings.json`         | `claude-permissions.json` in Shaka's home: rules written, rules declined  | Removes the rules it wrote        |
+| Codex       | `~/.codex/rules/shaka.rules`, a regular file of `prefix_rule`s that all decide `prompt`             | The file itself; Shaka rewrites it whole                                  | Deletes the file                  |
+| opencode    | Nothing. Shaka does not read or write `opencode.json`                                               |                                                                           |                                   |
+| Pi          | Nothing                                                                                             |                                                                           |                                   |
+
+**Claude Code.** A reload changes only rules the record lists. It adds rules Shaka wants and the settings lack, removes rules Shaka wrote and no longer ships, and treats a written rule that is gone from the settings as declined: it prints one notice and never adds that rule again. A rule you add back yourself is yours from then on. When none of the recorded rules are in the settings, Shaka takes the settings file for a reset one and installs every rule again. The record describes one machine's settings file, so a Shaka home shared between machines is not supported: each machine would take the other's record for its own. Versions up to 0.17 kept no record, so the first reload after upgrading adopts the `ask` rules and the MCP wildcard those versions wrote and replaces them. It leaves their bare tool allows (`Bash`, `Read`, `Edit` and the rest) in place, because nothing tells them apart from allows you wrote. The settings file is replaced in one step and keeps its permission bits.
+
+**Codex.** Codex loads every regular `*.rules` file in `~/.codex/rules/` and applies the strictest matching decision, so your "always allow" entries in `default.rules` cannot override a Shaka rule. It skips a linked rules file, and it drops every rules file when one of them fails to parse. Shaka therefore writes a regular file, and only after `codex execpolicy check` on the installed Codex has loaded a copy from a temporary directory. When that check fails, Shaka removes its rules file, warns, and finishes the rest of the install. A `prefix_rule` matches the words a command starts with, which is why a force flag placed after the remote gets past the Codex rules.
+
+**Shaka's own subprocesses** carry their permissions on the command line and need nothing from your settings: workflow steps run as `claude -p --allowedTools <list>` and `codex exec --sandbox workspace-write`, and Codex inference runs with `--sandbox read-only`.
+
+`permissions.managed: false` in `config.json` stops Shaka from writing or updating rules. A reload then leaves the rules already in place as they are, and `shaka doctor` prints no `Permissions` line. To remove them, delete them yourself, or run `shaka uninstall`, which still removes the rules Shaka wrote. Shaka's own subprocesses keep their command-line permissions either way.
+
 ## Tool Integration
 
 Tools live once in `defaults/system/tools/` (canonical) with `customizations/tools/` overrides. `shaka init` and `shaka reload` generate native registrations from that resolved set, while MCP discovers the same definitions at runtime. Tools supplied only through `shaka mcp serve --tools-dir` stay MCP-only. Shipped tools: `inference` (provider-agnostic AI calls) and `memory-search` (project-scoped session, learning, and compiled-knowledge lookup).

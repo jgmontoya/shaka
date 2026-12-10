@@ -68,7 +68,15 @@ function logInstallationStatus(status: InstallationStatus): boolean {
     const { ok, issue } = status.instructions;
     console.log(`    Instructions:  ${formatStatus(ok, issue)}`);
   }
-  return !isFullyInstalled(status) || status.instructions?.ok === false;
+  if (status.permissions) {
+    const { ok, issue } = status.permissions;
+    console.log(`    Permissions:   ${formatStatus(ok, issue)}`);
+  }
+  return (
+    !isFullyInstalled(status) ||
+    status.instructions?.ok === false ||
+    status.permissions?.ok === false
+  );
 }
 
 function logSkippedInstallationStatus(): void {
@@ -89,8 +97,9 @@ async function logProviderHealth(provider: ProviderConfigurer): Promise<boolean>
 }
 
 /**
- * Whether the provider is wired up. The instructions copy is left out: it goes stale
- * whenever the user edits their standing orders, which doesn't make the provider uninstalled.
+ * Whether the provider is wired up. The instructions copy and the permission rules are left
+ * out: they go stale when the user edits their standing orders or a release changes the
+ * rules, which doesn't make the provider uninstalled.
  */
 function isFullyInstalled(status: InstallationStatus): boolean {
   return (
