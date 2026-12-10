@@ -3,7 +3,7 @@
  *
  * Claude Code: JSONL — one JSON object per line, streamed (deduped by uuid).
  * Codex:       JSONL rollout — completed conversation items plus tool calls.
- * opencode:    Single JSON object from `opencode export` — messages[] array.
+ * opencode:    Single JSON object from `opencode session export` — messages[] array.
  * Pi:          JSONL — session records; only `type:"message"` lines carry conversation content.
  *
  * Each parser normalizes its input to NormalizedMessage[] for downstream consumption.
@@ -309,25 +309,28 @@ interface OpencodeExport {
   messages?: (OpencodeMessage | null)[];
 }
 
+/** One OpenCode 2 session record; only `user` and `assistant` records are conversation. */
 interface OpencodeMessage {
-  info?: { role?: string };
-  parts?: (OpencodePart | null)[];
+  type?: string;
+  text?: string;
+  content?: (OpencodeContent | null)[];
 }
 
-interface OpencodePart {
-  type: string;
+interface OpencodeContent {
+  type?: string;
   text?: string;
-  tool?: string;
+  name?: string;
 }
 
 /**
- * Parse an opencode export JSON string into normalized messages.
+ * Parse an OpenCode 2 `session export` JSON string into normalized messages.
  *
  * Handles:
- * - User and assistant messages from messages[] array
- * - Text parts extracted from parts[]
- * - Tool parts annotated as [Tool: name]
- * - step-start and step-finish parts are skipped
+ * - `user` records: the text the user typed
+ * - `assistant` records: text parts, and tool calls annotated as [Tool: name];
+ *   reasoning is left out
+ * - Every other record (synthetic and system messages, shells, compactions,
+ *   agent and model switches, idle markers) is skipped: nobody typed it
  * - Malformed JSON handled gracefully
  */
 export function parseOpencodeTranscript(exportJson: string): NormalizedMessage[] {
@@ -353,26 +356,27 @@ export function parseOpencodeTranscript(exportJson: string): NormalizedMessage[]
 }
 
 function normalizeOpencodeMessage(msg: OpencodeMessage | null): NormalizedMessage | null {
-  const role = msg?.info?.role;
-  if (role !== "user" && role !== "assistant") return null;
-  if (!Array.isArray(msg?.parts)) return null;
+  if (msg?.type === "user") {
+    return msg.text ? { role: "user", content: msg.text } : null;
+  }
+  if (msg?.type !== "assistant" || !Array.isArray(msg.content)) return null;
 
   const textParts: string[] = [];
   const toolParts: string[] = [];
 
-  for (const part of msg.parts) {
+  for (const part of msg.content) {
     if (part?.type === "text" && part.text) {
       textParts.push(part.text);
-    } else if (part?.type === "tool" && part.tool) {
-      toolParts.push(`[Tool: ${part.tool}]`);
+    } else if (part?.type === "tool" && part.name) {
+      toolParts.push(`[Tool: ${part.name}]`);
     }
-    // step-start, step-finish are intentionally skipped
+    // reasoning is intentionally skipped
   }
 
-  const combined = [...textParts, ...toolParts].filter(Boolean).join("\n");
+  const combined = [...textParts, ...toolParts].join("\n");
   if (!combined) return null;
 
-  return { role, content: combined };
+  return { role: "assistant", content: combined };
 }
 
 // --- Pi JSONL Parser ---
