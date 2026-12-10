@@ -22,8 +22,9 @@ WORKDIR /home/shakaUser
 RUN curl -fsSL https://bun.sh/install | bash
 ENV PATH="/home/shakaUser/.bun/bin:${PATH}"
 
-# Install opencode (user-level — everything under ~/.opencode/)
-RUN curl -fsSL https://opencode.ai/install | bash
+# Install OpenCode 2 (user-level — everything under ~/.opencode/). The
+# unversioned installer still installs OpenCode 1, which Shaka refuses.
+RUN curl -fsSL https://opencode.ai/v2/install | bash
 ENV PATH="/home/shakaUser/.opencode/bin:${PATH}"
 
 # Set up app directory
