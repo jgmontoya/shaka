@@ -4,55 +4,26 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { discoverToolsWithOverrides } from "../../../src/mcp/tool-discovery";
-import { renderOpencodeToolSchema } from "../../../src/providers/opencode/tool-schema";
+import { OpencodeProviderConfigurer } from "../../../src/providers/opencode/configurer";
 import { PiProviderConfigurer } from "../../../src/providers/pi/configurer";
 import { buildToolManifests } from "../../../src/providers/tool-manifest";
-
-interface RecordedSchema {
-  type: "string" | "number" | "boolean";
-  required: boolean;
-  enumValues?: string[];
-  description?: string;
-  optional(): RecordedSchema;
-  describe(value: string): RecordedSchema;
-}
-
-function recordedSchema(type: RecordedSchema["type"], enumValues?: string[]): RecordedSchema {
-  return {
-    type,
-    required: true,
-    enumValues,
-    optional() {
-      this.required = false;
-      return this;
-    },
-    describe(value) {
-      this.description = value;
-      return this;
-    },
-  };
-}
-
-const recordingZ = {
-  string: () => recordedSchema("string"),
-  number: () => recordedSchema("number"),
-  boolean: () => recordedSchema("boolean"),
-  enum: (values: string[]) => recordedSchema("string", values),
-};
-
-function evaluateOpencodeSchema(source: string): Record<string, RecordedSchema> {
-  return Function("z", `return (${source});`)(recordingZ) as Record<string, RecordedSchema>;
-}
+import { fakeOpencode } from "./opencode/fake-opencode";
 
 describe.skipIf(process.platform === "win32")("native tool schema parity", () => {
   let root: string;
   let shakaHome: string;
   let piHome: string;
+  let opencodeConfigDir: string;
+  let inheritedGuard: string | undefined;
 
   beforeEach(async () => {
+    // The recursion guard turns the plugin off, which would leave it no tools.
+    inheritedGuard = process.env.SHAKA_OPENCODE_SUBAGENT;
+    delete process.env.SHAKA_OPENCODE_SUBAGENT;
     root = await mkdtemp(join(tmpdir(), "shaka-native-tool-parity-"));
     shakaHome = join(root, "shaka");
     piHome = join(root, "pi", "agent");
+    opencodeConfigDir = join(root, "opencode");
     await mkdir(shakaHome, { recursive: true });
     await mkdir(join(shakaHome, "skills"), { recursive: true });
     const shippedSystem = join(import.meta.dir, "..", "..", "..", "defaults", "system");
@@ -60,10 +31,11 @@ describe.skipIf(process.platform === "win32")("native tool schema parity", () =>
   });
 
   afterEach(async () => {
+    if (inheritedGuard !== undefined) process.env.SHAKA_OPENCODE_SUBAGENT = inheritedGuard;
     await rm(root, { recursive: true, force: true });
   });
 
-  test("MCP, Pi, and opencode preserve every shipped canonical schema field", async () => {
+  test("MCP, Pi, and OpenCode get every shipped canonical schema unchanged", async () => {
     const manifests = await buildToolManifests(shakaHome);
     const mcpTools = await discoverToolsWithOverrides(
       join(shakaHome, "system", "tools"),
@@ -80,44 +52,47 @@ describe.skipIf(process.platform === "win32")("native tool schema parity", () =>
       piHome,
       runSmokeLoad: async () => ({ exitCode: 0, stderr: "" }),
     });
-    const installResult = await piConfigurer.install({ shakaHome });
-    if (!installResult.ok) throw installResult.error;
-    const registeredTools: Array<{
-      name: string;
-      description: string;
-      parameters: unknown;
-    }> = [];
+    const piInstall = await piConfigurer.install({ shakaHome });
+    if (!piInstall.ok) throw piInstall.error;
+    const piTools: Array<{ name: string; description: string; parameters: unknown }> = [];
     const extension = await import(
       `${pathToFileURL(join(piHome, "extensions", "shaka.ts")).href}?t=${Date.now()}`
     );
     extension.default({
       on() {},
-      registerTool(tool: (typeof registeredTools)[number]) {
-        registeredTools.push(tool);
+      registerTool(tool: (typeof piTools)[number]) {
+        piTools.push(tool);
       },
     });
 
-    for (const manifest of manifests) {
-      const piTool = registeredTools.find((tool) => tool.name === manifest.name);
-      expect(piTool).toEqual(
-        expect.objectContaining({
-          description: manifest.description,
-          parameters: manifest.inputSchema,
-        }),
-      );
+    const opencodeConfigurer = new OpencodeProviderConfigurer({
+      opencodeConfigDir,
+      readOpencodeVersion: async () => "opencode v2.5.1",
+    });
+    const opencodeInstall = await opencodeConfigurer.install({ shakaHome });
+    if (!opencodeInstall.ok) throw opencodeInstall.error;
+    const plugin = await import(
+      `${pathToFileURL(join(opencodeConfigDir, "plugins", "shaka.ts")).href}?t=${Date.now()}`
+    );
+    const opencode = fakeOpencode(root);
+    const stopPlugin = await plugin.default.setup(opencode.ctx);
+    await stopPlugin?.();
 
-      const opencodeSchema = evaluateOpencodeSchema(renderOpencodeToolSchema(manifest.inputSchema));
-      const required = new Set(manifest.inputSchema.required ?? []);
-      for (const [propertyName, property] of Object.entries(manifest.inputSchema.properties)) {
-        expect(opencodeSchema[propertyName]).toEqual(
-          expect.objectContaining({
-            type: property.type,
-            required: required.has(propertyName),
-            enumValues: property.enum,
-            description: property.description,
-          }),
-        );
-      }
-    }
+    expect(
+      piTools.map(({ name, description, parameters }) => ({ name, description, parameters })),
+    ).toEqual(
+      manifests.map(({ name, description, inputSchema }) => ({
+        name,
+        description,
+        parameters: inputSchema,
+      })),
+    );
+    expect(
+      opencode.tools.map(({ name, description, input }) => ({
+        name,
+        description,
+        inputSchema: input,
+      })),
+    ).toEqual(manifests);
   });
 });

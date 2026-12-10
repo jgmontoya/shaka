@@ -1,15 +1,11 @@
 /**
- * opencode provider configuration.
- * Creates in-process plugin in ~/.config/opencode/plugins/.
+ * OpenCode 2 provider configuration.
  *
- * opencode discovers plugins from two locations:
- *   1. .opencode/plugins/ in the current working directory (project-local)
- *   2. ~/.config/opencode/plugins/ (global)
- *
- * Shaka installs to the global path so the plugin works from any directory.
- *
- * Hooks are discovered from ${shakaHome}/system/hooks/*.ts and ${shakaHome}/customizations/hooks/*.ts
- * The generated plugin calls hooks via subprocess to maintain compatibility.
+ * Installs Shaka's plugin as `<opencode config>/plugins/shaka.ts`, the global
+ * plugin folder, so it works in every directory. The plugin is rendered from
+ * `defaults/opencode/plugin.ts` with the hooks discovered in
+ * ${shakaHome}/system/hooks and ${shakaHome}/customizations/hooks, and runs
+ * each hook as a subprocess with Claude Code's hook input.
  */
 
 import { mkdir, rename, unlink } from "node:fs/promises";
@@ -119,7 +115,7 @@ export class OpencodeProviderConfigurer implements ProviderConfigurer {
 
       const manifests = await buildToolManifests(config.shakaHome);
       const hooks = await discoverAllHooks(config.shakaHome);
-      const pluginContent = renderOpencodePlugin(config, hooks, manifests);
+      const pluginContent = await renderOpencodePlugin(config.shakaHome, hooks, manifests);
       // Before anything is written, so an agent it cannot render changes nothing.
       const agents = await renderOpencodeAgents(config.shakaHome);
 
