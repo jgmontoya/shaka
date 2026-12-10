@@ -29,7 +29,8 @@ export function compileOpencodeCommand(
   const frontmatter = buildFrontmatter({
     description: fields.description,
     model: fields.model,
-    subtask: fields.subtask,
+    // OpenCode 2 still reads `subtask`, as a deprecated alias of `subagent`.
+    subagent: fields.subtask,
   });
 
   return {
