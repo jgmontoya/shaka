@@ -5,9 +5,12 @@ import { OPENCODE_INFERENCE_AGENT } from "./agents";
 export function parseOpencodeJsonStream(stdout: string): {
   sessionId: string | null;
   text: string;
+  /** The message of the first error event: OpenCode 2 reports a failed run there, not on stderr. */
+  error: string | null;
 } {
   const lines = stdout.split("\n");
   let sessionId: string | null = null;
+  let error: string | null = null;
   const textParts: string[] = [];
   for (const line of lines) {
     if (!line.trim()) continue;
@@ -19,11 +22,14 @@ export function parseOpencodeJsonStream(stdout: string): {
       if (evt.type === "text" && typeof evt.part?.text === "string") {
         textParts.push(evt.part.text);
       }
+      if (error === null && evt.type === "error" && typeof evt.error?.message === "string") {
+        error = evt.error.message;
+      }
     } catch {
       // Skip malformed event lines; opencode output is best-effort.
     }
   }
-  return { sessionId, text: textParts.join("") };
+  return { sessionId, text: textParts.join(""), error };
 }
 
 export const opencodeInference = {
@@ -56,7 +62,7 @@ export const opencodeInference = {
       timeout: options.timeout,
     });
 
-    const { sessionId, text } = parseOpencodeJsonStream(result.stdout);
+    const { sessionId, text, error } = parseOpencodeJsonStream(result.stdout);
     if (sessionId) {
       // `--standalone` keeps the cleanup from starting the user's background
       // service (experiment 117).
@@ -68,7 +74,7 @@ export const opencodeInference = {
     }
 
     if (result.exitCode !== 0) {
-      return cliFailure(result, `OpenCode CLI error: ${result.stderr}`, "opencode-cli");
+      return cliFailure(result, `OpenCode CLI error: ${error ?? result.stderr}`, "opencode-cli");
     }
 
     return parseResponse(text, options.expectJson, "opencode-cli");
