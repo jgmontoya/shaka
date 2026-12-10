@@ -6,9 +6,19 @@ import { removeLink } from "../../../../src/platform/paths";
 import { installCommandsForProviders } from "../../../../src/providers/command-orchestrator";
 import { OpencodeProviderConfigurer } from "../../../../src/providers/opencode/configurer";
 
+/** What OpenCode 2.5.1 prints for `opencode --version`. */
+const supportedVersion = async () => "opencode v2.5.1";
+
 describe("OpencodeProviderConfigurer", () => {
   let testProjectRoot = "";
   let testShakaHome = "";
+
+  function createConfigurer(readOpencodeVersion = supportedVersion) {
+    return new OpencodeProviderConfigurer({
+      opencodeConfigDir: testProjectRoot,
+      readOpencodeVersion,
+    });
+  }
 
   beforeEach(async () => {
     const testId = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -80,14 +90,61 @@ You are a text-only inference assistant.
 
   describe("name", () => {
     test("returns opencode", () => {
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
       expect(configurer.name).toBe("opencode");
+    });
+  });
+
+  describe("OpenCode version", () => {
+    test("install refuses OpenCode 1 and leaves no plugin behind", async () => {
+      const configurer = createConfigurer(async () => "1.19.6");
+
+      const result = await configurer.install({ shakaHome: testShakaHome });
+
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error.message).toContain("needs OpenCode 2 or later");
+      expect(result.error.message).toContain('"1.19.6"');
+      expect(result.error.message).toContain("opencode upgrade --major");
+      expect(await Bun.file(join(testProjectRoot, "plugins", "shaka.ts")).exists()).toBe(false);
+    });
+
+    test("install refuses a version it cannot read, naming what opencode printed", async () => {
+      const configurer = createConfigurer(async () => "command not found: opencode");
+
+      const result = await configurer.install({ shakaHome: testShakaHome });
+
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error.message).toContain('"command not found: opencode"');
+    });
+
+    test("install accepts a later major", async () => {
+      const configurer = createConfigurer(async () => "opencode v3.0.0");
+
+      const result = await configurer.install({ shakaHome: testShakaHome });
+
+      expect(result.ok).toBe(true);
+    });
+
+    test("health reports a supported version", async () => {
+      const health = await createConfigurer().checkHealth();
+
+      expect(health).toEqual([{ label: "Version", ok: true }]);
+    });
+
+    test("health reports OpenCode 1 with the upgrade hint", async () => {
+      const health = await createConfigurer(async () => "1.19.6").checkHealth();
+
+      expect(health).toHaveLength(1);
+      expect(health[0]?.ok).toBe(false);
+      expect(health[0]?.issue).toContain("opencode upgrade --major");
     });
   });
 
   describe("installHooks", () => {
     test("creates plugins directory in opencode config dir", async () => {
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       const result = await configurer.install({ shakaHome: testShakaHome });
 
@@ -97,7 +154,7 @@ You are a text-only inference assistant.
     });
 
     test("creates shaka.ts plugin file", async () => {
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       await configurer.install({ shakaHome: testShakaHome });
 
@@ -110,7 +167,7 @@ You are a text-only inference assistant.
     });
 
     test("plugin includes discovered hooks in header comment", async () => {
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       await configurer.install({ shakaHome: testShakaHome });
 
@@ -119,7 +176,7 @@ You are a text-only inference assistant.
     });
 
     test("plugin includes runHookRaw helper function", async () => {
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       await configurer.install({ shakaHome: testShakaHome });
 
@@ -128,7 +185,7 @@ You are a text-only inference assistant.
     });
 
     test("plugin bounds raw hooks with timeout and drains stderr", async () => {
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       await configurer.install({ shakaHome: testShakaHome });
 
@@ -141,7 +198,7 @@ You are a text-only inference assistant.
     });
 
     test("plugin skips failed session-start hook output when building context", async () => {
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       await configurer.install({ shakaHome: testShakaHome });
 
@@ -152,7 +209,7 @@ You are a text-only inference assistant.
     });
 
     test("plugin includes system.transform hook for session.start", async () => {
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       await configurer.install({ shakaHome: testShakaHome });
 
@@ -167,7 +224,7 @@ You are a text-only inference assistant.
         `${testShakaHome}/system/hooks/format-reminder.ts`,
         `export const TRIGGER = ["prompt.submit"] as const;\nconsole.log("format");\n`,
       );
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       await configurer.install({ shakaHome: testShakaHome });
 
@@ -196,7 +253,7 @@ You are a text-only inference assistant.
 console.log("format");
 `,
       );
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       await configurer.install({ shakaHome: testShakaHome });
 
@@ -212,7 +269,7 @@ console.log("format");
 export const MATCHER = ["Bash", "Edit"] as const;
 `,
       );
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       await configurer.install({ shakaHome: testShakaHome });
 
@@ -227,7 +284,7 @@ export const MATCHER = ["Bash", "Edit"] as const;
 export const MATCHER = ["Bash"] as const;
 `,
       );
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       await configurer.install({ shakaHome: testShakaHome });
 
@@ -245,7 +302,7 @@ export const MATCHER = ["Bash"] as const;
 export const MATCHER = ["Bash"] as const;
 `,
       );
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       await configurer.install({ shakaHome: testShakaHome });
 
@@ -261,7 +318,7 @@ export const MATCHER = ["Bash"] as const;
 export const MATCHER = ["Bash"] as const;
 `,
       );
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       await configurer.install({ shakaHome: testShakaHome });
 
@@ -281,7 +338,7 @@ export const MATCHER = ["Bash"] as const;
 console.log("session end");
 `,
       );
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       await configurer.install({ shakaHome: testShakaHome });
 
@@ -298,7 +355,7 @@ console.log("session end");
 console.log("session end");
 `,
       );
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       await configurer.install({ shakaHome: testShakaHome });
 
@@ -314,7 +371,7 @@ console.log("session end");
 console.log("session end");
 `,
       );
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       await configurer.install({ shakaHome: testShakaHome });
 
@@ -331,7 +388,7 @@ console.log("session end");
 console.log("session end");
 `,
       );
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       await configurer.install({ shakaHome: testShakaHome });
 
@@ -348,7 +405,7 @@ console.log("session end");
 console.log("session end");
 `,
       );
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       await configurer.install({ shakaHome: testShakaHome });
 
@@ -360,7 +417,7 @@ console.log("session end");
 
     test("does not generate event handler when no session.end hooks", async () => {
       // Only session.start hook exists (from beforeEach)
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       await configurer.install({ shakaHome: testShakaHome });
 
@@ -375,7 +432,7 @@ console.log("session end");
 console.log("tool after");
 `,
       );
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       await configurer.install({ shakaHome: testShakaHome });
 
@@ -390,7 +447,7 @@ console.log("tool after");
 console.log("session end");
 `,
       );
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       const result = await configurer.install({ shakaHome: testShakaHome });
 
@@ -422,7 +479,7 @@ export const MATCHER = ["Bash"] as const;
 console.log("format");
 `,
       );
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       const result = await configurer.install({ shakaHome: testShakaHome });
 
@@ -430,7 +487,7 @@ console.log("format");
     });
 
     test("exports a plugin function, not a plain object", async () => {
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       await configurer.install({ shakaHome: testShakaHome });
 
@@ -442,7 +499,7 @@ console.log("format");
     });
 
     test("validates generated plugin syntax", async () => {
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       const result = await configurer.install({ shakaHome: testShakaHome });
 
@@ -458,7 +515,7 @@ console.log("format");
     // tool defs in one place (defaults/system/tools/) regardless of provider.
 
     test("plugin declares memory-search and inference tools", async () => {
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
       await configurer.install({ shakaHome: testShakaHome });
 
       const content = await Bun.file(`${testProjectRoot}/plugins/shaka.ts`).text();
@@ -478,7 +535,7 @@ console.log("format");
           execute: async () => "ok",
         };`,
       );
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       await configurer.install({ shakaHome: testShakaHome });
 
@@ -487,7 +544,7 @@ console.log("format");
     });
 
     test("schema validation failure preserves the previous plugin", async () => {
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
       const firstResult = await configurer.install({ shakaHome: testShakaHome });
       expect(firstResult.ok).toBe(true);
       const pluginPath = `${testProjectRoot}/plugins/shaka.ts`;
@@ -511,13 +568,14 @@ console.log("format");
     });
 
     test("syntax validation failure preserves the previous plugin", async () => {
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
       const firstResult = await configurer.install({ shakaHome: testShakaHome });
       expect(firstResult.ok).toBe(true);
       const pluginPath = `${testProjectRoot}/plugins/shaka.ts`;
       const previousPlugin = await Bun.file(pluginPath).text();
       const rejectingConfigurer = new OpencodeProviderConfigurer({
         opencodeConfigDir: testProjectRoot,
+        readOpencodeVersion: supportedVersion,
         validatePluginSyntax: async () => ({
           ok: false as const,
           error: new Error("generated syntax rejected"),
@@ -531,13 +589,14 @@ console.log("format");
     });
 
     test("syntax validator exceptions preserve the plugin without leaving a temporary artifact", async () => {
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
       const firstResult = await configurer.install({ shakaHome: testShakaHome });
       expect(firstResult.ok).toBe(true);
       const pluginPath = `${testProjectRoot}/plugins/shaka.ts`;
       const previousPlugin = await Bun.file(pluginPath).text();
       const throwingConfigurer = new OpencodeProviderConfigurer({
         opencodeConfigDir: testProjectRoot,
+        readOpencodeVersion: supportedVersion,
         validatePluginSyntax: async () => {
           throw new Error("validator crashed");
         },
@@ -553,7 +612,7 @@ console.log("format");
     });
 
     test("tool execute shells to `shaka tool <name>`", async () => {
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
       await configurer.install({ shakaHome: testShakaHome });
 
       const content = await Bun.file(`${testProjectRoot}/plugins/shaka.ts`).text();
@@ -568,7 +627,7 @@ console.log("format");
       // turn — the same risk `runAgentStep` mitigates with a 500ms SIGKILL
       // follow-up. Substring-asserted because the plugin runs in opencode's
       // runtime; live spawn would require docker.
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
       await configurer.install({ shakaHome: testShakaHome });
 
       const content = await Bun.file(`${testProjectRoot}/plugins/shaka.ts`).text();
@@ -577,7 +636,7 @@ console.log("format");
     });
 
     test("runShakaTool does not wait for stream EOF after the timeout grace window", async () => {
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
       await configurer.install({ shakaHome: testShakaHome });
 
       const content = await Bun.file(`${testProjectRoot}/plugins/shaka.ts`).text();
@@ -594,7 +653,7 @@ console.log("format");
       // subprocess hangs. Substring-asserted on the generator output
       // because the plugin runs in opencode's runtime, not in this
       // process (same module-load constraint as Pi's extension template).
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
       await configurer.install({ shakaHome: testShakaHome });
 
       const content = await Bun.file(`${testProjectRoot}/plugins/shaka.ts`).text();
@@ -609,7 +668,7 @@ console.log("format");
     });
 
     test("tool args use zod ZodRawShape, not JSON Schema (Exp 53 — opencode rejects JSON Schema)", async () => {
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
       await configurer.install({ shakaHome: testShakaHome });
 
       const content = await Bun.file(`${testProjectRoot}/plugins/shaka.ts`).text();
@@ -636,7 +695,7 @@ console.log("format");
         `${testShakaHome}/system/commands/commit.md`,
         "---\ndescription: Create a commit\n---\nAnalyze staged changes.\n\n$ARGUMENTS",
       );
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       await installWithCommands(configurer);
 
@@ -652,7 +711,7 @@ console.log("format");
         `${testShakaHome}/system/commands/commit.md`,
         "---\ndescription: Create a commit\n---\nBody",
       );
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       await installWithCommands(configurer);
       expect(await Bun.file(`${testProjectRoot}/commands/commit.md`).exists()).toBe(true);
@@ -672,7 +731,7 @@ console.log("format");
         `${testShakaHome}/system/commands/commit.md`,
         "---\ndescription: Create a commit\n---\nGenerated body",
       );
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       await installWithCommands(configurer);
       await installWithCommands(configurer);
@@ -685,7 +744,7 @@ console.log("format");
     });
 
     test("checkInstallation includes commands status", async () => {
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       await configurer.install({ shakaHome: testShakaHome });
       const status = await configurer.checkInstallation({ shakaHome: testShakaHome });
@@ -701,7 +760,7 @@ console.log("format");
         `${testShakaHome}/system/commands/deploy.md`,
         `---\ndescription: Deploy\ncwd: ${projectDir}\n---\nDeploy body`,
       );
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       await installWithCommands(configurer);
 
@@ -720,7 +779,7 @@ console.log("format");
         `${testShakaHome}/system/commands/deploy.md`,
         `---\ndescription: Deploy\ncwd: ${projectDir}\n---\nDeploy body`,
       );
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
       await installWithCommands(configurer);
       await rm(commandPath, { force: true });
 
@@ -734,7 +793,7 @@ console.log("format");
       await mkdir(`${testShakaHome}/system/commands`, { recursive: true });
       const commandPath = `${testShakaHome}/system/commands/commit.md`;
       await Bun.write(commandPath, "---\ndescription: Commit\n---\nCommit body");
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
       await installWithCommands(configurer);
       await rm(commandPath, { force: true });
 
@@ -750,7 +809,7 @@ console.log("format");
         `${testShakaHome}/system/commands/deploy.md`,
         "---\ndescription: Deploy\ncwd: /nonexistent/path\n---\nBody",
       );
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       await installWithCommands(configurer);
 
@@ -768,7 +827,7 @@ console.log("format");
         `${testShakaHome}/system/commands/deploy.md`,
         `---\ndescription: Deploy\ncwd: ${projectDir}\n---\nBody`,
       );
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       await installWithCommands(configurer);
       expect(await Bun.file(join(projectDir, ".opencode", "commands", "deploy.md")).exists()).toBe(
@@ -788,7 +847,7 @@ console.log("format");
         `${testShakaHome}/system/commands/test-cmd.md`,
         "---\ndescription: Test\nmodel: sonnet\nproviders:\n  opencode:\n    model: anthropic/claude-sonnet-4-5\n---\nBody",
       );
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       await installWithCommands(configurer);
 
@@ -808,7 +867,7 @@ console.log("format");
         `${testShakaHome}/customizations/commands/commit.md`,
         "---\ndescription: Custom commit\n---\nCustom body",
       );
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       await installWithCommands(configurer);
 
@@ -823,7 +882,7 @@ console.log("format");
     const configPath = () => join(testProjectRoot, "opencode.json");
 
     test("install does not create it", async () => {
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       await configurer.install({ shakaHome: testShakaHome });
 
@@ -833,7 +892,7 @@ console.log("format");
     test("install leaves the user's file as it is, comments and all", async () => {
       const userConfig = '{\n  // my model\n  "model": "anthropic/claude-sonnet-4-5",\n}\n';
       await Bun.write(configPath(), userConfig);
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       const result = await configurer.install({ shakaHome: testShakaHome });
 
@@ -844,7 +903,7 @@ console.log("format");
 
   describe("uninstall", () => {
     test("removes shaka.ts plugin file", async () => {
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
       await configurer.install({ shakaHome: testShakaHome });
 
       const result = await configurer.uninstall({ shakaHome: testShakaHome });
@@ -855,7 +914,7 @@ console.log("format");
     });
 
     test("succeeds if plugin file does not exist", async () => {
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       const result = await configurer.uninstall({ shakaHome: testShakaHome });
 
@@ -865,7 +924,7 @@ console.log("format");
 
   describe("checkInstallation", () => {
     test("returns all ok when fully installed", async () => {
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
       await configurer.install({ shakaHome: testShakaHome });
 
       const result = await configurer.checkInstallation({ shakaHome: testShakaHome });
@@ -877,7 +936,7 @@ console.log("format");
     });
 
     test("returns hooks not ok when plugin missing", async () => {
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
 
       const result = await configurer.checkInstallation({ shakaHome: testShakaHome });
 
@@ -886,7 +945,7 @@ console.log("format");
     });
 
     test("detects wrong-target agents symlink", async () => {
-      const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: testProjectRoot });
+      const configurer = createConfigurer();
       await configurer.install({ shakaHome: testShakaHome });
 
       // Create a symlink pointing to wrong location

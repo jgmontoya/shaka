@@ -31,6 +31,7 @@ import type {
   InstallConfig,
   InstallationStatus,
   ProviderConfigurer,
+  ProviderHealthItem,
 } from "../types";
 import {
   checkOpencodeCommands,
@@ -39,6 +40,7 @@ import {
 } from "./commands";
 import { renderOpencodePlugin } from "./plugin-template";
 import { validateOpencodePluginSyntax } from "./plugin-validation";
+import { opencodeVersionProblem, readOpencodeVersion } from "./version";
 
 /** Resolve the global opencode config directory (XDG-compliant). */
 function defaultOpencodeConfigDir(): string {
@@ -83,13 +85,16 @@ export class OpencodeProviderConfigurer implements ProviderConfigurer {
   };
   private readonly opencodeConfigDir: string;
   private readonly validatePluginSyntax: typeof validateOpencodePluginSyntax;
+  private readonly readOpencodeVersion: typeof readOpencodeVersion;
 
   constructor(options?: {
     opencodeConfigDir?: string;
     validatePluginSyntax?: typeof validateOpencodePluginSyntax;
+    readOpencodeVersion?: typeof readOpencodeVersion;
   }) {
     this.opencodeConfigDir = options?.opencodeConfigDir ?? defaultOpencodeConfigDir();
     this.validatePluginSyntax = options?.validatePluginSyntax ?? validateOpencodePluginSyntax;
+    this.readOpencodeVersion = options?.readOpencodeVersion ?? readOpencodeVersion;
     this.skillsDir = join(this.opencodeConfigDir, "skills");
   }
 
@@ -97,8 +102,17 @@ export class OpencodeProviderConfigurer implements ProviderConfigurer {
     return Bun.which("opencode") !== null;
   }
 
+  async checkHealth(): Promise<ProviderHealthItem[]> {
+    const problem = opencodeVersionProblem(await this.readOpencodeVersion());
+    if (problem) return [{ label: "Version", ok: false, issue: problem }];
+    return [{ label: "Version", ok: true }];
+  }
+
   async install(config: InstallConfig): Promise<Result<void, Error>> {
     try {
+      const versionProblem = opencodeVersionProblem(await this.readOpencodeVersion());
+      if (versionProblem) return err(new Error(versionProblem));
+
       const manifests = await buildToolManifests(config.shakaHome);
       const hooks = await discoverAllHooks(config.shakaHome);
       const pluginContent = renderOpencodePlugin(config, hooks, manifests);

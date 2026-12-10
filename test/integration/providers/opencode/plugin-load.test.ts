@@ -161,7 +161,10 @@ async function loadPlugin(options?: {
   toolTimeoutMs?: number;
   toolKillGraceMs?: number;
 }): Promise<(ctx: { directory: string }) => Promise<PluginHooks>> {
-  const configurer = new OpencodeProviderConfigurer({ opencodeConfigDir: OPENCODE_DIR });
+  const configurer = new OpencodeProviderConfigurer({
+    opencodeConfigDir: OPENCODE_DIR,
+    readOpencodeVersion: async () => "opencode v2.5.1",
+  });
   const result = await configurer.install({ shakaHome: SHAKA_HOME });
   if (!result.ok) throw result.error;
   const generatedPath = join(PLUGINS_DIR, "shaka.ts");
