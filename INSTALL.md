@@ -8,7 +8,7 @@ Get Shaka running in under 5 minutes.
 - [Git](https://git-scm.com/)
 - At least one AI coding assistant:
   - [Claude Code](https://claude.ai/download) (`claude` CLI)
-  - [opencode](https://opencode.ai/) (`opencode` CLI)
+  - [opencode](https://opencode.ai/) 2 or later (`opencode` CLI). opencode's default installer still installs opencode 1, which Shaka refuses: upgrade with `opencode upgrade --major`, or install from `https://opencode.ai/v2/install`
   - [Codex](https://developers.openai.com/codex/cli/) (`codex` CLI)
   - [Pi](https://pi.dev) (`pi` CLI — `bun add -g @earendil-works/pi-coding-agent`)
 
@@ -276,7 +276,7 @@ shaka uninstall --delete-data  # also wipe user/, customizations/, memory/
 
 # Manual fallback (only if `shaka uninstall` isn't available):
 #   Claude Code  → remove `shaka` entries from ~/.claude/settings.json
-#   opencode     → rm ~/.config/opencode/plugins/shaka.ts
+#   opencode     → rm ~/.config/opencode/plugins/shaka.ts ~/.config/opencode/agents/shaka
 #   Codex: remove `[mcp_servers.shaka]` from ~/.codex/config.toml and Shaka entries from ~/.codex/hooks.json
 #   Pi           → rm ~/.pi/agent/extensions/shaka.ts, ~/.pi/agent/prompts/shaka-*.md, and any ~/.pi/agent/skills/shaka-* entries
 

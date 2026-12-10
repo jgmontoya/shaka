@@ -5,11 +5,13 @@ Shaka integrates with four AI coding assistants, treating each as a first-class 
 | Provider    | Hooks                                                    | Tools                                            | Commands                                  | Skills + Agents                                             |
 | ----------- | -------------------------------------------------------- | ------------------------------------------------ | ----------------------------------------- | ----------------------------------------------------------- |
 | Claude Code | Subprocess via `~/.claude/settings.json`                 | MCP server (`shaka mcp serve`)                   | `~/.claude/commands/`                     | `~/.claude/skills/`, `~/.claude/agents/`                    |
-| opencode    | In-process plugin (`~/.config/opencode/plugins/`)        | Native `tool` field on the plugin                | `~/.config/opencode/commands/`            | `~/.config/opencode/skills/`, `~/.config/opencode/agents/`  |
+| opencode    | In-process plugin (`~/.config/opencode/plugins/`)        | `ctx.tool.transform` in the plugin               | `~/.config/opencode/commands/`            | `~/.config/opencode/skills/`, `~/.config/opencode/agents/shaka/` |
 | Codex       | Wrapper script via `~/.codex/hooks.json`                 | MCP server (`shaka mcp serve`)                   | `~/.agents/skills/<command>/SKILL.md`     | `~/.agents/skills/`, `~/.codex/agents/*.toml`               |
 | Pi          | Generated extension at `~/.pi/agent/extensions/shaka.ts` | Native `pi.registerTool()` in the same extension | `~/.pi/agent/prompts/` (prompt templates) | `~/.pi/agent/skills/` with `shaka-` / `shaka-agent-` prefix |
 
 For Codex, `~/.codex` stands for Codex's home: `$CODEX_HOME` when it is set, with its links resolved the way Codex resolves them.
+
+Shaka supports opencode 2 and later. `shaka init` refuses opencode 1, and `shaka doctor` shows a `Version` line under opencode that fails on opencode 1.
 
 `shaka init` detects every installed provider and configures all four if present. Pass `--<provider>` to scope to one. Pass `--all` to install every detected provider explicitly.
 
@@ -41,7 +43,7 @@ doctor, or command orchestration switches.
 The four providers expose hooks differently:
 
 - **Claude Code** — subprocess hooks; `~/.claude/settings.json` lists `bun <hook-path>` per event.
-- **opencode** — in-process plugin callbacks; canonical Shaka hook logic still runs through Shaka hook runners.
+- **opencode** — in-process plugin; its handlers run Shaka's hook files with `bun`, the way Claude Code does.
 - **Codex** — wrapper script registered in `~/.codex/hooks.json`; spawns Shaka as a subprocess on each event.
 - **Pi** — generated TypeScript extension at `~/.pi/agent/extensions/shaka.ts` loaded via jiti; hook handlers shell to `shaka hook <event>` per fire.
 
@@ -70,16 +72,18 @@ Shaka uses canonical event names internally. Each provider maps them to its nati
 
 | Shaka Event     | Claude Code        | opencode                             | Codex                | Pi                                         |
 | --------------- | ------------------ | ------------------------------------ | -------------------- | ------------------------------------------ |
-| `session.start` | `SessionStart`     | Plugin load                          | Wrapper on `SessionStart` | First `before_agent_start`, reused every turn |
-| `prompt.submit` | `UserPromptSubmit` | `experimental.chat.system.transform` | Wrapper invocation   | `before_agent_start`                       |
+| `session.start` | `SessionStart`     | First `session.context` of a session, reused every model call | Wrapper on `SessionStart` | First `before_agent_start`, reused every turn |
+| `prompt.submit` | `UserPromptSubmit` | `session.prompt`; its output joins every `session.context` until the next prompt reaches the model | Wrapper invocation   | `before_agent_start`                       |
 | `tool.before`   | `PreToolUse`       | `tool.execute.before`                | Wrapper invocation   | `tool_call`                                |
 | `tool.after`    | `PostToolUse`      | `tool.execute.after`                 | Wrapper invocation   | `tool_result`                              |
-| `session.end`   | `SessionEnd`       | `session.idle` (debounced)           | Wrapper teardown     | `agent_end` (debounced) + `session_shutdown` |
+| `session.end`   | `SessionEnd`       | 15 s after a run ends, and when opencode stops the plugin | Wrapper teardown     | `agent_end` (debounced) + `session_shutdown` |
 
 ### How Hooks Are Installed
 
 - **Claude Code:** `shaka init` writes `~/.claude/settings.json` entries pointing at `bun <hook-path>` for each event.
-- **opencode:** `shaka init` generates `~/.config/opencode/plugins/shaka.ts` with native plugin callbacks that dispatch canonical hook logic via Shaka hook runners.
+- **opencode:** `shaka init` generates `~/.config/opencode/plugins/shaka.ts` from `defaults/opencode/plugin.ts`, injecting the install-time `SHAKA_HOME`, the hook paths and the resolved tool manifests, and checks that the result bundles. Each handler runs the hook file with `bun` in the session's directory. Tool hooks see Claude Code's names and input keys for opencode's shell, read, write and edit tools (`Bash`, `Read`, `Write`, `Edit`); other tools keep opencode's names. A hook that crashes before it prints a decision, or runs past 30 seconds, counts as no answer, so the tool runs. Child sessions (subagents) get no session or prompt context and are not captured; their tool calls still reach the tool hooks. The plugin does nothing when `SHAKA_OPENCODE_SUBAGENT=true`.
+
+  opencode keeps one plugin instance per project directory, and its background service keeps it up to an hour after the directory's last activity (experiment 113). The plugin captures a session 15 seconds after a run ends, unless another run starts first, and captures every session not yet captured when opencode stops it. opencode's event stream reports the runs of every directory the service serves (experiment 119), so each plugin captures only the top-level sessions of its own directory. A private server stops it right after its run. `opencode run` starts one when no background service runs, and Shaka's workflow steps always do (`--standalone`), so those runs are captured too, as `claude -p` runs are.
 - **Codex:** `shaka init` registers a wrapper script in `~/.codex/hooks.json`; the wrapper sets `SHAKA_CODEX_SUBAGENT=true` for spawned subagents. Codex runs a hook only after you approve it, and only its terminal UI asks: after `shaka init`, or a reload that changes a hook, run `codex` in a terminal and approve the hooks. Codex stores each approval under the hook's position, so `shaka reload` leaves Shaka's entries and handlers where they are. Removing a Shaka hook still shifts the entries after it, and reload and uninstall warn when that moves another tool's hooks. `shaka doctor` reports the Shaka hooks Codex skips.
 - **Pi:** `shaka init` generates `~/.pi/agent/extensions/shaka.ts` from `defaults/pi/extension.ts`, injecting the install-time `SHAKA_HOME` and resolved tool manifests. Each handler shells to `shaka hook <event>` and short-circuits when `SHAKA_PI_SUBAGENT=true`.
 
@@ -91,12 +95,12 @@ Shaka ships no `tool.before` hook. One you add under `customizations/hooks/` ans
 | -------------------------------------------------- | ------------------------------ | ------------------------------------------------- | ------------------------------------- | --------------------------------------------- |
 | Exit code 2                                        | Blocks; stderr is the reason   | Blocks; the wrapper turns it into a denial        | Blocks; the plugin throws with stderr | Blocks; the dispatcher exits 2 with stderr    |
 | `hookSpecificOutput.permissionDecision: "deny"`    | Blocks                         | Blocks                                            | Blocks; the plugin throws the reason  | Blocks; the dispatcher turns it into exit 2   |
-| `hookSpecificOutput.permissionDecision: "ask"`     | Asks the user                  | Blocks, and tells the model the user can run it   | Blocks                                | Blocks                                        |
+| `hookSpecificOutput.permissionDecision: "ask"`     | Asks the user                  | Blocks, and tells the model the user can run it   | Asks the user                         | Blocks                                        |
 | Anything else, exit code 0                         | Runs                           | Runs                                              | Runs                                  | Runs                                          |
 
 A hook that exits 2 and also prints a decision gets Claude Code's reason (experiment 111): a printed `deny` gives its own reason in place of stderr, and a printed `ask` leaves stderr as the reason. The opencode plugin, Pi's dispatcher and the Codex wrapper follow the same order. The Codex wrapper hands Codex every refusal as a `deny`, because on exit 2 Codex reads only stderr and runs the tool when stderr is empty (Codex 0.174.0's source).
 
-Only Claude Code lets a hook ask. A Codex hook that answers `ask` fails open in Codex itself, an opencode 1.x plugin has no way to raise a permission prompt, and Pi's dispatcher runs in a subprocess without a UI, so the three adapters turn an ask into a block.
+Claude Code and opencode let a hook ask. The opencode plugin raises an opencode permission request for the action `shaka`, naming the command or file, with the hook's reason as the message. It asks once every matching hook has run: a deny from any of them blocks the tool without asking, and when several ask, one request carries all their reasons. Where nobody can answer, as in `opencode run` without `--auto`, opencode refuses it; `--auto` approves it (experiment 116). A Codex hook that answers `ask` fails open in Codex itself, and Pi's dispatcher runs in a subprocess without a UI, so those two adapters turn an ask into a block.
 
 ## Permission Rules
 
@@ -127,7 +131,7 @@ How each provider exposes them to its model:
 | ----------- | ------------------------------------------------------------------------------------ |
 | Claude Code | Shaka's MCP server (`shaka mcp serve`) registered via `claude mcp add shaka -s user` |
 | Codex       | Same MCP server, registered automatically in `~/.codex/config.toml`                  |
-| opencode    | Generated plugin's `tool` field exposes them as native opencode custom tools         |
+| opencode    | Generated plugin registers them with `ctx.tool.transform` as native opencode tools   |
 | Pi          | Generated extension calls `pi.registerTool()` for each tool at load time             |
 
 Every non-MCP path (opencode plugin, Pi extension) shells to a single subcommand:
@@ -159,7 +163,7 @@ Codex registration is handled automatically by `shaka init --codex`; the entry l
 opencode and Pi keep their native registration APIs. During install or reload, Shaka validates the resolved canonical tool manifests and renders each provider's required schema shape. The generated plugin or extension then delegates execution to `shaka tool <name>`. Provider-specific shape requirements caught empirically:
 
 - **Pi** expects tool results in `{ content: [{ type: "text", text }], details: undefined }` form. A plain string crashes Pi's renderer (`Cannot read properties of undefined (reading 'filter')`). Verified Exp 52.
-- **opencode** expects tool args as `z.ZodRawShape` (flat record of zod schemas via `import { tool } from "@opencode-ai/plugin"; const z = tool.schema;`). JSON Schema crashes opencode's runtime with `n._zod.def` undefined. Verified Exp 53.
+- **opencode 2** takes the tool's JSON Schema as `input` and an `execute` that returns `{ content }`. Verified Exp 112. (opencode 1 wanted a zod shape and crashed on JSON Schema, Exp 53.) A tool may not take the name of an opencode built-in such as `shell` or `read`; the install refuses it.
 
 Both generated artifacts honor `SHAKA_BIN` so Shaka-spawned subprocesses can pin the bridge to a specific binary (Shaka's own, or a stub during integration tests).
 
