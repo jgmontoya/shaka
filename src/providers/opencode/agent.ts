@@ -3,14 +3,14 @@ import type { ProviderAgentExecution } from "../types";
 
 export const opencodeAgentExecution = {
   run(options, deps) {
-    const args = ["run"];
-    if (options.cwd) args.push("--dir", options.cwd);
-    args.push("--", options.prompt);
+    // A private server (`--standalone`) keeps Shaka's runs out of the user's
+    // background service, where their idle timers would capture them as user
+    // sessions (experiment 113). The spawn's cwd sets the session's directory.
     return runAgentProcess(
       "opencode",
       {
         command: "opencode",
-        args,
+        args: ["run", "--standalone", "--", options.prompt],
         stdin: "",
       },
       options,

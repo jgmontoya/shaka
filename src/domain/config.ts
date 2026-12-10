@@ -151,7 +151,7 @@ export function isSubagent(env: NodeJS.ProcessEnv = process.env): boolean {
   if (env.CLAUDE_PROJECT_DIR?.replace(/\\/g, "/").includes("/.claude/Agents/")) return true;
 
   // opencode: Shaka-owned recursion guard for inference-triggered child runs
-  // (see src/inference.ts:callOpenCodeCLI). This is the only opencode
+  // (see src/providers/opencode/inference.ts). This is the only opencode
   // subagent sentinel Shaka currently relies on here.
   if (env.SHAKA_OPENCODE_SUBAGENT === "true") return true;
 

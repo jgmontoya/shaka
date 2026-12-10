@@ -32,7 +32,20 @@ export const opencodeInference = {
       ? `${options.systemPrompt}\n\n${options.userPrompt}`
       : options.userPrompt;
 
-    const args = ["run", "--pure", "--format", "json", "--agent", OPENCODE_INFERENCE_AGENT];
+    // `--standalone` runs a private server that inherits this environment, so
+    // the guard reaches Shaka's plugin there and it stays inert; without it,
+    // a running background service would take the run with its own
+    // environment (experiment 113). `--archived` keeps the session out of the
+    // user's session list if the cleanup below never runs.
+    const args = [
+      "run",
+      "--standalone",
+      "--archived",
+      "--format",
+      "json",
+      "--agent",
+      OPENCODE_INFERENCE_AGENT,
+    ];
     if (options.model?.includes("/")) args.push("--model", options.model);
     args.push("--", prompt);
 
@@ -45,7 +58,9 @@ export const opencodeInference = {
 
     const { sessionId, text } = parseOpencodeJsonStream(result.stdout);
     if (sessionId) {
-      Bun.spawn(["opencode", "--pure", "session", "delete", sessionId], {
+      // `--standalone` keeps the cleanup from starting the user's background
+      // service (experiment 117).
+      Bun.spawn(["opencode", "session", "delete", "--standalone", sessionId], {
         env: { ...process.env, SHAKA_OPENCODE_SUBAGENT: "true" },
         stdout: "ignore",
         stderr: "ignore",
