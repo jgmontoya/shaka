@@ -17,11 +17,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { type Result, err, ok } from "../../domain/result";
 import {
-  installAssetSymlink,
   installPerSkillSymlinks,
   uninstallAssetSymlink,
   uninstallPerSkillSymlinks,
-  verifyAssetSymlink,
   verifyPerSkillSymlinks,
 } from "../asset-installer";
 import { discoverAllHooks } from "../hook-discovery";
@@ -33,6 +31,12 @@ import type {
   ProviderConfigurer,
   ProviderHealthItem,
 } from "../types";
+import {
+  checkOpencodeAgents,
+  installOpencodeAgents,
+  renderOpencodeAgents,
+  uninstallOpencodeAgents,
+} from "./agents";
 import {
   checkOpencodeCommands,
   installOpencodeCommands,
@@ -116,6 +120,8 @@ export class OpencodeProviderConfigurer implements ProviderConfigurer {
       const manifests = await buildToolManifests(config.shakaHome);
       const hooks = await discoverAllHooks(config.shakaHome);
       const pluginContent = renderOpencodePlugin(config, hooks, manifests);
+      // Before anything is written, so an agent it cannot render changes nothing.
+      const agents = await renderOpencodeAgents(config.shakaHome);
 
       const pluginsDir = join(this.opencodeConfigDir, "plugins");
       await mkdir(pluginsDir, { recursive: true });
@@ -128,11 +134,7 @@ export class OpencodeProviderConfigurer implements ProviderConfigurer {
       );
       if (!pluginResult.ok) return pluginResult;
 
-      // Install agents from defaults/system/agents/
-      await installAssetSymlink(
-        join(config.shakaHome, "system", "agents"),
-        join(this.opencodeConfigDir, "agents"),
-      );
+      await installOpencodeAgents(config.shakaHome, this.opencodeConfigDir, agents);
 
       // Clean up legacy single-directory symlink (shaka → system/skills/) if present
       await uninstallAssetSymlink(
@@ -165,10 +167,7 @@ export class OpencodeProviderConfigurer implements ProviderConfigurer {
       }
 
       // Remove agents and skills installed by shaka
-      await uninstallAssetSymlink(
-        join(config.shakaHome, "system", "agents"),
-        join(this.opencodeConfigDir, "agents"),
-      );
+      await uninstallOpencodeAgents(config.shakaHome, this.opencodeConfigDir);
       // Clean up legacy single-directory symlink if present
       await uninstallAssetSymlink(
         join(config.shakaHome, "system", "skills"),
@@ -194,11 +193,7 @@ export class OpencodeProviderConfigurer implements ProviderConfigurer {
 
   async checkInstallation(config: InstallConfig): Promise<InstallationStatus> {
     const hooks = await this.checkHooks();
-    const agents = await verifyAssetSymlink(
-      join(config.shakaHome, "system", "agents"),
-      join(this.opencodeConfigDir, "agents"),
-      "agents",
-    );
+    const agents = await checkOpencodeAgents(config.shakaHome, this.opencodeConfigDir);
     const skills = await verifyPerSkillSymlinks(
       join(config.shakaHome, "system", "skills"),
       join(this.opencodeConfigDir, "skills"),

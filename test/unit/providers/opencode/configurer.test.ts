@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, readdir, rm, symlink } from "node:fs/promises";
+import { lstat, mkdir, readdir, readlink, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { parseFrontmatter } from "../../../../src/domain/frontmatter";
 import { removeLink } from "../../../../src/platform/paths";
 import { installCommandsForProviders } from "../../../../src/providers/command-orchestrator";
 import { OpencodeProviderConfigurer } from "../../../../src/providers/opencode/configurer";
@@ -959,5 +960,294 @@ console.log("format");
       expect(result.agents.ok).toBe(false);
       expect(result.agents.issue).toContain("wrong location");
     });
+  });
+
+  describe("agents", () => {
+    const renderedDir = () => join(testShakaHome, "memory", "opencode-agents");
+
+    async function renderedAgent(fileName: string) {
+      const parsed = parseFrontmatter(await Bun.file(join(renderedDir(), fileName)).text());
+      if (!parsed) throw new Error(`${fileName} has no frontmatter`);
+      return parsed;
+    }
+
+    /** Each rendered agent file's content, by file name. */
+    async function renderedAgents() {
+      const fileNames = (await readdir(renderedDir())).sort();
+      return Promise.all(
+        fileNames.map(async (fileName) => ({
+          fileName,
+          content: await Bun.file(join(renderedDir(), fileName)).text(),
+        })),
+      );
+    }
+
+    beforeEach(async () => {
+      await Bun.write(
+        `${testShakaHome}/system/agents/Engineer.md`,
+        `---
+name: Engineer
+description: Builds things.
+capability: engineer
+color: "#10B981"
+persona:
+  name: Marcus
+# Claude Code
+permissions:
+  allow:
+    - "Bash"
+# OpenCode
+mode: subagent
+permission:
+  bash: allow
+  task: allow
+  webfetch: deny
+  edit:
+    "*.env": deny
+    "*": allow
+---
+
+You build things.
+`,
+      );
+    });
+
+    test("install renders each agent as an OpenCode 2 file with only OpenCode's keys, and links it", async () => {
+      const result = await createConfigurer().install({ shakaHome: testShakaHome });
+
+      expect(result.ok).toBe(true);
+      const { frontmatter, body } = await renderedAgent("Engineer.md");
+      // `permissions` makes OpenCode 2 read the file as native, and nothing else of
+      // Shaka's (capability, persona, Claude's list) reaches the model request
+      // (experiment 115).
+      expect(Object.keys(frontmatter).sort()).toEqual([
+        "color",
+        "description",
+        "mode",
+        "name",
+        "permissions",
+      ]);
+      expect(frontmatter).toMatchObject({
+        name: "Engineer",
+        description: "Builds things.",
+        color: "#10B981",
+        mode: "subagent",
+      });
+      expect(body.trim()).toBe("You build things.");
+      expect(
+        resolve(
+          dirname(join(testProjectRoot, "agents", "shaka")),
+          await readlink(join(testProjectRoot, "agents", "shaka")),
+        ),
+      ).toBe(resolve(renderedDir()));
+    });
+
+    test("permission maps become OpenCode 2 rules, with the tools OpenCode 2 renamed", async () => {
+      await createConfigurer().install({ shakaHome: testShakaHome });
+
+      const { frontmatter } = await renderedAgent("Engineer.md");
+      expect(frontmatter.permissions).toEqual([
+        { action: "shell", resource: "*", effect: "allow" },
+        { action: "subagent", resource: "*", effect: "allow" },
+        { action: "webfetch", resource: "*", effect: "deny" },
+        { action: "edit", resource: "*.env", effect: "deny" },
+        { action: "edit", resource: "*", effect: "allow" },
+      ]);
+    });
+
+    test("a tool named like a built-in object property keeps its name as the action", async () => {
+      await Bun.write(
+        `${testShakaHome}/system/agents/Engineer.md`,
+        "---\nname: Engineer\npermission:\n  constructor: deny\n  toString: ask\n---\n\nYou build things.\n",
+      );
+
+      const result = await createConfigurer().install({ shakaHome: testShakaHome });
+
+      expect(result.ok).toBe(true);
+      const { frontmatter } = await renderedAgent("Engineer.md");
+      expect(frontmatter.permissions).toEqual([
+        { action: "constructor", resource: "*", effect: "deny" },
+        { action: "toString", resource: "*", effect: "ask" },
+      ]);
+    });
+
+    test("a hidden agent stays hidden and a wildcard deny denies every tool", async () => {
+      await createConfigurer().install({ shakaHome: testShakaHome });
+
+      const { frontmatter } = await renderedAgent("inference.md");
+      expect(frontmatter).toEqual({
+        name: "inference",
+        mode: "primary",
+        hidden: true,
+        permissions: [{ action: "*", resource: "*", effect: "deny" }],
+      });
+    });
+
+    test("install refuses an agent whose permission is not allow, ask or deny", async () => {
+      await Bun.write(
+        `${testShakaHome}/system/agents/Broken.md`,
+        "---\nname: Broken\npermission:\n  bash: sometimes\n---\n\nBody\n",
+      );
+
+      const result = await createConfigurer().install({ shakaHome: testShakaHome });
+
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error.message).toContain("Broken.md");
+      expect(result.error.message).toContain("sometimes");
+    });
+
+    test("install refuses an agent whose frontmatter is not YAML, and keeps what it installed before", async () => {
+      const configurer = createConfigurer();
+      await configurer.install({ shakaHome: testShakaHome });
+      const installedAgents = await renderedAgents();
+      const pluginPath = `${testProjectRoot}/plugins/shaka.ts`;
+      const previousPlugin = "// The plugin an earlier reload installed.\n";
+      await Bun.write(pluginPath, previousPlugin);
+      await Bun.write(
+        `${testShakaHome}/system/agents/Engineer.md`,
+        "---\nname: [Engineer\n---\n\nBody\n",
+      );
+
+      const result = await configurer.install({ shakaHome: testShakaHome });
+
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error.message).toContain("Engineer.md");
+      expect(installedAgents.map(({ fileName }) => fileName)).toEqual([
+        "Engineer.md",
+        "inference.md",
+      ]);
+      expect(await renderedAgents()).toEqual(installedAgents);
+      expect(await Bun.file(pluginPath).text()).toBe(previousPlugin);
+    });
+
+    test("install fails when the canonical agents cannot be read, and keeps the installed agents", async () => {
+      const configurer = createConfigurer();
+      await configurer.install({ shakaHome: testShakaHome });
+      const installedAgents = await renderedAgents();
+      await rm(`${testShakaHome}/system/agents`, { recursive: true });
+      await Bun.write(`${testShakaHome}/system/agents`, "not a directory");
+
+      const result = await configurer.install({ shakaHome: testShakaHome });
+
+      expect(result.ok).toBe(false);
+      expect(installedAgents.map(({ fileName }) => fileName)).toEqual([
+        "Engineer.md",
+        "inference.md",
+      ]);
+      expect(await renderedAgents()).toEqual(installedAgents);
+    });
+
+    test("checkInstallation reports an agent it cannot render", async () => {
+      const configurer = createConfigurer();
+      await configurer.install({ shakaHome: testShakaHome });
+      await Bun.write(
+        `${testShakaHome}/system/agents/Engineer.md`,
+        "---\nname: [Engineer\n---\n\nBody\n",
+      );
+
+      const result = await configurer.checkInstallation({ shakaHome: testShakaHome });
+
+      expect(result.agents.ok).toBe(false);
+      expect(result.agents.issue).toContain("Engineer.md");
+    });
+
+    test("reinstall drops the rendering of an agent that was removed", async () => {
+      const configurer = createConfigurer();
+      await configurer.install({ shakaHome: testShakaHome });
+      await rm(`${testShakaHome}/system/agents/Engineer.md`);
+
+      await configurer.install({ shakaHome: testShakaHome });
+
+      expect((await readdir(renderedDir())).sort()).toEqual(["inference.md"]);
+    });
+
+    test("checkInstallation reports agents out of date after a canonical agent changes", async () => {
+      const configurer = createConfigurer();
+      await configurer.install({ shakaHome: testShakaHome });
+      await Bun.write(
+        `${testShakaHome}/system/agents/Engineer.md`,
+        "---\nname: Engineer\ndescription: Builds better things.\n---\n\nYou build things.\n",
+      );
+
+      const result = await configurer.checkInstallation({ shakaHome: testShakaHome });
+
+      expect(result.agents.ok).toBe(false);
+      expect(result.agents.issue).toContain("shaka reload");
+    });
+
+    test("checkInstallation reports agents out of date after a canonical agent is removed", async () => {
+      const configurer = createConfigurer();
+      await configurer.install({ shakaHome: testShakaHome });
+      await rm(`${testShakaHome}/system/agents/Engineer.md`);
+
+      const result = await configurer.checkInstallation({ shakaHome: testShakaHome });
+
+      expect(result.agents.ok).toBe(false);
+      expect(result.agents.issue).toContain("Engineer.md");
+    });
+
+    test("install replaces the link to the canonical agents an earlier Shaka made", async () => {
+      const agentsParent = join(testProjectRoot, "agents");
+      await mkdir(agentsParent, { recursive: true });
+      await symlink(
+        join(testShakaHome, "system", "agents"),
+        join(agentsParent, "shaka"),
+        "junction",
+      );
+
+      await createConfigurer().install({ shakaHome: testShakaHome });
+
+      expect(resolve(agentsParent, await readlink(join(agentsParent, "shaka")))).toBe(
+        resolve(renderedDir()),
+      );
+    });
+
+    test("uninstall removes the link and the rendered agents", async () => {
+      const configurer = createConfigurer();
+      await configurer.install({ shakaHome: testShakaHome });
+
+      const result = await configurer.uninstall({ shakaHome: testShakaHome });
+
+      expect(result.ok).toBe(true);
+      expect(await lstat(join(testProjectRoot, "agents", "shaka")).catch(() => null)).toBeNull();
+      expect(await lstat(renderedDir()).catch(() => null)).toBeNull();
+    });
+
+    test("uninstall removes a link to the canonical agents an earlier Shaka made", async () => {
+      const agentsParent = join(testProjectRoot, "agents");
+      await mkdir(agentsParent, { recursive: true });
+      await symlink(
+        join(testShakaHome, "system", "agents"),
+        join(agentsParent, "shaka"),
+        "junction",
+      );
+
+      await createConfigurer().uninstall({ shakaHome: testShakaHome });
+
+      expect(await lstat(join(agentsParent, "shaka")).catch(() => null)).toBeNull();
+    });
+  });
+
+  test("every shipped agent renders to an OpenCode 2 file, and inference gets no tools", async () => {
+    const shipped = join(import.meta.dir, "../../../../defaults/system/agents");
+    await rm(`${testShakaHome}/system/agents`, { recursive: true, force: true });
+    await symlink(shipped, `${testShakaHome}/system/agents`, "junction");
+
+    const result = await createConfigurer().install({ shakaHome: testShakaHome });
+
+    expect(result.ok).toBe(true);
+    const native = new Set(["name", "description", "mode", "hidden", "color", "permissions"]);
+    const rendered = join(testShakaHome, "memory", "opencode-agents");
+    for (const file of await readdir(shipped)) {
+      const parsed = parseFrontmatter(await Bun.file(join(rendered, file)).text());
+      expect(parsed).not.toBeNull();
+      for (const key of Object.keys(parsed?.frontmatter ?? {})) expect(native.has(key)).toBe(true);
+    }
+    const inference = parseFrontmatter(await Bun.file(join(rendered, "inference.md")).text());
+    expect(inference?.frontmatter.permissions).toEqual([
+      { action: "*", resource: "*", effect: "deny" },
+    ]);
   });
 });
