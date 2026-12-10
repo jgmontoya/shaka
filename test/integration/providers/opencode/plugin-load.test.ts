@@ -108,15 +108,19 @@ async function writeTimedShaka(lines: string[]): Promise<void> {
   await Bun.spawn([SHAKA_BIN], { stdout: "ignore", stderr: "ignore" }).exited;
 }
 
-/** Writes a Shaka hook whose body runs when the plugin spawns it. */
+/**
+ * Writes a Shaka hook whose body runs when the plugin spawns it. System hooks
+ * run before customization hooks.
+ */
 async function writeHook(
   name: string,
   trigger: string,
   body: string[],
   matcher?: readonly string[],
+  dir: "system" | "customizations" = "system",
 ): Promise<void> {
   await Bun.write(
-    join(SHAKA_HOME, "system", "hooks", `${name}.ts`),
+    join(SHAKA_HOME, dir, "hooks", `${name}.ts`),
     [
       'import { pathToFileURL } from "node:url";',
       `export const TRIGGER = [${JSON.stringify(trigger)}] as const;`,
@@ -649,21 +653,15 @@ describe.serial.skipIf(process.platform === "win32")("generated OpenCode 2 plugi
       await expect(opencode.toolBefore("shell", DEPLOY)).rejects.toThrow("no deploys on a Friday");
     });
 
-    test.each([
-      ["deny", "production is frozen"],
-      ["ask", "no deploys on a Friday"],
-    ] as const)(
-      "a tool.before hook that exits 2 and answers %s gives Claude Code's reason (experiment 111)",
-      async (decision, reason) => {
-        const opencode = await startWithBeforeHook([
-          preToolDecision(decision, "production is frozen"),
-          'console.error("no deploys on a Friday");',
-          "process.exit(2);",
-        ]);
+    test("a tool.before hook that exits 2 and denies gives the printed reason (experiment 111)", async () => {
+      const opencode = await startWithBeforeHook([
+        preToolDecision("deny", "production is frozen"),
+        'console.error("no deploys on a Friday");',
+        "process.exit(2);",
+      ]);
 
-        await expect(opencode.toolBefore("shell", DEPLOY)).rejects.toThrow(reason);
-      },
-    );
+      await expect(opencode.toolBefore("shell", DEPLOY)).rejects.toThrow("production is frozen");
+    });
 
     test("a tool.before hook that denies stops the tool with the hook's reason", async () => {
       const opencode = await startWithBeforeHook([preToolDecision("deny", "production is frozen")]);
@@ -684,10 +682,93 @@ describe.serial.skipIf(process.platform === "win32")("generated OpenCode 2 plugi
       );
     });
 
-    test("a tool.before hook that asks stops the tool", async () => {
+    test("a tool.before hook that asks puts its reason to the user, and an approved tool runs", async () => {
       const opencode = await startWithBeforeHook([preToolDecision("ask", "confirm the deploy")]);
 
-      await expect(opencode.toolBefore("shell", DEPLOY)).rejects.toThrow("confirm the deploy");
+      await expect(opencode.toolBefore("shell", DEPLOY)).resolves.toBeUndefined();
+
+      // No `save`: an "always" reply saves nothing, so every ask asks again,
+      // as a Claude Code hook's ask does.
+      expect(opencode.asks).toEqual([
+        {
+          sessionID: "session-1",
+          agent: "build",
+          action: "shaka",
+          resources: ["Bash: deploy production"],
+          metadata: { reason: "confirm the deploy" },
+          source: { type: "tool", id: "call-1", messageID: "msg-1" },
+        },
+      ]);
+    });
+
+    test("a rejected ask stops the tool with OpenCode's error", async () => {
+      const opencode = await startWithBeforeHook([preToolDecision("ask", "confirm the deploy")]);
+      const rejection = new Error("The user rejected this request");
+      opencode.rejectAsks(rejection);
+
+      await expect(opencode.toolBefore("shell", DEPLOY)).rejects.toBe(rejection);
+    });
+
+    test("a hook that exits 2 is not asked about, even when it also answers ask", async () => {
+      const opencode = await startWithBeforeHook([
+        preToolDecision("ask", "confirm the deploy"),
+        'console.error("no deploys on a Friday");',
+        "process.exit(2);",
+      ]);
+
+      await expect(opencode.toolBefore("shell", DEPLOY)).rejects.toThrow("no deploys on a Friday");
+      expect(opencode.asks).toEqual([]);
+    });
+
+    test("a hook's ask is not put to the user when a later hook denies", async () => {
+      await writeHook("pre-tool", "tool.before", [preToolDecision("ask", "confirm the deploy")]);
+      await writeHook(
+        "freeze",
+        "tool.before",
+        [preToolDecision("deny", "production is frozen")],
+        ["Bash"],
+        "customizations",
+      );
+      const { opencode } = await startPlugin();
+
+      await expect(opencode.toolBefore("shell", DEPLOY)).rejects.toThrow("production is frozen");
+      expect(opencode.asks).toEqual([]);
+    });
+
+    test("hooks that ask put one question to the user, with every reason", async () => {
+      await writeHook("pre-tool", "tool.before", [preToolDecision("ask", "confirm the deploy")]);
+      await writeHook(
+        "region",
+        "tool.before",
+        [preToolDecision("ask", "confirm the region")],
+        ["Bash"],
+        "customizations",
+      );
+      const { opencode } = await startPlugin();
+
+      await expect(opencode.toolBefore("shell", DEPLOY)).resolves.toBeUndefined();
+      expect(opencode.asks).toEqual([
+        expect.objectContaining({ metadata: { reason: "confirm the deploy\nconfirm the region" } }),
+      ]);
+    });
+
+    test("Shaka's asks ask with the hook's reason, whatever the user's rules allow", async () => {
+      const opencode = await startWithBeforeHook([]);
+      const ask = {
+        action: "shaka",
+        resources: ["Bash: deploy production"],
+        metadata: { reason: "confirm the deploy" },
+        effect: "allow" as const,
+      };
+      const otherAction = { action: "shell", resources: ["ls"], effect: "allow" as const };
+
+      await opencode.evaluate(ask);
+      await opencode.evaluate(otherAction);
+
+      expect(ask).toEqual(
+        expect.objectContaining({ effect: "ask", message: "confirm the deploy" }),
+      );
+      expect(otherAction).toEqual({ action: "shell", resources: ["ls"], effect: "allow" });
     });
 
     test("a tool.before hook that decides nothing lets the tool run", async () => {

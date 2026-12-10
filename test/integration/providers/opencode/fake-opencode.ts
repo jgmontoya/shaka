@@ -24,6 +24,15 @@ interface StreamEvent {
   data: { sessionID: string };
 }
 
+/** A permission check as OpenCode's `permission.evaluate` hook gets it. */
+export interface PermissionEvaluation {
+  action: string;
+  resources: string[];
+  metadata?: Record<string, unknown>;
+  effect: "allow" | "ask" | "deny";
+  message?: string;
+}
+
 export interface FakeOpencode {
   readonly ctx: unknown;
   readonly tools: FakeTool[];
@@ -39,7 +48,13 @@ export interface FakeOpencode {
    * Only one hold at a time.
    */
   holdLookups(): { arrived: Promise<void>; release(): void };
-  hook(domain: "session" | "tool", name: string): Hook | undefined;
+  /** Every `permission.assert` input, in order. */
+  readonly asks: unknown[];
+  /** Makes later `permission.assert` calls reject with `error`, as a user's rejection does. */
+  rejectAsks(error: Error): void;
+  /** Runs the plugin's `permission.evaluate` hook on `evaluation`, which it may change. */
+  evaluate(evaluation: PermissionEvaluation): Promise<void>;
+  hook(domain: "session" | "tool" | "permission", name: string): Hook | undefined;
   emit(type: string, sessionID: string): void;
   /** Whether something is reading `event.subscribe`. */
   subscribed(): boolean;
@@ -60,6 +75,8 @@ export function fakeOpencode(directory: string): FakeOpencode {
   const elsewhere = new Map<string, string>();
   const unreachable = new Set<string>();
   let heldLookups: { arrive(): void; released: Promise<void> } | undefined;
+  const asks: unknown[] = [];
+  let askRejection: Error | undefined;
   const queued: StreamEvent[] = [];
   // Each session's delivered user messages, as model calls carry them.
   const transcripts = new Map<string, Array<{ role: "user"; id: string; content: string }>>();
@@ -120,10 +137,18 @@ export function fakeOpencode(directory: string): FakeOpencode {
       },
     },
     event: { subscribe },
+    permission: {
+      hook: register("permission"),
+      assert: async (input: unknown) => {
+        asks.push(input);
+        if (askRejection) throw askRejection;
+      },
+    },
   };
 
-  const hook = (domain: "session" | "tool", name: string) => hooks.get(`${domain}:${name}`);
-  const call = async (domain: "session" | "tool", name: string, event: unknown) => {
+  type Domain = "session" | "tool" | "permission";
+  const hook = (domain: Domain, name: string) => hooks.get(`${domain}:${name}`);
+  const call = async (domain: Domain, name: string, event: unknown) => {
     const callback = hook(domain, name) as ((event: unknown) => Promise<void>) | undefined;
     await callback?.(event);
   };
@@ -164,6 +189,11 @@ export function fakeOpencode(directory: string): FakeOpencode {
         },
       };
     },
+    asks,
+    rejectAsks(error) {
+      askRejection = error;
+    },
+    evaluate: (evaluation) => call("permission", "evaluate", evaluation),
     hook,
     emit(type, sessionID) {
       queued.push({ type, data: { sessionID } });

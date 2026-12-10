@@ -24,7 +24,24 @@ interface ToolDefinition {
 interface ToolEvent {
   tool: string;
   sessionID: string;
+  agent: string;
+  messageID: string;
+  id: string;
   input: unknown;
+}
+interface PermissionEvaluation {
+  action: string;
+  metadata?: Record<string, unknown>;
+  effect: "allow" | "ask" | "deny";
+  message?: string;
+}
+interface PermissionRequest {
+  sessionID: string;
+  agent: string;
+  action: string;
+  resources: string[];
+  metadata: Record<string, unknown>;
+  source: { type: "tool"; id: string; messageID: string };
 }
 interface PromptEvent {
   sessionID: string;
@@ -52,6 +69,14 @@ interface PluginContext {
   location: Location;
   event: {
     subscribe(options: { types: string[]; signal: AbortSignal }): AsyncIterable<ExecutionEvent>;
+  };
+  permission: {
+    hook(
+      name: "evaluate",
+      callback: (event: PermissionEvaluation) => Promise<void>,
+    ): Promise<Registration>;
+    /** Resolves when allowed; rejects when denied or the user rejects. */
+    assert(request: PermissionRequest): Promise<void>;
   };
   session: {
     hook(name: "prompt", callback: (event: PromptEvent) => Promise<void>): Promise<Registration>;
@@ -304,22 +329,38 @@ async function runHook(hookPath: string, input: unknown, cwd: string): Promise<H
   }
 }
 
+interface ToolDecision {
+  decision: "deny" | "ask";
+  reason: string;
+}
+
 /**
- * Why a tool.before hook refused the tool, or null when it let the tool run.
- * A hook refuses by exiting 2, or by answering "deny" or "ask" the way a
- * Claude Code PreToolUse hook does, and the reason comes in Claude Code's
- * order: a printed "deny", then stderr on exit 2, then a printed "ask"
- * (experiment 111).
+ * What a tool.before hook decided, or null when it let the tool run. A hook
+ * stops the tool by exiting 2 or answering "deny", and asks the user by
+ * answering "ask", the way a Claude Code PreToolUse hook does. Claude Code's
+ * order decides between them: a printed "deny", then exit 2 with stderr as
+ * the reason, then a printed "ask" (experiment 111).
  */
-function refusalReason({ exitCode, output, stderr }: HookRun): string | null {
+function toolDecision({ exitCode, output, stderr }: HookRun): ToolDecision | null {
   const decision = output?.hookSpecificOutput?.permissionDecision;
   const reason = output?.hookSpecificOutput?.permissionDecisionReason;
   const printedReason =
     typeof reason === "string" && reason ? reason : "A Shaka hook refused this tool call.";
-  if (decision === "deny") return printedReason;
-  if (exitCode === 2) return stderr.trim() || "A Shaka hook blocked this tool call.";
-  if (decision === "ask") return printedReason;
+  if (decision === "deny") return { decision: "deny", reason: printedReason };
+  if (exitCode === 2) {
+    return { decision: "deny", reason: stderr.trim() || "A Shaka hook blocked this tool call." };
+  }
+  if (decision === "ask") return { decision: "ask", reason: printedReason };
   return null;
+}
+
+/** The permission action Shaka's asks use; the evaluate hook makes it ask. */
+const SHAKA_ASK_ACTION = "shaka";
+
+/** What the permission prompt names: the command, the file, or the tool. */
+function askResource({ tool_name, tool_input }: ReturnType<typeof claudeToolCall>): string {
+  const subject = tool_input.command ?? tool_input.file_path;
+  return typeof subject === "string" ? `${tool_name}: ${subject}` : tool_name;
 }
 
 /**
@@ -371,14 +412,39 @@ function hooksFor(hooks: ToolHook[], toolName: string): ToolHook[] {
 async function addToolHooks(ctx: PluginContext): Promise<void> {
   const directory = ctx.location.directory;
   if (HOOKS.toolBefore.length > 0) {
+    // OpenCode passes the rules the user configured and saved before this
+    // hook runs, so a Shaka ask asks even where those rules allow everything.
+    await ctx.permission.hook("evaluate", async (event) => {
+      if (event.action !== SHAKA_ASK_ACTION) return;
+      event.effect = "ask";
+      const reason = event.metadata?.reason;
+      event.message =
+        typeof reason === "string" ? reason : "A Shaka hook asks before this tool call.";
+    });
     await ctx.tool.hook("execute.before", async (event) => {
       const call = claudeToolCall(event, directory);
+      // A deny outranks an ask, so the user is asked once every hook has run.
+      const askReasons: string[] = [];
       for (const hook of hooksFor(HOOKS.toolBefore, call.tool_name)) {
         // Throwing is how a plugin stops a tool. A hook that timed out, or
-        // crashed before it printed a decision, refuses nothing, so the tool runs.
-        const refusal = refusalReason(await runHook(hook.path, call, directory));
-        if (refusal !== null) throw new Error(refusal);
+        // crashed before it printed a decision, decides nothing, so the tool runs.
+        const decided = toolDecision(await runHook(hook.path, call, directory));
+        if (decided?.decision === "deny") throw new Error(decided.reason);
+        if (decided?.decision === "ask") askReasons.push(decided.reason);
       }
+      if (askReasons.length === 0) return;
+      // Rejects when the user rejects, or in `opencode run` without `--auto`,
+      // which cannot ask (experiment 116). The rejection ends the step, so it
+      // is rethrown as it is. Without `save`, an "always" reply saves nothing
+      // and every ask asks again, as a Claude Code hook's ask does.
+      await ctx.permission.assert({
+        sessionID: event.sessionID,
+        agent: event.agent,
+        action: SHAKA_ASK_ACTION,
+        resources: [askResource(call)],
+        metadata: { reason: askReasons.join("\n") },
+        source: { type: "tool", id: event.id, messageID: event.messageID },
+      });
     });
   }
   if (HOOKS.toolAfter.length > 0) {
