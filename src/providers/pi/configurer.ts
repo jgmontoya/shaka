@@ -35,6 +35,7 @@ import { join } from "node:path";
 import { type Result, err, ok } from "../../domain/result";
 import { resolveFromModule } from "../../platform/paths";
 import { installAssetSymlink, verifyAssetSymlink } from "../asset-installer";
+import { replaceExactlyOnce } from "../template-placeholders";
 import { type ToolManifest, buildToolManifests } from "../tool-manifest";
 import type {
   CommandInstallConfig,
@@ -59,24 +60,6 @@ const EXTENSION_MARKER = "SHAKA_GENERATED_EXTENSION";
 const PI_LOAD_FAILURE_MARKER = "Failed to load extension";
 const SHAKA_HOME_PLACEHOLDER = "__SHAKA_INSTALLED_HOME__";
 const TOOL_MANIFEST_PLACEHOLDER = "__SHAKA_TOOL_MANIFEST__";
-
-function replaceExactlyOnce(
-  source: string,
-  target: string,
-  replacement: string,
-  missingMessage: string,
-  duplicateMessage: string,
-): string {
-  const index = source.indexOf(target);
-  if (index === -1) {
-    throw new Error(missingMessage);
-  }
-  if (source.indexOf(target, index + target.length) !== -1) {
-    throw new Error(duplicateMessage);
-  }
-
-  return `${source.slice(0, index)}${replacement}${source.slice(index + target.length)}`;
-}
 
 /**
  * Pi auto-discovers skills from `~/.agents/skills/` regardless of

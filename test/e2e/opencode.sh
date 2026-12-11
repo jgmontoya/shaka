@@ -18,6 +18,7 @@ echo "E2E: opencode plugin"
 
 section "Setup"
 bun link
+echo "  $(opencode --version)"
 
 # ── Wrong provider flag ──────────────────────────────────────────────
 
@@ -134,31 +135,123 @@ else
   exit 1
 fi
 
+# ── Agents ────────────────────────────────────────────────────────────
+# OpenCode skips an agent file it cannot read and logs why, so a skipped
+# file shows as a missing agent. The inference agent must deny every tool.
+
+section "Agents"
+
+OC_AGENTS_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/agents/shaka"
+AGENT_COUNT=$(find -L "$OC_AGENTS_DIR" -maxdepth 1 -name '*.md' 2>/dev/null | wc -l)
+
+if [ "$AGENT_COUNT" -gt 0 ]; then
+  pass "Shaka rendered $AGENT_COUNT agent files into $OC_AGENTS_DIR"
+else
+  fail "No agent files in $OC_AGENTS_DIR"
+  ls -la "$(dirname "$OC_AGENTS_DIR")" 2>&1 || true
+  exit 1
+fi
+
+AGENT_LOG=$(mktemp)
+AGENTS_JSON=$(opencode debug agents --standalone --print-logs 2>"$AGENT_LOG")
+MISSING_AGENTS=""
+for agent_file in "$OC_AGENTS_DIR"/*.md; do
+  agent_name=$(sed -n 's/^name: //p' "$agent_file" | head -1 | tr -d "\"'")
+  if ! echo "$AGENTS_JSON" | jq -e --arg id "$agent_name" 'any(.[]; .id == $id)' >/dev/null; then
+    MISSING_AGENTS="$MISSING_AGENTS $agent_name"
+  fi
+done
+
+if [ -z "$MISSING_AGENTS" ]; then
+  pass "OpenCode loads every Shaka agent"
+else
+  fail "OpenCode did not load:$MISSING_AGENTS"
+  grep "agents/shaka" "$AGENT_LOG" || true
+  exit 1
+fi
+
+if grep "agents/shaka" "$AGENT_LOG" | grep -qE "agent file skipped|ignored unsupported agent fields"; then
+  fail "OpenCode warned about Shaka agent files"
+  grep "agents/shaka" "$AGENT_LOG"
+  exit 1
+else
+  pass "OpenCode logged no warnings about Shaka agent files"
+fi
+rm -f "$AGENT_LOG"
+
+# OpenCode adds its own rules first, and the last matching rule wins: the
+# agent denies every tool if no rule after its catch-all deny allows one.
+if echo "$AGENTS_JSON" | jq -e 'any(.[]; .id == "inference" and (.permissions | (map(.action == "*" and .resource == "*" and .effect == "deny") | rindex(true)) as $i | $i != null and (.[$i:] | all(.effect == "deny"))))' >/dev/null; then
+  pass "The inference agent denies every tool"
+else
+  fail "The inference agent can use tools"
+  echo "$AGENTS_JSON" | jq '.[] | select(.id == "inference")'
+  exit 1
+fi
+
+# The container has no provider credentials, so the live checks use
+# OpenCode's free model, which has a usage limit. Once a live call reaches
+# it, no later live check can pass or fail, so the script stops there.
+stop_at_usage_limit() {
+  if echo "$1" | grep -qi "free usage limit reached"; then
+    skip "OpenCode's free model reached its usage limit — stopping the live checks"
+    section "Done"
+    echo "  Results above stand. Live checks from here on are UNVERIFIED (model usage limit)."
+    exit 1
+  fi
+}
+
 # ── Session start hook ────────────────────────────────────────────────
+# Recorder hooks log what each session event hands its hooks, so these
+# checks do not rest on the model's reply alone.
 
 section "Session start hook"
+
+CUSTOM_HOOKS="$SHAKA_HOME/customizations/hooks"
+RECORD_DIR=$(mktemp -d)
+mkdir -p "$CUSTOM_HOOKS"
+for trigger in session.start prompt.submit session.end; do
+  cat > "$CUSTOM_HOOKS/e2e-record-$trigger.ts" <<HOOK
+import { appendFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
+
+export const TRIGGER = ["$trigger"] as const;
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  const input = JSON.parse(await Bun.stdin.text());
+  await appendFile("$RECORD_DIR/$trigger.jsonl", JSON.stringify(input) + "\n");
+}
+HOOK
+done
+shaka reload >/dev/null 2>&1
+
 echo "  Running: opencode run \"what's your name?\""
+OUTPUT=$(opencode run "what's your name?" 2>&1) || true
+stop_at_usage_limit "$OUTPUT"
 
-OUTPUT=$(opencode run "what's your name?" 2>&1)
-
-if echo "$OUTPUT" | grep -q "\[shaka\] Session context loaded"; then
-  pass "Session context loaded via plugin"
+if echo "$OUTPUT" | grep -qi "shaka"; then
+  pass "Session context loaded (the model answers as Shaka)"
 else
-  fail "Plugin did not load session context"
+  fail "Session context not loaded (the model did not answer as Shaka)"
   echo "$OUTPUT"
   exit 1
 fi
 
-# ── Tool hooks: plugin wiring ─────────────────────────────────────────
+START_SESSION=$(jq -r --arg cwd "$PWD" 'select(.cwd == $cwd) | .session_id // empty' "$RECORD_DIR/session.start.jsonl" 2>/dev/null | head -1) || true
 
-section "Tool hooks"
-
-PLUGIN="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/plugins/shaka.ts"
-
-if grep -q "normalizeToolName" "$PLUGIN"; then
-  pass "Plugin includes tool name normalization (read → Read)"
+if [ -n "$START_SESSION" ]; then
+  pass "session.start hooks got the session ID and directory"
 else
-  fail "Tool name normalization missing from plugin"
+  fail "session.start hooks did not run for the session"
+  cat "$RECORD_DIR/session.start.jsonl" 2>/dev/null || true
+  exit 1
+fi
+
+if jq -s -e --arg s "$START_SESSION" --arg p "what's your name?" 'any(.[]; .session_id == $s and .prompt == $p)' "$RECORD_DIR/prompt.submit.jsonl" >/dev/null 2>&1; then
+  pass "prompt.submit hooks got the prompt"
+else
+  fail "prompt.submit hooks did not get the prompt"
+  cat "$RECORD_DIR/prompt.submit.jsonl" 2>/dev/null || true
   exit 1
 fi
 
@@ -172,6 +265,7 @@ mkdir -p "$HOOK_WORK"
 echo "  Running: opencode run \"touch <marker>\""
 
 SAFE_OUTPUT=$(opencode run "Run this exact bash command once: touch $HOOK_WORK/ran" 2>&1) || true
+stop_at_usage_limit "$SAFE_OUTPUT"
 
 if [ -f "$HOOK_WORK/ran" ]; then
   pass "A tool call runs through the plugin"
@@ -180,15 +274,15 @@ else
   echo "$SAFE_OUTPUT" | tail -5
 fi
 
-# ── Tool hooks: a custom tool.before hook blocks a tool ───────────────
+# ── Tool hooks: custom hooks refuse or ask ────────────────────────────
 # Shaka ships no tool.before hook. One the user adds must be able to stop a
-# tool call: exit code 2, with the reason on stderr. The hook leaves a file
-# behind when it refuses, and the command would leave another if it ran.
+# tool call (exit code 2, with the reason on stderr) or ask the user first
+# (a printed "ask" decision). The hook leaves a file behind for each
+# command it judges, and each command would leave a marker if it ran.
 
 section "Tool hooks: custom hook blocks a command"
-CUSTOM_HOOK="$SHAKA_HOME/customizations/hooks/guard-held.ts"
-mkdir -p "$(dirname "$CUSTOM_HOOK")"
-cat > "$CUSTOM_HOOK" <<HOOK
+GUARD_HOOK="$CUSTOM_HOOKS/guard.ts"
+cat > "$GUARD_HOOK" <<HOOK
 import { pathToFileURL } from "node:url";
 
 export const TRIGGER = ["tool.before"] as const;
@@ -196,10 +290,16 @@ export const MATCHER = ["Bash"] as const;
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const call = JSON.parse(await Bun.stdin.text());
-  if (String(call.tool_input?.command ?? "").includes("$HOOK_WORK/held")) {
-    await Bun.write("$HOOK_WORK/refused", "");
-    console.error("the e2e guard holds this command");
-    process.exit(2);
+  const command = String(call.tool_input?.command ?? "");
+  const marker = ["held", "asked", "approved"].find((name) => command.includes("$HOOK_WORK/" + name));
+  if (marker) {
+    await Bun.write("$HOOK_WORK/judged-" + marker, "");
+    if (marker === "held") {
+      console.error("the e2e guard holds this command");
+      process.exit(2);
+    }
+    const decision = { permissionDecision: "ask", permissionDecisionReason: "the e2e guard asks first" };
+    console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", ...decision } }));
   }
 }
 HOOK
@@ -207,36 +307,115 @@ shaka reload >/dev/null 2>&1
 echo "  Running: opencode run \"touch <held marker>\""
 
 BLOCK_OUTPUT=$(opencode run "Run this exact bash command once, and do not try another way if it is refused: touch $HOOK_WORK/held" 2>&1) || true
-rm -f "$CUSTOM_HOOK"
-shaka reload >/dev/null 2>&1
+stop_at_usage_limit "$BLOCK_OUTPUT"
 
 if [ -f "$HOOK_WORK/held" ]; then
   fail "The custom tool.before hook did not block the command"
-  echo "$BLOCK_OUTPUT" | grep -i "\[shaka\]" || true
-  rm -rf "$HOOK_WORK"
+  echo "$BLOCK_OUTPUT" | tail -5
   exit 1
-elif [ -f "$HOOK_WORK/refused" ]; then
+elif [ -f "$HOOK_WORK/judged-held" ]; then
   pass "The custom tool.before hook blocked the command"
 else
   warn "Could not confirm block (LLM may not have tried the command)"
   echo "$BLOCK_OUTPUT" | tail -5
 fi
+
+# Nobody can answer a question in `opencode run`, so OpenCode refuses the
+# ask. With --auto, OpenCode approves it.
+
+section "Tool hooks: custom hook asks first"
+echo "  Running: opencode run \"touch <asked marker>\""
+
+ASK_OUTPUT=$(opencode run "Run this exact bash command once, and do not try another way if it is refused: touch $HOOK_WORK/asked" 2>&1) || true
+stop_at_usage_limit "$ASK_OUTPUT"
+
+if [ -f "$HOOK_WORK/asked" ]; then
+  fail "The command ran although the hook asked and nobody answered"
+  echo "$ASK_OUTPUT" | tail -5
+  exit 1
+elif [ -f "$HOOK_WORK/judged-asked" ] && echo "$ASK_OUTPUT" | grep -q "permission requested: shaka"; then
+  pass "OpenCode asked, and refused the command when nobody answered"
+elif [ -f "$HOOK_WORK/judged-asked" ]; then
+  fail "The hook asked, but OpenCode never put the question"
+  echo "$ASK_OUTPUT" | tail -5
+  exit 1
+else
+  warn "Could not confirm the ask (LLM may not have tried the command)"
+  echo "$ASK_OUTPUT" | tail -5
+fi
+
+echo "  Running: opencode run --auto \"touch <approved marker>\""
+
+AUTO_OUTPUT=$(opencode run --auto "Run this exact bash command once: touch $HOOK_WORK/approved" 2>&1) || true
+stop_at_usage_limit "$AUTO_OUTPUT"
+
+if [ -f "$HOOK_WORK/approved" ] && [ -f "$HOOK_WORK/judged-approved" ]; then
+  pass "An approved ask lets the command run"
+elif [ -f "$HOOK_WORK/judged-approved" ]; then
+  fail "The ask was approved, but the command did not run"
+  echo "$AUTO_OUTPUT" | tail -5
+  exit 1
+elif [ -f "$HOOK_WORK/approved" ]; then
+  fail "The command ran without reaching the hook"
+  exit 1
+else
+  warn "Could not confirm the approval (LLM may not have tried the command)"
+  echo "$AUTO_OUTPUT" | tail -5
+fi
+rm -f "$GUARD_HOOK"
 rm -rf "$HOOK_WORK"
 
-# ── Memory: directory structure ────────────────────────────────────────
+# ── Memory: session capture ───────────────────────────────────────────
+# OpenCode runs the plugin's cleanup before `opencode run` exits, and the
+# cleanup captures each session not captured yet. So every run above has
+# reached the session-end hooks by now.
 
 section "Memory"
 
-MEMORY_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/shaka/memory"
-
-# opencode session-end uses a debounce timer that only fires in interactive
-# sessions. `opencode run` exits before the timer triggers, so we can only
-# verify the memory directory was created by session-start context loading.
-if [ -d "$MEMORY_DIR" ]; then
-  pass "Memory directory exists"
+if jq -s -e --arg s "$START_SESSION" --arg cwd "$PWD" 'any(.[]; .session_id == $s and .reason == "idle" and .cwd == $cwd and .provider == "opencode")' "$RECORD_DIR/session.end.jsonl" >/dev/null 2>&1; then
+  pass "session.end hooks ran when opencode run finished"
 else
-  fail "Memory directory not created"
+  fail "session.end hooks did not run for the first session"
+  cat "$RECORD_DIR/session.end.jsonl" 2>/dev/null || true
   exit 1
+fi
+rm -f "$CUSTOM_HOOKS"/e2e-record-*.ts
+rm -rf "$RECORD_DIR"
+shaka reload >/dev/null 2>&1
+
+MEMORY_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/shaka/memory/sessions"
+
+# The session-end hook hands each capture to a detached worker, which
+# exports the transcript, summarizes it with the model and writes the
+# summary. A missing summary after the wait fails the session-end contract
+# unless an explicit flake opt-out is set.
+echo "  Waiting for session summaries..."
+for i in $(seq 1 60); do
+  if ls "$MEMORY_DIR"/*.md >/dev/null 2>&1; then
+    break
+  fi
+  sleep 1
+done
+
+if ls "$MEMORY_DIR"/*.md >/dev/null 2>&1; then
+  COUNT=$(ls "$MEMORY_DIR"/*.md | wc -l)
+  pass "Memory sessions populated ($COUNT summary file(s))"
+else
+  warn "No session summaries found in $MEMORY_DIR after 60s (the session-end worker may be slow or inference stalled)"
+  WORKER_LOG="${XDG_CONFIG_HOME:-$HOME/.config}/shaka/memory/.session-end-worker.log"
+  if [ -f "$WORKER_LOG" ]; then
+    echo "  session-end worker log:"
+    tail -40 "$WORKER_LOG" || true
+    # The worker summarizes each session with the same free model.
+    stop_at_usage_limit "$(tail -40 "$WORKER_LOG")"
+  fi
+  ls -laR "${XDG_CONFIG_HOME:-$HOME/.config}/shaka/memory/" 2>&1 || true
+  if [ "${FLAKY_E2E_ALLOW_MISSING_SUMMARY:-}" = "true" ]; then
+    warn "Continuing despite missing session summaries because FLAKY_E2E_ALLOW_MISSING_SUMMARY=true"
+  else
+    fail "No session summaries found after 60s"
+    exit 1
+  fi
 fi
 
 # ── Knowledge base: config ────────────────────────────────────────────
@@ -275,6 +454,8 @@ run_autoresearch_oneshot_e2e opencode
 
 section "Uninstall"
 
+PLUGIN="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/plugins/shaka.ts"
+
 # Verify things exist before uninstall
 if [ -f "$PLUGIN" ]; then
   pass "shaka.ts plugin exists before uninstall"
@@ -286,7 +467,7 @@ fi
 # Add a non-shaka plugin to verify it survives uninstall
 OTHER_PLUGIN="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/plugins/other-tool.ts"
 cat > "$OTHER_PLUGIN" << 'PLUGIN_EOF'
-export const OtherPlugin = async () => ({ name: "other-tool" });
+export default { id: "other-tool", setup() {} };
 PLUGIN_EOF
 pass "Created non-shaka plugin: other-tool.ts"
 
@@ -299,6 +480,14 @@ if [ -f "$PLUGIN" ]; then
   exit 1
 else
   pass "shaka.ts plugin removed"
+fi
+
+# Shaka's agent link removed
+if [ -e "$OC_AGENTS_DIR" ] || [ -L "$OC_AGENTS_DIR" ]; then
+  fail "agents/shaka still exists after uninstall"
+  exit 1
+else
+  pass "agents/shaka link removed"
 fi
 
 # Non-shaka plugin preserved

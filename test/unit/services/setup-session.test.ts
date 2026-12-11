@@ -21,14 +21,16 @@ test("buildClaudeArgs returns claude argv with positional objective and --append
   ]);
 });
 
-test("buildOpencodeArgs returns opencode argv with worktree path and setup agent name", () => {
+test("buildOpencodeArgs opens OpenCode's mini interface with the setup agent and objective", () => {
+  // OpenCode 2's default interface takes no --agent; `mini` does. The spawn's
+  // cwd (the worktree) sets the session's directory.
   expect(buildOpencodeArgs("make it fast", "/tmp/wt")).toEqual([
     "opencode",
-    "/tmp/wt",
-    "--prompt",
-    "make it fast",
+    "mini",
     "--agent",
     "autoresearch-setup",
+    "--prompt",
+    "make it fast",
   ]);
 });
 
@@ -157,7 +159,7 @@ test("runSetupOneshot dispatches directly to the selected provider setup capabil
   expect(result.provider).toBe("codex");
 });
 
-test("runSetupOneshot routes opencode setup through its setup agent and explicit worktree dir", async () => {
+test("runSetupOneshot routes opencode setup through its setup agent in a private server in the worktree", async () => {
   const captured: ProcessInvocation[] = [];
   const runProcess = async (invocation: ProcessInvocation): Promise<ProcessResult> => {
     captured.push(invocation);
@@ -170,17 +172,10 @@ test("runSetupOneshot routes opencode setup through its setup agent and explicit
   expect(captured).toHaveLength(1);
   expect(basename(captured[0]?.command ?? "")).toBe("opencode");
   const args = captured[0]?.args ?? [];
-  expect(args.slice(0, 6)).toEqual([
-    "run",
-    "--dir",
-    "/tmp/wt",
-    "--agent",
-    "autoresearch-setup",
-    "--",
-  ]);
-  expect(args).toHaveLength(7);
-  expect(args[6]).toContain("SKILL BODY");
-  expect(args[6]).toContain("make it fast");
+  expect(args.slice(0, 5)).toEqual(["run", "--standalone", "--agent", "autoresearch-setup", "--"]);
+  expect(args).toHaveLength(6);
+  expect(args[5]).toContain("SKILL BODY");
+  expect(args[5]).toContain("make it fast");
   expect(captured[0]?.cwd).toBe("/tmp/wt");
   expect(captured[0]?.timeout).toBe(DEFAULT_SETUP_TIMEOUT_MS);
   expect(result).toEqual({

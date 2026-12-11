@@ -5,9 +5,12 @@ import { OPENCODE_INFERENCE_AGENT } from "./agents";
 export function parseOpencodeJsonStream(stdout: string): {
   sessionId: string | null;
   text: string;
+  /** The message of the first error event: OpenCode 2 reports a failed run there, not on stderr. */
+  error: string | null;
 } {
   const lines = stdout.split("\n");
   let sessionId: string | null = null;
+  let error: string | null = null;
   const textParts: string[] = [];
   for (const line of lines) {
     if (!line.trim()) continue;
@@ -19,11 +22,14 @@ export function parseOpencodeJsonStream(stdout: string): {
       if (evt.type === "text" && typeof evt.part?.text === "string") {
         textParts.push(evt.part.text);
       }
+      if (error === null && evt.type === "error" && typeof evt.error?.message === "string") {
+        error = evt.error.message;
+      }
     } catch {
       // Skip malformed event lines; opencode output is best-effort.
     }
   }
-  return { sessionId, text: textParts.join("") };
+  return { sessionId, text: textParts.join(""), error };
 }
 
 export const opencodeInference = {
@@ -32,7 +38,20 @@ export const opencodeInference = {
       ? `${options.systemPrompt}\n\n${options.userPrompt}`
       : options.userPrompt;
 
-    const args = ["run", "--pure", "--format", "json", "--agent", OPENCODE_INFERENCE_AGENT];
+    // `--standalone` runs a private server that inherits this environment, so
+    // the guard reaches Shaka's plugin there and it stays inert; without it,
+    // a running background service would take the run with its own
+    // environment (experiment 113). `--archived` keeps the session out of the
+    // user's session list if the cleanup below never runs.
+    const args = [
+      "run",
+      "--standalone",
+      "--archived",
+      "--format",
+      "json",
+      "--agent",
+      OPENCODE_INFERENCE_AGENT,
+    ];
     if (options.model?.includes("/")) args.push("--model", options.model);
     args.push("--", prompt);
 
@@ -43,9 +62,11 @@ export const opencodeInference = {
       timeout: options.timeout,
     });
 
-    const { sessionId, text } = parseOpencodeJsonStream(result.stdout);
+    const { sessionId, text, error } = parseOpencodeJsonStream(result.stdout);
     if (sessionId) {
-      Bun.spawn(["opencode", "--pure", "session", "delete", sessionId], {
+      // `--standalone` keeps the cleanup from starting the user's background
+      // service (experiment 117).
+      Bun.spawn(["opencode", "session", "delete", "--standalone", sessionId], {
         env: { ...process.env, SHAKA_OPENCODE_SUBAGENT: "true" },
         stdout: "ignore",
         stderr: "ignore",
@@ -53,7 +74,7 @@ export const opencodeInference = {
     }
 
     if (result.exitCode !== 0) {
-      return cliFailure(result, `OpenCode CLI error: ${result.stderr}`, "opencode-cli");
+      return cliFailure(result, `OpenCode CLI error: ${error ?? result.stderr}`, "opencode-cli");
     }
 
     return parseResponse(text, options.expectJson, "opencode-cli");

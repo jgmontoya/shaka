@@ -13,7 +13,7 @@
  * Claude configurer passes `--provider`.
  * - Claude Code, Codex and Pi send { transcript_path, session_id, cwd }
  * - opencode sends { session_id, reason, cwd } (no transcript_path); the
- *   transcript comes from `opencode export`
+ *   transcript comes from `opencode session export`
  *
  * Fail-open: any error logs to stderr and exits 0.
  */
@@ -196,9 +196,11 @@ async function readTranscriptBytes(path: string, findCompressedSibling: boolean)
 async function loadOpencodeTranscript(sessionId: string | undefined): Promise<TranscriptLoad> {
   if (!sessionId) return { status: "missing_transcript" };
 
-  const result = await Bun.$`opencode export ${sessionId}`.quiet().nothrow();
+  // `--standalone` reads the session through a private server, so a capture
+  // never starts the user's background service (experiment 117).
+  const result = await Bun.$`opencode session export --standalone ${sessionId}`.quiet().nothrow();
   if (result.exitCode !== 0) {
-    console.error(`opencode export failed (exit ${result.exitCode})`);
+    console.error(`opencode session export failed (exit ${result.exitCode})`);
     return { status: "export_failed" };
   }
 
