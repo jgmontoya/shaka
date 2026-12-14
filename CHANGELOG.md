@@ -45,6 +45,7 @@ Shaka's security layer moves out of its own hook and into the permission systems
 - On Pi, a `tool.before` hook that answers `deny` in JSON now blocks the tool. Only exit code 2 did before.
 - On Codex, a `tool.before` hook that exits 2 with nothing on stderr, or answers `deny` without a reason, now blocks the tool. Codex ran the tool before.
 - opencode inference reports the error opencode 2 writes to its event stream, such as the free model's usage limit, instead of an empty `OpenCode CLI error:`.
+- An opencode inference call that fails before it starts, as one does with a model opencode has no provider for, no longer leaves an archived `inference` session behind. opencode 2 names that session only in its error event, which Shaka did not read the session from.
 
 ## [0.17.0] - 2026-12-07
 

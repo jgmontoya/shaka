@@ -16,7 +16,10 @@ export function parseOpencodeJsonStream(stdout: string): {
     if (!line.trim()) continue;
     try {
       const evt = JSON.parse(line);
-      if (sessionId === null && evt.type === "step_start" && typeof evt.sessionID === "string") {
+      // A run that fails before its first step emits only an error event, and
+      // its session still needs deleting. One refused before it has a session
+      // names it "".
+      if (sessionId === null && typeof evt.sessionID === "string" && evt.sessionID !== "") {
         sessionId = evt.sessionID;
       }
       if (evt.type === "text" && typeof evt.part?.text === "string") {
@@ -42,7 +45,8 @@ export const opencodeInference = {
     // the guard reaches Shaka's plugin there and it stays inert; without it,
     // a running background service would take the run with its own
     // environment (experiment 113). `--archived` keeps the session out of the
-    // user's session list if the cleanup below never runs.
+    // app's session list if the cleanup below never runs; `opencode session
+    // list` still shows it.
     const args = [
       "run",
       "--standalone",
