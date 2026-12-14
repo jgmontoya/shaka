@@ -51,7 +51,7 @@ async function reloadProviders(shakaHome: string): Promise<void> {
   if (installedProviders.length > 0) {
     await installCommandsForProviders(shakaHome, installedProviders);
   }
-  await warnAboutProviderHealth(installedProviders);
+  await warnAboutProviderHealth(installedProviders, { shakaHome });
 
   // Fail loudly on partial reloads — a half-wired provider is worse than an
   // aborted run that says exactly what to fix.

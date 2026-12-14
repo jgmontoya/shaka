@@ -224,7 +224,7 @@ async function installProviders(
       console.log(`  ✓ Registered Shaka MCP server with ${provider.label}`);
     }
   }
-  await warnAboutProviderHealth(installedProviders);
+  await warnAboutProviderHealth(installedProviders, { shakaHome });
 
   return failedProviders;
 }

@@ -15,7 +15,12 @@ import {
 import { loadManifest } from "../domain/skills-manifest";
 import { checkProviderHealth } from "../providers/health";
 import { getAllProviders } from "../providers/registry";
-import type { InstallationStatus, ProviderConfigurer, ProviderName } from "../providers/types";
+import type {
+  InstallConfig,
+  InstallationStatus,
+  ProviderConfigurer,
+  ProviderName,
+} from "../providers/types";
 import { measureContext } from "./context-measurement";
 import { printOpencodeSummarizationHint } from "./hints";
 
@@ -41,6 +46,7 @@ export async function logProviderStatus(
   cliInstalled: boolean,
   status: InstallationStatus,
   enabled: boolean,
+  config: InstallConfig,
 ): Promise<boolean> {
   let hasIssues = false;
   console.log(`\n  ${provider.name}:`);
@@ -49,7 +55,7 @@ export async function logProviderStatus(
 
   if (cliInstalled && enabled) {
     hasIssues = logInstallationStatus(status);
-    hasIssues = (await logProviderHealth(provider)) || hasIssues;
+    hasIssues = (await logProviderHealth(provider, config)) || hasIssues;
   } else if (cliInstalled && !enabled) {
     logSkippedInstallationStatus();
   }
@@ -87,9 +93,12 @@ function logSkippedInstallationStatus(): void {
   console.log("    Commands:      – skipped (not enabled)");
 }
 
-async function logProviderHealth(provider: ProviderConfigurer): Promise<boolean> {
+async function logProviderHealth(
+  provider: ProviderConfigurer,
+  config: InstallConfig,
+): Promise<boolean> {
   let hasIssues = false;
-  for (const item of await checkProviderHealth(provider)) {
+  for (const item of await checkProviderHealth(provider, config)) {
     console.log(`    ${`${item.label}:`.padEnd(15)}${formatStatus(item.ok, item.issue)}`);
     hasIssues = hasIssues || !item.ok;
   }
@@ -214,12 +223,19 @@ async function fixConfigAlignment(
 async function logProviderStatuses(
   config: ShakaConfig | null,
   statuses: ProviderCheckResult[],
+  installConfig: InstallConfig,
 ): Promise<boolean> {
   let hasIssues = false;
 
   for (const { provider, cliInstalled, status } of statuses) {
     const enabled = config?.providers[provider.name]?.enabled ?? false;
-    const providerHasIssues = await logProviderStatus(provider, cliInstalled, status, enabled);
+    const providerHasIssues = await logProviderStatus(
+      provider,
+      cliInstalled,
+      status,
+      enabled,
+      installConfig,
+    );
     hasIssues = hasIssues || providerHasIssues;
   }
 
@@ -233,13 +249,14 @@ async function logProviderStatuses(
 export async function logNewlyEnabledHealth(
   statuses: ProviderCheckResult[],
   mismatches: ProviderMismatch[],
+  config: InstallConfig,
 ): Promise<boolean> {
   let hasIssues = false;
   for (const { name, actuallyInstalled } of mismatches) {
     const provider = statuses.find((status) => status.provider.name === name)?.provider;
     if (!actuallyInstalled || !provider) continue;
     console.log(`\n  ${name} (enabled by --fix):`);
-    hasIssues = (await logProviderHealth(provider)) || hasIssues;
+    hasIssues = (await logProviderHealth(provider, config)) || hasIssues;
   }
   return hasIssues;
 }
@@ -352,7 +369,7 @@ async function runDoctor(shakaHome: string, options: { fix?: boolean }): Promise
   const statuses = await collectProviderStatuses(shakaHome);
 
   console.log("\nProvider status:");
-  const providerIssues = await logProviderStatuses(config, statuses);
+  const providerIssues = await logProviderStatuses(config, statuses, { shakaHome });
   hasIssues = hasIssues || providerIssues;
 
   const mismatches = findConfigMismatches(config, statuses);
@@ -370,7 +387,7 @@ async function runDoctor(shakaHome: string, options: { fix?: boolean }): Promise
     // from `logProviderStatuses`), the health of providers the fix enabled,
     // and anything the recheck still flags count. Alignment is what we just
     // fixed — drop it from the verdict.
-    const enabledHealthIssues = await logNewlyEnabledHealth(statuses, mismatches);
+    const enabledHealthIssues = await logNewlyEnabledHealth(statuses, mismatches, { shakaHome });
     hasIssues = preAlignmentIssues || enabledHealthIssues || (await recheckAfterFix(shakaHome));
   }
 

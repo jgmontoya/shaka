@@ -11,6 +11,7 @@
 import { mkdir, rename, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { getSummarizationModel } from "../../domain/config";
 import { type Result, err, ok } from "../../domain/result";
 import {
   installPerSkillSymlinks,
@@ -38,6 +39,8 @@ import {
   installOpencodeCommands,
   uninstallOpencodeCommands,
 } from "./commands";
+import { isOpencodeModelId } from "./inference";
+import { listOpencodeModels, listedModelId } from "./models";
 import { renderOpencodePlugin } from "./plugin-template";
 import { validateOpencodePluginSyntax } from "./plugin-validation";
 import { opencodeVersionProblem, readOpencodeVersion } from "./version";
@@ -86,15 +89,18 @@ export class OpencodeProviderConfigurer implements ProviderConfigurer {
   private readonly opencodeConfigDir: string;
   private readonly validatePluginSyntax: typeof validateOpencodePluginSyntax;
   private readonly readOpencodeVersion: typeof readOpencodeVersion;
+  private readonly listOpencodeModels: typeof listOpencodeModels;
 
   constructor(options?: {
     opencodeConfigDir?: string;
     validatePluginSyntax?: typeof validateOpencodePluginSyntax;
     readOpencodeVersion?: typeof readOpencodeVersion;
+    listOpencodeModels?: typeof listOpencodeModels;
   }) {
     this.opencodeConfigDir = options?.opencodeConfigDir ?? defaultOpencodeConfigDir();
     this.validatePluginSyntax = options?.validatePluginSyntax ?? validateOpencodePluginSyntax;
     this.readOpencodeVersion = options?.readOpencodeVersion ?? readOpencodeVersion;
+    this.listOpencodeModels = options?.listOpencodeModels ?? listOpencodeModels;
     this.skillsDir = join(this.opencodeConfigDir, "skills");
   }
 
@@ -102,10 +108,47 @@ export class OpencodeProviderConfigurer implements ProviderConfigurer {
     return Bun.which("opencode") !== null;
   }
 
-  async checkHealth(): Promise<ProviderHealthItem[]> {
+  async checkHealth(config: InstallConfig): Promise<ProviderHealthItem[]> {
     const problem = opencodeVersionProblem(await this.readOpencodeVersion());
     if (problem) return [{ label: "Version", ok: false, issue: problem }];
-    return [{ label: "Version", ok: true }];
+    return [{ label: "Version", ok: true }, ...(await this.checkSummaryModel(config.shakaHome))];
+  }
+
+  /**
+   * Whether opencode can run the model Shaka summarizes sessions with. Each summary
+   * with a model opencode cannot run fails at once and falls back to another
+   * provider's CLI, so nothing else shows it.
+   */
+  private async checkSummaryModel(shakaHome: string): Promise<ProviderHealthItem[]> {
+    const label = "Summary model";
+    const model = await getSummarizationModel("opencode", shakaHome);
+    if (!isOpencodeModelId(model)) return [];
+    const listedId = listedModelId(model);
+    if (listedId === null) {
+      return [
+        {
+          label,
+          ok: false,
+          issue: `opencode refuses \`${model}\` as a model reference. Write it as \`provider/model\` or \`provider/model#variant\`.`,
+        },
+      ];
+    }
+
+    let models: string[];
+    try {
+      models = await this.listOpencodeModels();
+    } catch (error) {
+      const cause = error instanceof Error ? error.message : String(error);
+      return [{ label, ok: false, issue: `could not list opencode's models: ${cause}` }];
+    }
+    if (models.includes(listedId)) return [{ label, ok: true }];
+    return [
+      {
+        label,
+        ok: false,
+        issue: `\`opencode models\` does not list \`${listedId}\`, so opencode cannot summarize sessions with it. Connect its provider with \`opencode auth login\`, or pick a listed model: \`shaka config set providers.opencode.summarization_model=<provider/model>\`.`,
+      },
+    ];
   }
 
   async install(config: InstallConfig): Promise<Result<void, Error>> {

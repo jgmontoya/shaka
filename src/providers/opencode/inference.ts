@@ -2,6 +2,15 @@ import { cliFailure, parseResponse } from "../inference-response";
 import type { ProviderInference } from "../types";
 import { OPENCODE_INFERENCE_AGENT } from "./agents";
 
+/**
+ * Whether inference passes this model to opencode. opencode takes only a
+ * `provider/model` id, which may pick a variant: `provider/model#low`. With
+ * anything else, "auto" included, it runs its own default model.
+ */
+export function isOpencodeModelId(model: string | undefined): model is string {
+  return model?.includes("/") ?? false;
+}
+
 export function parseOpencodeJsonStream(stdout: string): {
   sessionId: string | null;
   text: string;
@@ -56,7 +65,7 @@ export const opencodeInference = {
       "--agent",
       OPENCODE_INFERENCE_AGENT,
     ];
-    if (options.model?.includes("/")) args.push("--model", options.model);
+    if (isOpencodeModelId(options.model)) args.push("--model", options.model);
     args.push("--", prompt);
 
     const result = await deps.processRunner({

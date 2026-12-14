@@ -96,7 +96,7 @@ Provider status:
 ✅ All systems operational.
 ```
 
-Doctor reports each detected provider on its own block. Pi gets an extra `Credentials: ✗ no (...)` line **only when** none of `ANTHROPIC_API_KEY`, `ANTHROPIC_OAUTH_TOKEN`, or `~/.pi/agent/auth.json` is reachable — Pi has no first-run OAuth flow so Shaka surfaces this as an actionable warning. The line is omitted from healthy output.
+Doctor reports each detected provider on its own block. Pi gets an extra `Credentials: ✗ no (...)` line **only when** none of `ANTHROPIC_API_KEY`, `ANTHROPIC_OAUTH_TOKEN`, or `~/.pi/agent/auth.json` is reachable — Pi has no first-run OAuth flow so Shaka surfaces this as an actionable warning. The line is omitted from healthy output. opencode gets a `Summary model` line when `providers.opencode.summarization_model` names a model; it fails when `opencode models` does not list that model.
 
 ## Configuration
 

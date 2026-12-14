@@ -13,6 +13,8 @@ For Codex, `~/.codex` stands for Codex's home: `$CODEX_HOME` when it is set, wit
 
 Shaka supports opencode 2 and later. `shaka init` refuses opencode 1, and `shaka doctor` shows a `Version` line under opencode that fails on opencode 1.
 
+When `providers.opencode.summarization_model` names a model, `shaka doctor` also shows a `Summary model` line that fails, and `shaka reload` warns, if `opencode models` does not list it. opencode refuses such a model at once, so Shaka's session summaries go to another provider or fail. The check ignores a variant such as `#low` at the end of the model, because `opencode models` lists models, not their variants. The line also fails for a value opencode refuses as a model reference, such as one ending in `#`.
+
 `shaka init` detects every installed provider and configures all four if present. Pass `--<provider>` to scope to one. Pass `--all` to install every detected provider explicitly.
 
 ## Provider Capability Architecture
