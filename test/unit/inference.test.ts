@@ -822,7 +822,7 @@ describe("inference", () => {
             opencode,
             [
               "#!/bin/sh",
-              'if [ "$1" = "--pure" ] && [ "$2" = "session" ] && [ "$3" = "delete" ]; then',
+              'if [ "$1" = "session" ] && [ "$2" = "delete" ] && [ "$3" = "--standalone" ]; then',
               `  printf "%s" "$4" > ${shellQuote(cleanupFile)}`,
               "  exit 0",
               "fi",

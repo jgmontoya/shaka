@@ -1,15 +1,11 @@
 /**
- * opencode provider configuration.
- * Creates in-process plugin in ~/.config/opencode/plugins/.
+ * OpenCode 2 provider configuration.
  *
- * opencode discovers plugins from two locations:
- *   1. .opencode/plugins/ in the current working directory (project-local)
- *   2. ~/.config/opencode/plugins/ (global)
- *
- * Shaka installs to the global path so the plugin works from any directory.
- *
- * Hooks are discovered from ${shakaHome}/system/hooks/*.ts and ${shakaHome}/customizations/hooks/*.ts
- * The generated plugin calls hooks via subprocess to maintain compatibility.
+ * Installs Shaka's plugin as `<opencode config>/plugins/shaka.ts`, the global
+ * plugin folder, so it works in every directory. The plugin is rendered from
+ * `defaults/opencode/plugin.ts` with the hooks discovered in
+ * ${shakaHome}/system/hooks and ${shakaHome}/customizations/hooks, and runs
+ * each hook as a subprocess with Claude Code's hook input.
  */
 
 import { mkdir, rename, unlink } from "node:fs/promises";
@@ -17,11 +13,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { type Result, err, ok } from "../../domain/result";
 import {
-  installAssetSymlink,
   installPerSkillSymlinks,
   uninstallAssetSymlink,
   uninstallPerSkillSymlinks,
-  verifyAssetSymlink,
   verifyPerSkillSymlinks,
 } from "../asset-installer";
 import { discoverAllHooks } from "../hook-discovery";
@@ -31,7 +25,14 @@ import type {
   InstallConfig,
   InstallationStatus,
   ProviderConfigurer,
+  ProviderHealthItem,
 } from "../types";
+import {
+  checkOpencodeAgents,
+  installOpencodeAgents,
+  renderOpencodeAgents,
+  uninstallOpencodeAgents,
+} from "./agents";
 import {
   checkOpencodeCommands,
   installOpencodeCommands,
@@ -39,6 +40,7 @@ import {
 } from "./commands";
 import { renderOpencodePlugin } from "./plugin-template";
 import { validateOpencodePluginSyntax } from "./plugin-validation";
+import { opencodeVersionProblem, readOpencodeVersion } from "./version";
 
 /** Resolve the global opencode config directory (XDG-compliant). */
 function defaultOpencodeConfigDir(): string {
@@ -83,13 +85,16 @@ export class OpencodeProviderConfigurer implements ProviderConfigurer {
   };
   private readonly opencodeConfigDir: string;
   private readonly validatePluginSyntax: typeof validateOpencodePluginSyntax;
+  private readonly readOpencodeVersion: typeof readOpencodeVersion;
 
   constructor(options?: {
     opencodeConfigDir?: string;
     validatePluginSyntax?: typeof validateOpencodePluginSyntax;
+    readOpencodeVersion?: typeof readOpencodeVersion;
   }) {
     this.opencodeConfigDir = options?.opencodeConfigDir ?? defaultOpencodeConfigDir();
     this.validatePluginSyntax = options?.validatePluginSyntax ?? validateOpencodePluginSyntax;
+    this.readOpencodeVersion = options?.readOpencodeVersion ?? readOpencodeVersion;
     this.skillsDir = join(this.opencodeConfigDir, "skills");
   }
 
@@ -97,11 +102,22 @@ export class OpencodeProviderConfigurer implements ProviderConfigurer {
     return Bun.which("opencode") !== null;
   }
 
+  async checkHealth(): Promise<ProviderHealthItem[]> {
+    const problem = opencodeVersionProblem(await this.readOpencodeVersion());
+    if (problem) return [{ label: "Version", ok: false, issue: problem }];
+    return [{ label: "Version", ok: true }];
+  }
+
   async install(config: InstallConfig): Promise<Result<void, Error>> {
     try {
+      const versionProblem = opencodeVersionProblem(await this.readOpencodeVersion());
+      if (versionProblem) return err(new Error(versionProblem));
+
       const manifests = await buildToolManifests(config.shakaHome);
       const hooks = await discoverAllHooks(config.shakaHome);
-      const pluginContent = renderOpencodePlugin(config, hooks, manifests);
+      const pluginContent = await renderOpencodePlugin(config.shakaHome, hooks, manifests);
+      // Before anything is written, so an agent it cannot render changes nothing.
+      const agents = await renderOpencodeAgents(config.shakaHome);
 
       const pluginsDir = join(this.opencodeConfigDir, "plugins");
       await mkdir(pluginsDir, { recursive: true });
@@ -114,11 +130,7 @@ export class OpencodeProviderConfigurer implements ProviderConfigurer {
       );
       if (!pluginResult.ok) return pluginResult;
 
-      // Install agents from defaults/system/agents/
-      await installAssetSymlink(
-        join(config.shakaHome, "system", "agents"),
-        join(this.opencodeConfigDir, "agents"),
-      );
+      await installOpencodeAgents(config.shakaHome, this.opencodeConfigDir, agents);
 
       // Clean up legacy single-directory symlink (shaka → system/skills/) if present
       await uninstallAssetSymlink(
@@ -151,10 +163,7 @@ export class OpencodeProviderConfigurer implements ProviderConfigurer {
       }
 
       // Remove agents and skills installed by shaka
-      await uninstallAssetSymlink(
-        join(config.shakaHome, "system", "agents"),
-        join(this.opencodeConfigDir, "agents"),
-      );
+      await uninstallOpencodeAgents(config.shakaHome, this.opencodeConfigDir);
       // Clean up legacy single-directory symlink if present
       await uninstallAssetSymlink(
         join(config.shakaHome, "system", "skills"),
@@ -180,11 +189,7 @@ export class OpencodeProviderConfigurer implements ProviderConfigurer {
 
   async checkInstallation(config: InstallConfig): Promise<InstallationStatus> {
     const hooks = await this.checkHooks();
-    const agents = await verifyAssetSymlink(
-      join(config.shakaHome, "system", "agents"),
-      join(this.opencodeConfigDir, "agents"),
-      "agents",
-    );
+    const agents = await checkOpencodeAgents(config.shakaHome, this.opencodeConfigDir);
     const skills = await verifyPerSkillSymlinks(
       join(config.shakaHome, "system", "skills"),
       join(this.opencodeConfigDir, "skills"),

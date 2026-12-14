@@ -19,9 +19,9 @@ export function buildClaudeArgs(objective: string, skillBody: string): string[] 
 }
 
 /**
- * Opencode: `--prompt` seeds the first message; `--agent` references the
- * setup agent by its frontmatter name. The explicit project argument keeps
- * git-linked experiment worktrees from resolving back to the main worktree.
+ * Opencode: `mini --agent` picks the setup agent by its frontmatter name and
+ * `--prompt` seeds the first message. The session's directory is the spawn's
+ * cwd, the experiment worktree (OpenCode 2 reads `process.cwd()`).
  */
 export function buildOpencodeArgs(objective: string, worktreePath?: string): string[] {
   return getProviderModule("opencode").setupSession.buildInteractiveArgs({

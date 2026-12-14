@@ -35,8 +35,10 @@ const CONTAINMENT = {
   },
   opencode: {
     assertContained({ args = [], env }) {
+      // A private server that inherits the guard, so Shaka's plugin stays inert
+      // there; never the user's background service (experiments 113, 117).
+      expect(args).toContain("--standalone");
       expect(env?.SHAKA_OPENCODE_SUBAGENT).toBe("true");
-      expect(args).toContain("--pure");
     },
     async fakeCli() {
       return [
@@ -137,6 +139,11 @@ describe("opencode inference", () => {
   test("selects the inference agent by its frontmatter name", async () => {
     const { invocation } = await runInference("opencode");
     expect(flagValue(invocation.args ?? [], "--agent")).toBe("inference");
+  });
+
+  test("archives its session, so a failed cleanup leaves nothing in the session list", async () => {
+    const { invocation } = await runInference("opencode");
+    expect(invocation.args).toContain("--archived");
   });
 
   // Keeps the containment check above honest: cleanup must actually run there.

@@ -64,51 +64,50 @@ Implemented a sliding window rate limiter middleware for the Express application
 
 // ── opencode fixtures ────────────────────────────────────────────────
 
+/** `opencode session export` from OpenCode 2 (record shape from experiment 112). */
 export const OPENCODE_EXPORT = JSON.stringify({
+  info: { id: "ses-opencode-fixture", directory: "/projects/dashboard" },
   messages: [
     {
-      info: { role: "user" },
-      parts: [
-        {
-          type: "text",
-          text: "Fix the broken CSS grid layout on the dashboard. Cards are overlapping on mobile.",
-        },
-      ],
+      type: "user",
+      text: "Fix the broken CSS grid layout on the dashboard. Cards are overlapping on mobile.",
+      files: [],
     },
     {
-      info: { role: "assistant" },
-      parts: [
+      type: "assistant",
+      agent: "build",
+      content: [
+        { type: "reasoning", text: "The grid probably uses fixed widths." },
         { type: "text", text: "Let me check the current styles." },
-        { type: "tool", tool: "Read" },
+        { type: "tool", name: "Read", state: { status: "completed" } },
         {
           type: "text",
           text: "I see the issue. The grid template is using fixed pixel widths instead of responsive units. I'll fix the grid to use `auto-fill` with `minmax` and add a media query for mobile.",
         },
-        { type: "tool", tool: "Write" },
-        { type: "tool", tool: "Bash" },
+        { type: "tool", name: "Write", state: { status: "completed" } },
+        { type: "tool", name: "Bash", state: { status: "completed" } },
       ],
     },
+    { type: "idle", outcome: "succeeded" },
     {
-      info: { role: "user" },
-      parts: [
-        {
-          type: "text",
-          text: "Perfect, also the sidebar collapses weirdly on tablet sizes.",
-        },
-      ],
+      type: "user",
+      text: "Perfect, also the sidebar collapses weirdly on tablet sizes.",
+      files: [],
     },
     {
-      info: { role: "assistant" },
-      parts: [
+      type: "assistant",
+      agent: "build",
+      content: [
         {
           type: "text",
           text: "Fixed both issues:\n\n1. Dashboard grid now uses `grid-template-columns: repeat(auto-fill, minmax(280px, 1fr))` — cards flow naturally at all sizes\n2. Sidebar uses a CSS container query instead of a viewport media query, so it collapses based on available space, not screen width\n\nModified files:\n- `src/styles/dashboard.css` — grid layout fix\n- `src/styles/sidebar.css` — container query for tablet\n- `src/components/Sidebar.tsx` — added container wrapper div",
         },
-        { type: "tool", tool: "Write" },
-        { type: "tool", tool: "Write" },
-        { type: "tool", tool: "Write" },
+        { type: "tool", name: "Write", state: { status: "completed" } },
+        { type: "tool", name: "Write", state: { status: "completed" } },
+        { type: "tool", name: "Write", state: { status: "completed" } },
       ],
     },
+    { type: "idle", outcome: "succeeded" },
   ],
 });
 

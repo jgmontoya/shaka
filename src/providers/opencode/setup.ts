@@ -3,28 +3,22 @@ import type { ProviderSetupSession } from "../types";
 import { OPENCODE_AUTORESEARCH_SETUP_AGENT } from "./agents";
 
 export const opencodeSetupSession = {
-  buildInteractiveArgs({ objective, worktreePath }) {
+  // OpenCode 2's default interface takes no --agent; `mini` does. The caller
+  // spawns it in the worktree, which sets the session's directory.
+  buildInteractiveArgs({ objective }) {
     return [
       "opencode",
-      ...(worktreePath ? [worktreePath] : []),
-      "--prompt",
-      objective,
+      "mini",
       "--agent",
       OPENCODE_AUTORESEARCH_SETUP_AGENT,
+      "--prompt",
+      objective,
     ];
   },
   async runOneshot({ worktreePath, prompt }, deps) {
     const result = await deps.processRunner({
       command: "opencode",
-      args: [
-        "run",
-        "--dir",
-        worktreePath,
-        "--agent",
-        OPENCODE_AUTORESEARCH_SETUP_AGENT,
-        "--",
-        prompt,
-      ],
+      args: ["run", "--standalone", "--agent", OPENCODE_AUTORESEARCH_SETUP_AGENT, "--", prompt],
       cwd: worktreePath,
       timeout: DEFAULT_SETUP_TIMEOUT_MS,
     });

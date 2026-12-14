@@ -27,7 +27,7 @@ shaka init
 
 `shaka init` will detect your installed providers (Claude Code, opencode, Codex, Pi, or any combination) and set everything up.
 
-**Prerequisites:** [Bun](https://bun.sh) (make sure it's [on your `PATH`](https://bun.com/docs/installation#add-bun-to-your-path)) and at least one of [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [opencode](https://opencode.ai), [Codex](https://developers.openai.com/codex/cli/), or [Pi](https://pi.dev).
+**Prerequisites:** [Bun](https://bun.sh) (make sure it's [on your `PATH`](https://bun.com/docs/installation#add-bun-to-your-path)) and at least one of [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [opencode](https://opencode.ai) 2 or later, [Codex](https://developers.openai.com/codex/cli/), or [Pi](https://pi.dev).
 
 After installation, the quickest inspection commands are:
 
@@ -266,7 +266,7 @@ Currently, two tools ship with Shaka:
 - **`inference.ts`** — Provider-agnostic AI inference (wraps Claude CLI, opencode CLI, Codex CLI, or Pi CLI)
 - **`memory-search.ts`** - Search project sessions, learnings, and compiled knowledge by keyword
 
-Both tools are surfaced to every supported provider's model: Claude Code and Codex via Shaka's MCP server (`shaka mcp serve`), opencode via the generated plugin's `tool` field, and Pi via `pi.registerTool()` in the generated extension. The generated opencode and Pi bridges shell out to `shaka tool <name>` when those tools run, while MCP providers execute the same tool definitions through the MCP server. Tool definitions live in one place (`defaults/system/tools/`) regardless of which provider the model is running under.
+Both tools are surfaced to every supported provider's model: Claude Code and Codex via Shaka's MCP server (`shaka mcp serve`), opencode via `ctx.tool.transform` in the generated plugin, and Pi via `pi.registerTool()` in the generated extension. The generated opencode and Pi bridges shell out to `shaka tool <name>` when those tools run, while MCP providers execute the same tool definitions through the MCP server. Tool definitions live in one place (`defaults/system/tools/`) regardless of which provider the model is running under.
 
 Tools are TypeScript files that export a tool definition with `description`, `inputSchema`, and `execute`:
 
@@ -618,7 +618,7 @@ Shaka integrates with four AI coding assistants:
 | Provider    | Tools                                 | Hooks                                                    | Commands                                  | Skills + Agents                                             |
 | ----------- | ------------------------------------- | -------------------------------------------------------- | ----------------------------------------- | ----------------------------------------------------------- |
 | Claude Code | MCP server (`shaka mcp serve`)        | Subprocess hooks in `~/.claude/settings.json`           | `~/.claude/skills/<command>/SKILL.md`     | `~/.claude/skills/`, `~/.claude/agents/`                    |
-| opencode    | Native tools in generated plugin      | In-process plugin at `~/.config/opencode/plugins/`      | `~/.config/opencode/commands/`            | `~/.config/opencode/skills/`, `~/.config/opencode/agents/`  |
+| opencode    | Native tools in generated plugin      | In-process plugin at `~/.config/opencode/plugins/`      | `~/.config/opencode/commands/`            | `~/.config/opencode/skills/`, `~/.config/opencode/agents/shaka/` |
 | Codex       | MCP server (`shaka mcp serve`)        | Wrapper script via `~/.codex/hooks.json`                | `~/.agents/skills/<command>/SKILL.md`     | `~/.agents/skills/`, `~/.codex/agents/*.toml`               |
 | Pi          | Native bridge via `pi.registerTool()` | Generated extension at `~/.pi/agent/extensions/shaka.ts` | `~/.pi/agent/prompts/`                    | `~/.pi/agent/skills/` with `shaka-` / `shaka-agent-` prefixes |
 
@@ -638,7 +638,7 @@ Shaka adds a short list of rules to the permission systems Claude Code and Codex
 | Reading private keys and cloud credentials: `~/.ssh/id_*`, `~/.ssh/*.pem`, `~/.aws/credentials`, `~/.gnupg/private*` | yes | no |
 | Editing `~/.ssh/*` or `~/.claude/settings.json` | yes | no |
 
-The rules catch plain spellings. A command inside a script, behind `sh -c` or built from a variable gets past them, and so does anything a rule does not name. For containment, use the provider's sandbox or run the agent in a container. opencode and Pi get no rules from Shaka: opencode has `permission` settings of its own, and Pi leaves safety to the environment it runs in.
+The rules catch plain spellings. A command inside a script, behind `sh -c` or built from a variable gets past them, and so does anything a rule does not name. For containment, use the provider's sandbox or run the agent in a container. opencode and Pi get no rules from Shaka: opencode has `permissions` rules of its own, and Pi leaves safety to the environment it runs in.
 
 On Codex, who answers depends on your Codex settings. With `approvals_reviewer = "auto_review"` a reviewer model decides. With approvals turned off (approval policy `never`, or T3 Code's Full access mode) Codex refuses a held command outright.
 
@@ -656,7 +656,7 @@ A hook in `customizations/hooks/` that triggers on `tool.before` can stop a tool
 
 - Exit code 2 blocks the call. Whatever the hook wrote to stderr is the reason the model sees.
 - `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "..."}}` on stdout blocks the call too. Its reason is the one the model sees, even when the hook also exits 2.
-- `"permissionDecision": "ask"` asks you on Claude Code. Codex, opencode and Pi cannot ask from a hook, so there it blocks. On Codex the model is also told that you can run the command yourself.
+- `"permissionDecision": "ask"` asks you on Claude Code and opencode. Where nobody can answer, as in `opencode run` without `--auto`, opencode refuses the call. Codex and Pi cannot ask from a hook, so there it blocks. On Codex the model is also told that you can run the command yourself.
 
 ## Planned Features
 

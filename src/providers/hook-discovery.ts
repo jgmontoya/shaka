@@ -186,16 +186,3 @@ export const SHAKA_TO_CODEX_EVENT: Record<HookEvent, string | null> = {
   "tool.before": "PreToolUse",
   "tool.after": "PostToolUse",
 };
-
-/**
- * Map Shaka event names to opencode plugin hooks.
- * Used by opencode configurer when generating the plugin.
- * null means no direct equivalent — handled specially.
- */
-export const SHAKA_TO_OPENCODE_HOOK: Record<HookEvent, string | null> = {
-  "session.start": null, // No direct equivalent - handled at plugin load
-  "session.end": null, // No direct equivalent - handled via session.idle in catch-all event handler
-  "prompt.submit": "experimental.chat.system.transform",
-  "tool.before": "tool.execute.before",
-  "tool.after": "tool.execute.after",
-};

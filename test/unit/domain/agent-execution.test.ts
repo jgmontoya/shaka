@@ -79,41 +79,44 @@ describe("agent-execution", () => {
     }
   });
 
-  test.skipIf(process.platform === "win32")("passes cwd to opencode via --dir", async () => {
-    const root = join(
-      tmpdir(),
-      `shaka-agent-opencode-dir-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    );
-    const binDir = join(root, "bin");
-    const workDir = join(root, "work");
-    const oldPath = process.env.PATH;
-    try {
-      await mkdir(binDir, { recursive: true });
-      await mkdir(workDir, { recursive: true });
-      const opencode = join(binDir, "opencode");
-      await Bun.write(opencode, "#!/bin/sh\nprintf 'args=%s\\n' \"$*\"\n");
-      await chmod(opencode, 0o755);
-      process.env.PATH = `${binDir}${delimiter}${oldPath ?? ""}`;
-
-      const result = await runAgentStep(
-        { prompt: "---\nsetup", cwd: workDir },
-        { claude: false, opencode: true, codex: false, pi: false },
+  test.skipIf(process.platform === "win32")(
+    "runs opencode standalone in the step's cwd",
+    async () => {
+      const root = join(
+        tmpdir(),
+        `shaka-agent-opencode-dir-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       );
+      const binDir = join(root, "bin");
+      const workDir = join(root, "work");
+      const oldPath = process.env.PATH;
+      try {
+        await mkdir(binDir, { recursive: true });
+        await mkdir(workDir, { recursive: true });
+        const opencode = join(binDir, "opencode");
+        await Bun.write(opencode, '#!/bin/sh\nprintf \'args=%s\\ncwd=%s\\n\' "$*" "$(pwd -P)"\n');
+        await chmod(opencode, 0o755);
+        process.env.PATH = `${binDir}${delimiter}${oldPath ?? ""}`;
 
-      expect(result.exitCode).toBe(0);
-      expect(result.provider).toBe("opencode");
-      expect(result.stdout).toContain(`--dir ${workDir}`);
-      expect(result.stdout).toContain(" -- ---");
-      expect(result.stdout).toContain("setup");
-    } finally {
-      if (oldPath === undefined) {
-        delete process.env.PATH;
-      } else {
-        process.env.PATH = oldPath;
+        const result = await runAgentStep(
+          { prompt: "---\nsetup", cwd: workDir },
+          { claude: false, opencode: true, codex: false, pi: false },
+        );
+
+        expect(result.exitCode).toBe(0);
+        expect(result.provider).toBe("opencode");
+        expect(result.stdout).toContain("args=run --standalone -- ---");
+        expect(result.stdout).toContain("setup");
+        expect(result.stdout).toContain(`cwd=${await realpath(workDir)}`);
+      } finally {
+        if (oldPath === undefined) {
+          delete process.env.PATH;
+        } else {
+          process.env.PATH = oldPath;
+        }
+        await rm(root, { recursive: true, force: true });
       }
-      await rm(root, { recursive: true, force: true });
-    }
-  });
+    },
+  );
 
   test.skipIf(process.platform === "win32")("pipes Codex prompts via stdin", async () => {
     const root = join(

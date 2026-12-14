@@ -8,7 +8,6 @@ import { installCommandsForProviders } from "../../../../src/providers/command-o
 import {
   HOOK_EVENTS,
   SHAKA_TO_CLAUDE_EVENT,
-  SHAKA_TO_OPENCODE_HOOK,
   discoverAllHooks,
   discoverHooks,
   parseHookTrigger,
@@ -1205,12 +1204,6 @@ console.log("test");
   describe("SHAKA_TO_CLAUDE_EVENT", () => {
     test("maps session.end to SessionEnd", () => {
       expect(SHAKA_TO_CLAUDE_EVENT["session.end"]).toBe("SessionEnd");
-    });
-  });
-
-  describe("SHAKA_TO_OPENCODE_HOOK", () => {
-    test("maps session.end to null (special handling)", () => {
-      expect(SHAKA_TO_OPENCODE_HOOK["session.end"]).toBeNull();
     });
   });
 

@@ -130,10 +130,11 @@ describe("compileForOpencode", () => {
     expect(result.content).toContain("model: anthropic/claude-sonnet-4-5");
   });
 
-  test("maps subtask", () => {
+  test("maps subtask to OpenCode 2's subagent key", () => {
     const cmd = makeCommand({ subtask: true });
     const result = compileOpencodeCommand(cmd, "/home/test/.config/opencode/commands");
-    expect(result.content).toContain("subtask: true");
+    expect(result.content).toContain("subagent: true");
+    expect(result.content).not.toContain("subtask");
   });
 
   test("drops argument-hint (opencode does not support it)", () => {

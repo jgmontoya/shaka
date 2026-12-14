@@ -106,31 +106,33 @@ const claudeStreamedFull = JSON.stringify({
   },
 });
 
-/** opencode export JSON: minimal valid export */
+/** `opencode session export` JSON from OpenCode 2 (shape from experiment 112). */
 const opencodeExport = JSON.stringify({
   info: { id: "ses_abc123", directory: "/projects/myapp" },
   messages: [
+    { id: "msg_1", type: "user", text: "What files are in src/?", files: [] },
     {
-      info: { role: "user" },
-      parts: [{ type: "text", text: "What files are in src/?" }],
-    },
-    {
-      info: { role: "assistant" },
-      parts: [
-        { type: "step-start", snapshot: "abc" },
+      id: "msg_2",
+      type: "assistant",
+      agent: "build",
+      content: [
+        { type: "reasoning", text: "I should list the directory." },
         { type: "text", text: "Here are the files:" },
         {
           type: "tool",
-          tool: "glob",
-          state: { input: { pattern: "src/**/*" }, output: "src/index.ts\nsrc/main.ts" },
+          id: "call_1",
+          name: "glob",
+          state: { status: "completed", input: { pattern: "src/**/*" }, content: [] },
         },
-        { type: "step-finish", reason: "tool-calls" },
       ],
     },
     {
-      info: { role: "assistant" },
-      parts: [{ type: "text", text: "The src/ directory contains index.ts and main.ts." }],
+      id: "msg_3",
+      type: "assistant",
+      agent: "build",
+      content: [{ type: "text", text: "The src/ directory contains index.ts and main.ts." }],
     },
+    { id: "msg_4", type: "idle", outcome: "succeeded" },
   ],
 });
 
@@ -316,55 +318,58 @@ describe("Transcript", () => {
   });
 
   describe("parseOpencodeTranscript", () => {
-    test("survives malformed parts and messages without losing the other turns", () => {
+    test("survives malformed messages and content without losing the other turns", () => {
       const input = JSON.stringify({
         messages: [
           null,
-          { info: { role: "user" }, parts: [null, { type: "text", text: "Hello" }] },
+          { type: "user", text: "Hello" },
+          { type: "assistant", content: [null, { type: "text", text: "Hi" }] },
         ],
       });
 
-      expect(parseOpencodeTranscript(input)).toEqual([{ role: "user", content: "Hello" }]);
+      expect(parseOpencodeTranscript(input)).toEqual([
+        { role: "user", content: "Hello" },
+        { role: "assistant", content: "Hi" },
+      ]);
     });
 
-    test("parses user text message", () => {
-      const input = JSON.stringify({
-        messages: [{ info: { role: "user" }, parts: [{ type: "text", text: "Hello" }] }],
+    test("keeps assistant text and annotates tool calls as [Tool: name]", () => {
+      const result = parseOpencodeTranscript(opencodeExport);
+      expect(result[1]).toEqual({
+        role: "assistant",
+        content: "Here are the files:\n[Tool: glob]",
       });
-      const result = parseOpencodeTranscript(input);
-      expect(result).toEqual([{ role: "user", content: "Hello" }]);
     });
 
-    test("parses assistant text message", () => {
+    test("leaves out reasoning", () => {
+      const result = parseOpencodeTranscript(opencodeExport);
+      for (const msg of result) expect(msg.content).not.toContain("I should list the directory");
+    });
+
+    test("reads the user's turns and the assistant's replies in order", () => {
+      expect(parseOpencodeTranscript(opencodeExport)).toEqual([
+        { role: "user", content: "What files are in src/?" },
+        { role: "assistant", content: "Here are the files:\n[Tool: glob]" },
+        { role: "assistant", content: "The src/ directory contains index.ts and main.ts." },
+      ]);
+    });
+
+    test("skips records nobody typed: synthetic and system messages, shells, compactions, idle markers", () => {
       const input = JSON.stringify({
-        messages: [{ info: { role: "assistant" }, parts: [{ type: "text", text: "Hi there" }] }],
+        messages: [
+          { type: "synthetic", text: "OpenCode added this" },
+          { type: "system", text: "Instructions changed" },
+          { type: "shell", command: "ls", status: "completed" },
+          { type: "compaction", status: "completed", summary: "Earlier work" },
+          { type: "agent-switched", agent: "plan" },
+          { type: "idle", outcome: "succeeded" },
+          { type: "user", text: "Only this counts" },
+        ],
       });
-      const result = parseOpencodeTranscript(input);
-      expect(result).toEqual([{ role: "assistant", content: "Hi there" }]);
-    });
 
-    test("annotates tool parts as [Tool: name]", () => {
-      const result = parseOpencodeTranscript(opencodeExport);
-      const toolMsg = result.find((m) => m.content.includes("[Tool:"));
-      expect(toolMsg).toBeDefined();
-      expect(toolMsg!.content).toContain("[Tool: glob]");
-    });
-
-    test("skips step-start and step-finish parts", () => {
-      const result = parseOpencodeTranscript(opencodeExport);
-      for (const msg of result) {
-        expect(msg.content).not.toContain("step-start");
-        expect(msg.content).not.toContain("step-finish");
-        expect(msg.content).not.toContain("snapshot");
-      }
-    });
-
-    test("parses full export with multiple messages", () => {
-      const result = parseOpencodeTranscript(opencodeExport);
-      expect(result).toHaveLength(3);
-      expect(result[0]!.role).toBe("user");
-      expect(result[1]!.role).toBe("assistant");
-      expect(result[2]!.role).toBe("assistant");
+      expect(parseOpencodeTranscript(input)).toEqual([
+        { role: "user", content: "Only this counts" },
+      ]);
     });
 
     test("returns empty array for empty input", () => {
@@ -383,11 +388,9 @@ describe("Transcript", () => {
       expect(parseOpencodeTranscript(JSON.stringify({ info: {} }))).toEqual([]);
     });
 
-    test("skips messages with empty content after filtering parts", () => {
+    test("skips assistant messages left empty once reasoning is filtered out", () => {
       const input = JSON.stringify({
-        messages: [
-          { info: { role: "assistant" }, parts: [{ type: "step-start" }, { type: "step-finish" }] },
-        ],
+        messages: [{ type: "assistant", content: [{ type: "reasoning", text: "Thinking..." }] }],
       });
       const result = parseOpencodeTranscript(input);
       expect(result).toEqual([]);
@@ -397,8 +400,8 @@ describe("Transcript", () => {
       const input = JSON.stringify({
         messages: [
           {
-            info: { role: "assistant" },
-            parts: [
+            type: "assistant",
+            content: [
               { type: "text", text: "First paragraph." },
               { type: "text", text: "Second paragraph." },
             ],
