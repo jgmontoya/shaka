@@ -6,7 +6,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 
 ## [Unreleased]
 
-Shaka's security layer moves out of its own hook and into the permission systems Claude Code and Codex already have, and Shaka moves to opencode 2. Run `shaka reload` after upgrading.
+## [0.18.0] - 2026-12-15
+
+Shaka's security layer moves out of its own hook and into the permission systems Claude Code and Codex already have, and Shaka moves to opencode 2. To upgrade, first move opencode to version 2 with `opencode upgrade --major` if you use it, then run `shaka update`, then `shaka reload`. The update from 0.17 still sets Shaka up with 0.17's code, so the permission rules and the opencode 2 plugin arrive with the reload; until then, `shaka doctor` and new sessions ask for it. Updates from 0.18 on set the providers up with the new version.
 
 ### Added
 
@@ -594,7 +596,8 @@ Initial release. Core infrastructure for a provider-agnostic AI assistant framew
 - **E2E tests** — Docker-based end-to-end tests for both providers
 - **Unit tests** — 200+ tests covering core logic
 
-[Unreleased]: https://github.com/jgmontoya/shaka/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/jgmontoya/shaka/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/jgmontoya/shaka/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/jgmontoya/shaka/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/jgmontoya/shaka/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/jgmontoya/shaka/compare/v0.14.0...v0.15.0
