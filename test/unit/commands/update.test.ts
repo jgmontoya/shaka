@@ -1,10 +1,14 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createInitCommand } from "../../../src/commands/init";
 import {
   type UpdateInfo,
   buildReinitArgs,
   buildUpdatePlan,
   createUpdateCommand,
+  runInit,
 } from "../../../src/commands/update";
 import type { ShakaConfig } from "../../../src/domain/config";
 import { getProviderNames } from "../../../src/providers/registry";
@@ -67,6 +71,46 @@ describe("buildReinitArgs", () => {
     for (const name of getProviderNames()) {
       expect(initFlags).toContain(`--${name}`);
     }
+  });
+});
+
+describe("runInit", () => {
+  let repoRoot: string;
+
+  beforeEach(async () => {
+    repoRoot = await mkdtemp(join(tmpdir(), "shaka-update-init-"));
+  });
+
+  afterEach(async () => {
+    await rm(repoRoot, { recursive: true, force: true });
+  });
+
+  test("runs the init now on disk, not the one this process loaded", async () => {
+    const argvPath = join(repoRoot, "argv.json");
+    await Bun.write(
+      join(repoRoot, "src", "index.ts"),
+      `await Bun.write(${JSON.stringify(argvPath)}, JSON.stringify(process.argv.slice(2)));\n`,
+    );
+
+    expect(await runInit(repoRoot, ["--defaults", "--claude"])).toBe(true);
+    expect(await Bun.file(argvPath).json()).toEqual(["init", "--defaults", "--claude"]);
+  });
+
+  test("runs init in the directory update started in, so relative paths keep their meaning", async () => {
+    const cwdPath = join(repoRoot, "cwd.txt");
+    await Bun.write(
+      join(repoRoot, "src", "index.ts"),
+      `await Bun.write(${JSON.stringify(cwdPath)}, process.cwd());\n`,
+    );
+
+    expect(await runInit(repoRoot, ["--defaults", "--claude"])).toBe(true);
+    expect(await Bun.file(cwdPath).text()).toBe(process.cwd());
+  });
+
+  test("fails when init fails", async () => {
+    await Bun.write(join(repoRoot, "src", "index.ts"), "process.exit(3);\n");
+
+    expect(await runInit(repoRoot, ["--defaults", "--claude"])).toBe(false);
   });
 });
 

@@ -55,7 +55,7 @@ shaka doctor
 
 6. **Detects providers** (Claude Code, opencode, Codex, Pi) and installs hooks, tools, commands, skills, and agents for each one present.
 
-7. **Tracks version** — Writes `.shaka-version` in the shaka home directory.
+7. **Records the setup version** — Writes `.shaka-version` in the shaka home directory once every provider installs. `shaka reload` updates it, and `shaka doctor` and the session-start context ask for a reload when it differs from the installed files.
 
 ## Verifying Installation
 

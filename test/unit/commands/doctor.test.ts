@@ -6,15 +6,18 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  checkSetupVersion,
   findConfigMismatches,
   logNewlyEnabledHealth,
   logProviderStatus,
 } from "../../../src/commands/doctor";
 import type { ShakaConfig } from "../../../src/domain/config";
+import { recordSetupVersion } from "../../../src/domain/setup-version";
+import { getCurrentVersion } from "../../../src/domain/version";
 import { PiProviderConfigurer } from "../../../src/providers/pi/configurer";
 import type { InstallationStatus, ProviderConfigurer } from "../../../src/providers/types";
 
@@ -277,5 +280,35 @@ describe("findConfigMismatches", () => {
     const config = { providers: { claude: { enabled: true } } } as unknown as ShakaConfig;
 
     expect(findConfigMismatches(config, [{ provider, cliInstalled: true, status }])).toEqual([]);
+  });
+});
+
+describe("checkSetupVersion", () => {
+  let shakaHome: string;
+
+  beforeEach(async () => {
+    shakaHome = await mkdtemp(join(tmpdir(), "shaka-doctor-setup-"));
+  });
+
+  afterEach(async () => {
+    await rm(shakaHome, { recursive: true, force: true });
+  });
+
+  test("asks for `shaka reload` when another version set up the providers", async () => {
+    await Bun.write(join(shakaHome, ".shaka-version"), "0.1.0\n");
+
+    expect(await checkSetupVersion(shakaHome)).toBe(true);
+    const output = captured.join("\n");
+    expect(output).toContain(
+      `✗ Shaka's files are version ${getCurrentVersion()}, but version 0.1.0 set up the providers.`,
+    );
+    expect(output).toContain("Run `shaka reload`");
+  });
+
+  test("passes when this version set up the providers", async () => {
+    await recordSetupVersion(shakaHome);
+
+    expect(await checkSetupVersion(shakaHome)).toBe(false);
+    expect(captured.join("\n")).toContain(`✓ Set up by this version (${getCurrentVersion()})`);
   });
 });

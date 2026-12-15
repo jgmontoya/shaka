@@ -159,6 +159,17 @@ describe("UninstallService", () => {
       expect(await Bun.file(join(testHome, "commands-manifest.json")).exists()).toBe(false);
     });
 
+    test("removes the recorded setup version", async () => {
+      await setupInitializedHome();
+      await Bun.write(join(testHome, ".shaka-version"), "0.18.0\n");
+      const service = createService();
+
+      const removed = await service.removeFrameworkFiles();
+
+      expect(removed).toContain(join(testHome, ".shaka-version"));
+      expect(await Bun.file(join(testHome, ".shaka-version")).exists()).toBe(false);
+    });
+
     test("handles missing files gracefully", async () => {
       await mkdir(testHome, { recursive: true });
       const service = createService();

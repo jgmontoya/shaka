@@ -216,7 +216,7 @@ shaka memory check            # Check knowledge and learning storage integrity
 5. Copies user file templates (`user.md`, `assistant.md`, `missions.md`, `goals.md`, `projects.md`, `tech-stack.md`, `standing-orders.md`)
 6. Registers the `shaka` package globally via `bun link`
 7. Installs hooks for selected providers
-8. Tracks version in `.shaka-version`
+8. Records in `.shaka-version` the version that set up the providers, once every provider installs. `shaka reload` records it too
 
 ### Upgrade Flow
 
@@ -225,7 +225,10 @@ shaka memory check            # Check knowledge and learning storage integrity
 1. Fetches latest tags from remote
 2. Compares current vs latest version
 3. Warns and prompts on major version bumps
-4. Checks out the new tag and re-runs init
+4. Fast-forwards to the new tag and runs `bun install`
+5. Runs the new version's init in a new process, so the new code sets up the providers
+
+When `.shaka-version` differs from the installed files, as after an update by Shaka 0.17 or earlier, `shaka doctor` and the session-start context ask you to run `shaka reload`.
 
 ## Base Reasoning Framework
 

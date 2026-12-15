@@ -5,9 +5,10 @@
  * Checks latest tag BEFORE changing any files. Warns on major version bumps.
  *
  * Flow: git fetch --tags → find latest vX.Y.Z tag → compare → confirm if major
- *       → git checkout <tag> → bun install → shaka init
+ *       → git merge --ff-only <tag> → bun install → shaka init in a new process
  */
 
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { Command } from "commander";
 import {
@@ -142,6 +143,17 @@ export function buildUpdatePlan(info: UpdateInfo, config: ShakaConfig | null): s
   return lines.join("\n");
 }
 
+/**
+ * Run `shaka init` from the files now in `repoRoot`, in a new process. This process
+ * loaded the previous version's code at startup, and importing init here returns that copy.
+ */
+export async function runInit(repoRoot: string, args: string[]): Promise<boolean> {
+  const proc = Bun.spawn([process.execPath, join(repoRoot, "src", "index.ts"), "init", ...args], {
+    stdio: ["inherit", "inherit", "inherit"],
+  });
+  return (await proc.exited) === 0;
+}
+
 async function checkoutAndInit(repoRoot: string, tag: string): Promise<boolean> {
   console.log(`Updating to ${tag}...`);
   const mergeResult = await run(["git", "merge", "--ff-only", tag], repoRoot);
@@ -162,7 +174,8 @@ async function checkoutAndInit(repoRoot: string, tag: string): Promise<boolean> 
 
   console.log("Re-initializing...\n");
 
-  // Backfill missing config fields (e.g., permissions added in v0.4.0)
+  // Lets this version read the providers from a config older than 0.4, which lacks
+  // `permissions`. Init, from the new files, completes the fields that version adds.
   await ensureConfigComplete(resolveShakaHome());
 
   // Read config to determine which providers the user originally selected
@@ -178,10 +191,7 @@ async function checkoutAndInit(repoRoot: string, tag: string): Promise<boolean> 
     return false;
   }
 
-  const { createInitCommand } = await import("./init");
-  const initCmd = createInitCommand();
-  await initCmd.parseAsync(args, { from: "user" });
-  return true;
+  return runInit(repoRoot, args);
 }
 
 export function createUpdateCommand(): Command {

@@ -10,6 +10,7 @@
 
 import { Command } from "commander";
 import { ensureConfigComplete, loadConfig, resolveShakaHome } from "../domain/config";
+import { recordSetupVersion } from "../domain/setup-version";
 import { installCommandsForProviders } from "../providers/command-orchestrator";
 import { warnAboutProviderHealth } from "../providers/health";
 import { createProvider, getEnabledProviderNames } from "../providers/registry";
@@ -61,6 +62,7 @@ async function reloadProviders(shakaHome: string): Promise<void> {
     process.exit(1);
   }
 
+  await recordSetupVersion(shakaHome);
   console.log("\nDone. Restart your provider session to pick up changes.");
 }
 

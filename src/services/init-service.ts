@@ -9,6 +9,7 @@
 import { lstat, mkdir, readdir, symlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { Eta } from "eta";
+import { ensureConfigComplete } from "../domain/config";
 import { type Result, err, ok } from "../domain/result";
 import { getCurrentVersion } from "../domain/version";
 import { readSymlinkTarget, removeLink, resolveFromModule } from "../platform/paths";
@@ -380,9 +381,11 @@ export class InitService {
     const userFiles = await this.copyUserTemplates(options.personalization);
     if (!userFiles.ok) return userFiles;
 
-    // 5. Copy config.json (no overwrite, inject names if provided)
+    // 5. Copy config.json (no overwrite, inject names if provided), and give an
+    // existing one the fields this version added
     const configFiles = await this.copyDefaultConfig(options.personalization);
     if (!configFiles.ok) return configFiles;
+    await ensureConfigComplete(this.shakaHome);
 
     // 6. Persist provider selection to config.json
     await this.updateConfigProviders(toInstall);
