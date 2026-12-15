@@ -266,7 +266,7 @@ async function reloadProviders(shakaHome: string): Promise<void> {
   if (installedProviders.length > 0) {
     await installCommandsForProviders(shakaHome, installedProviders);
   }
-  await warnAboutProviderHealth(installedProviders);
+  await warnAboutProviderHealth(installedProviders, { shakaHome });
 }
 
 export function createCommandsCommand(): Command {

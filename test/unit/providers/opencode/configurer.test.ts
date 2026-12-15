@@ -14,11 +14,34 @@ describe("OpencodeProviderConfigurer", () => {
   let testProjectRoot = "";
   let testShakaHome = "";
 
-  function createConfigurer(readOpencodeVersion = supportedVersion) {
+  function createConfigurer(
+    readOpencodeVersion = supportedVersion,
+    listOpencodeModels = async (): Promise<string[]> => {
+      throw new Error("this test does not expect `opencode models`");
+    },
+  ) {
     return new OpencodeProviderConfigurer({
       opencodeConfigDir: testProjectRoot,
       readOpencodeVersion,
+      listOpencodeModels,
     });
+  }
+
+  async function writeSummaryModel(summarizationModel: string) {
+    await Bun.write(
+      join(testShakaHome, "config.json"),
+      JSON.stringify({
+        version: "0.1.0",
+        reasoning: { enabled: true },
+        permissions: { managed: true },
+        providers: {
+          claude: { enabled: false },
+          opencode: { enabled: true, summarization_model: summarizationModel },
+        },
+        assistant: { name: "Shaka" },
+        principal: { name: "User" },
+      }),
+    );
   }
 
   beforeEach(async () => {
@@ -129,17 +152,113 @@ You are a text-only inference assistant.
     });
 
     test("health reports a supported version", async () => {
-      const health = await createConfigurer().checkHealth();
+      const health = await createConfigurer().checkHealth({ shakaHome: testShakaHome });
 
       expect(health).toEqual([{ label: "Version", ok: true }]);
     });
 
     test("health reports OpenCode 1 with the upgrade hint", async () => {
-      const health = await createConfigurer(async () => "1.19.6").checkHealth();
+      const health = await createConfigurer(async () => "1.19.6").checkHealth({
+        shakaHome: testShakaHome,
+      });
 
       expect(health).toHaveLength(1);
       expect(health[0]?.ok).toBe(false);
       expect(health[0]?.issue).toContain("opencode upgrade --major");
+    });
+  });
+
+  describe("summary model", () => {
+    test("health reports a summary model opencode does not list", async () => {
+      // OpenCode 2 on a Mac whose OpenRouter credential did not carry over
+      // from OpenCode 1: every summary failed with "Model unavailable".
+      await writeSummaryModel("openrouter/anthropic/claude-haiku-5.5");
+      const configurer = createConfigurer(supportedVersion, async () => [
+        "opencode/big-pickle",
+        "venice/claude-haiku-5-5",
+      ]);
+
+      const health = await configurer.checkHealth({ shakaHome: testShakaHome });
+
+      const item = health.find((entry) => entry.label === "Summary model");
+      expect(item?.ok).toBe(false);
+      expect(item?.issue).toContain("openrouter/anthropic/claude-haiku-5.5");
+      expect(item?.issue).toContain("opencode auth login");
+      expect(item?.issue).toContain("shaka config set providers.opencode.summarization_model=");
+    });
+
+    test("health accepts a summary model opencode lists", async () => {
+      await writeSummaryModel("venice/claude-haiku-5-5");
+      const configurer = createConfigurer(supportedVersion, async () => [
+        "opencode/big-pickle",
+        "venice/claude-haiku-5-5",
+      ]);
+
+      const health = await configurer.checkHealth({ shakaHome: testShakaHome });
+
+      expect(health).toEqual([
+        { label: "Version", ok: true },
+        { label: "Summary model", ok: true },
+      ]);
+    });
+
+    test("health accepts a listed summary model with a variant", async () => {
+      // opencode runs `provider/model#variant`, but `opencode models` lists
+      // only `provider/model`.
+      await writeSummaryModel("venice/claude-haiku-5-5#low");
+      const configurer = createConfigurer(supportedVersion, async () => [
+        "opencode/big-pickle",
+        "venice/claude-haiku-5-5",
+      ]);
+
+      const health = await configurer.checkHealth({ shakaHome: testShakaHome });
+
+      expect(health).toContainEqual({ label: "Summary model", ok: true });
+    });
+
+    // OpenCode 2.5.1 refuses each with "Invalid model reference", whatever
+    // `opencode models` lists.
+    test.each([
+      "venice/claude-haiku-5-5#",
+      "venice/claude-haiku-5-5#low#high",
+      "/venice/claude-haiku-5-5",
+      "venice/",
+      "ven#ice/claude-haiku-5-5",
+    ])("health reports %s, a model reference opencode refuses", async (reference) => {
+      await writeSummaryModel(reference);
+      const configurer = createConfigurer(supportedVersion, async () => [
+        "venice/claude-haiku-5-5",
+      ]);
+
+      const health = await configurer.checkHealth({ shakaHome: testShakaHome });
+
+      const item = health.find((entry) => entry.label === "Summary model");
+      expect(item?.ok).toBe(false);
+      expect(item?.issue).toContain(`opencode refuses \`${reference}\` as a model reference`);
+    });
+
+    test("health leaves an auto summary model to opencode", async () => {
+      // The default lister throws, so a check would show up as a failed item.
+      await writeSummaryModel("auto");
+
+      const health = await createConfigurer().checkHealth({ shakaHome: testShakaHome });
+
+      expect(health).toEqual([{ label: "Version", ok: true }]);
+    });
+
+    test("health reports a model list opencode could not print", async () => {
+      await writeSummaryModel("venice/claude-haiku-5-5");
+      const configurer = createConfigurer(supportedVersion, async () => {
+        throw new Error("`opencode models` exited 1: database is locked");
+      });
+
+      const health = await configurer.checkHealth({ shakaHome: testShakaHome });
+
+      expect(health).toContainEqual({
+        label: "Summary model",
+        ok: false,
+        issue: "could not list opencode's models: `opencode models` exited 1: database is locked",
+      });
     });
   });
 

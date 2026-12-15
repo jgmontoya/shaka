@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { checkProviderHealth, warnAboutProviderHealth } from "../../../src/providers/health";
 import type { ProviderConfigurer } from "../../../src/providers/types";
 
+/** The health checks these tests stub read no config. */
+const INSTALL_CONFIG = { shakaHome: "/unused/shaka" };
+
 function createProvider(overrides: Partial<ProviderConfigurer> = {}): ProviderConfigurer {
   return {
     name: "codex",
@@ -25,7 +28,18 @@ function createProvider(overrides: Partial<ProviderConfigurer> = {}): ProviderCo
 
 describe("checkProviderHealth", () => {
   test("returns no items for a provider without health checks", async () => {
-    expect(await checkProviderHealth(createProvider())).toEqual([]);
+    expect(await checkProviderHealth(createProvider(), INSTALL_CONFIG)).toEqual([]);
+  });
+
+  test("gives the provider's checks the install they are checking", async () => {
+    // opencode reads the summary model from this home's config.json.
+    const provider = createProvider({
+      checkHealth: async (config) => [{ label: "Home", ok: true, issue: config.shakaHome }],
+    });
+
+    expect(await checkProviderHealth(provider, { shakaHome: "/home/j/.config/shaka" })).toEqual([
+      { label: "Home", ok: true, issue: "/home/j/.config/shaka" },
+    ]);
   });
 
   test("reports a health check that throws as a failed item", async () => {
@@ -35,7 +49,7 @@ describe("checkProviderHealth", () => {
       },
     });
 
-    expect(await checkProviderHealth(provider)).toEqual([
+    expect(await checkProviderHealth(provider, INSTALL_CONFIG)).toEqual([
       { label: "Health", ok: false, issue: "credential probe crashed" },
     ]);
   });
@@ -69,7 +83,10 @@ describe("warnAboutProviderHealth", () => {
       checkHealth: async () => [{ label: "Credentials", ok: false, issue: "no credentials found" }],
     });
 
-    await warnAboutProviderHealth([codex, pi, createProvider({ label: "opencode" })]);
+    await warnAboutProviderHealth(
+      [codex, pi, createProvider({ label: "opencode" })],
+      INSTALL_CONFIG,
+    );
 
     expect(warnings).toEqual([
       "  ⚠ Codex hook approval: 2 of 6 Shaka hooks are skipped",

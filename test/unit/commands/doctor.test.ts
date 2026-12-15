@@ -28,6 +28,9 @@ const OK_STATUS: InstallationStatus = {
   commands: { ok: true },
 };
 
+/** The health checks these tests stub read no config. */
+const INSTALL_CONFIG = { shakaHome: "/unused/shaka" };
+
 const captured: string[] = [];
 const originalLog = console.log;
 const savedEnv = { ...process.env };
@@ -90,7 +93,7 @@ describe("logProviderStatus — Pi credential surface", () => {
     const pi = new PiProviderConfigurer({
       runSmokeLoad: async () => ({ exitCode: 0, stderr: "" }),
     });
-    await logProviderStatus(pi, true, OK_STATUS, true);
+    await logProviderStatus(pi, true, OK_STATUS, true, INSTALL_CONFIG);
 
     const output = captured.join("\n");
     expect(output).toMatch(/Credentials:.*no credentials found/i);
@@ -104,7 +107,7 @@ describe("logProviderStatus — Pi credential surface", () => {
     const pi = new PiProviderConfigurer({
       runSmokeLoad: async () => ({ exitCode: 0, stderr: "" }),
     });
-    await logProviderStatus(pi, true, OK_STATUS, false);
+    await logProviderStatus(pi, true, OK_STATUS, false, INSTALL_CONFIG);
 
     const output = captured.join("\n");
     expect(output).not.toMatch(/Credentials:/i);
@@ -119,7 +122,7 @@ describe("logProviderStatus — Pi credential surface", () => {
     const pi = new PiProviderConfigurer({
       runSmokeLoad: async () => ({ exitCode: 0, stderr: "" }),
     });
-    const hasIssues = await logProviderStatus(pi, true, OK_STATUS, true);
+    const hasIssues = await logProviderStatus(pi, true, OK_STATUS, true, INSTALL_CONFIG);
     expect(hasIssues).toBe(true);
   });
 
@@ -130,7 +133,7 @@ describe("logProviderStatus — Pi credential surface", () => {
     const pi = new PiProviderConfigurer({
       runSmokeLoad: async () => ({ exitCode: 0, stderr: "" }),
     });
-    await logProviderStatus(pi, true, OK_STATUS, true);
+    await logProviderStatus(pi, true, OK_STATUS, true, INSTALL_CONFIG);
 
     const output = captured.join("\n");
     expect(output).toMatch(/Credentials:/i);
@@ -146,7 +149,7 @@ describe("logProviderStatus — Pi credential surface", () => {
       runSmokeLoad: async () => ({ exitCode: 0, stderr: "" }),
     });
 
-    const hasIssues = await logProviderStatus(pi, true, OK_STATUS, true);
+    const hasIssues = await logProviderStatus(pi, true, OK_STATUS, true, INSTALL_CONFIG);
 
     const output = captured.join("\n");
     expect(hasIssues).toBe(false);
@@ -163,7 +166,7 @@ describe("logProviderStatus — provider health checks", () => {
       },
     });
 
-    const hasIssues = await logProviderStatus(provider, true, OK_STATUS, true);
+    const hasIssues = await logProviderStatus(provider, true, OK_STATUS, true, INSTALL_CONFIG);
 
     const output = captured.join("\n");
     expect(hasIssues).toBe(true);
@@ -175,14 +178,20 @@ describe("logProviderStatus — standing instructions", () => {
   test("reports an out-of-date instructions file as an issue", async () => {
     const status = { ...OK_STATUS, instructions: { ok: false, issue: "run `shaka reload`" } };
 
-    const hasIssues = await logProviderStatus(createProvider(), true, status, true);
+    const hasIssues = await logProviderStatus(createProvider(), true, status, true, INSTALL_CONFIG);
 
     expect(hasIssues).toBe(true);
     expect(captured.join("\n")).toMatch(/Instructions:.*run `shaka reload`/);
   });
 
   test("prints no instructions line for a provider without an instructions file", async () => {
-    const hasIssues = await logProviderStatus(createProvider(), true, OK_STATUS, true);
+    const hasIssues = await logProviderStatus(
+      createProvider(),
+      true,
+      OK_STATUS,
+      true,
+      INSTALL_CONFIG,
+    );
 
     expect(hasIssues).toBe(false);
     expect(captured.join("\n")).not.toContain("Instructions:");
@@ -193,14 +202,20 @@ describe("logProviderStatus — permission rules", () => {
   test("reports out-of-date permission rules as an issue", async () => {
     const status = { ...OK_STATUS, permissions: { ok: false, issue: "run `shaka reload`" } };
 
-    const hasIssues = await logProviderStatus(createProvider(), true, status, true);
+    const hasIssues = await logProviderStatus(createProvider(), true, status, true, INSTALL_CONFIG);
 
     expect(hasIssues).toBe(true);
     expect(captured.join("\n")).toMatch(/Permissions:.*run `shaka reload`/);
   });
 
   test("prints no permissions line for a provider Shaka writes no rules for", async () => {
-    const hasIssues = await logProviderStatus(createProvider(), true, OK_STATUS, true);
+    const hasIssues = await logProviderStatus(
+      createProvider(),
+      true,
+      OK_STATUS,
+      true,
+      INSTALL_CONFIG,
+    );
 
     expect(hasIssues).toBe(false);
     expect(captured.join("\n")).not.toContain("Permissions:");
@@ -216,9 +231,11 @@ describe("logNewlyEnabledHealth", () => {
     });
     const statuses = [{ provider, cliInstalled: true, status: OK_STATUS }];
 
-    const hasIssues = await logNewlyEnabledHealth(statuses, [
-      { name: "codex", configEnabled: false, actuallyInstalled: true },
-    ]);
+    const hasIssues = await logNewlyEnabledHealth(
+      statuses,
+      [{ name: "codex", configEnabled: false, actuallyInstalled: true }],
+      INSTALL_CONFIG,
+    );
 
     expect(hasIssues).toBe(true);
     expect(captured.join("\n")).toMatch(/Hook approval:.*6 of 6 Shaka hooks are skipped/);
@@ -234,9 +251,11 @@ describe("logNewlyEnabledHealth", () => {
     });
     const statuses = [{ provider, cliInstalled: true, status: OK_STATUS }];
 
-    const hasIssues = await logNewlyEnabledHealth(statuses, [
-      { name: "codex", configEnabled: true, actuallyInstalled: false },
-    ]);
+    const hasIssues = await logNewlyEnabledHealth(
+      statuses,
+      [{ name: "codex", configEnabled: true, actuallyInstalled: false }],
+      INSTALL_CONFIG,
+    );
 
     expect(hasIssues).toBe(false);
     expect(checked).toBe(false);
