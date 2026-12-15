@@ -74,11 +74,11 @@ Shaka uses canonical event names internally. Each provider maps them to its nati
 
 | Shaka Event     | Claude Code        | opencode                             | Codex                | Pi                                         |
 | --------------- | ------------------ | ------------------------------------ | -------------------- | ------------------------------------------ |
-| `session.start` | `SessionStart`     | First `session.context` of a session, reused every model call | Wrapper on `SessionStart` | First `before_agent_start`, reused every turn |
-| `prompt.submit` | `UserPromptSubmit` | `session.prompt`; its output joins every `session.context` until the next prompt reaches the model | Wrapper invocation   | `before_agent_start`                       |
-| `tool.before`   | `PreToolUse`       | `tool.execute.before`                | Wrapper invocation   | `tool_call`                                |
-| `tool.after`    | `PostToolUse`      | `tool.execute.after`                 | Wrapper invocation   | `tool_result`                              |
-| `session.end`   | `SessionEnd`       | 15 s after a run ends, and when opencode stops the plugin | Wrapper teardown     | `agent_end` (debounced) + `session_shutdown` |
+| `session.start` | `SessionStart`     | First `session.context` of a session, reused every model call | `SessionStart`       | First `before_agent_start`, reused every turn |
+| `prompt.submit` | `UserPromptSubmit` | `session.prompt`; its output joins every `session.context` until the next prompt reaches the model | `UserPromptSubmit`   | `before_agent_start`                       |
+| `tool.before`   | `PreToolUse`       | `tool.execute.before`                | `PreToolUse`         | `tool_call`                                |
+| `tool.after`    | `PostToolUse`      | `tool.execute.after`                 | `PostToolUse`        | `tool_result`                              |
+| `session.end`   | `SessionEnd`       | 15 s after a run ends, and when opencode stops the plugin | 30 s after `Stop`, unless the next prompt comes first | `agent_end` (debounced) + `session_shutdown` |
 
 ### How Hooks Are Installed
 

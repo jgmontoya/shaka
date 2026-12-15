@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, realpath, rm, rmdir, symlink, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Eta } from "eta";
 import { recoverStaleCodexMarker } from "../../../defaults/system/hooks/session-start";
 import { writeSummary } from "../../../src/memory/storage";
 import { ClaudeProviderConfigurer } from "../../../src/providers/claude/configurer";
+import { renderUserTemplate } from "../../../src/services/init-service";
 
 const repoRoot = join(import.meta.dir, "../../..");
 const defaultsDir = join(repoRoot, "defaults");
@@ -452,9 +452,8 @@ if (import.meta.main) {
   }, 15_000);
 
   test("includes rendered user identity even when unmodified", async () => {
-    const eta = new Eta({ autoEscape: false });
     const template = await Bun.file(join(defaultsDir, "user/user.md.eta")).text();
-    const identity = eta.renderString(template, {
+    const identity = renderUserTemplate(template, {
       principalName: "Tester",
       assistantName: "TestBot",
     });

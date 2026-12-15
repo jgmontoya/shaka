@@ -53,6 +53,18 @@ export interface InitResult {
   currentVersion: string;
 }
 
+// Keep the line break after a tag that ends a line, as in
+// `- **Name:** <%= it.principalName %>`: Eta's default trim drops it.
+const userTemplateEngine = new Eta({ autoEscape: false, autoTrim: false });
+
+/** Render a `.eta` user template from `defaults/user/` with the given names. */
+export function renderUserTemplate(template: string, personalization?: Personalization): string {
+  return userTemplateEngine.renderString(template, {
+    principalName: personalization?.principalName ?? "Chief",
+    assistantName: personalization?.assistantName ?? "Shaka",
+  });
+}
+
 /** Default bun link runner using Bun.spawn. */
 async function defaultRunBunLink(cwd: string, args: string[]): Promise<Result<void, Error>> {
   try {
@@ -190,19 +202,12 @@ export class InitService {
       return ok([]);
     }
 
-    const eta = new Eta({ autoEscape: false });
-    const templateData = {
-      principalName: personalization?.principalName ?? "Chief",
-      assistantName: personalization?.assistantName ?? "Shaka",
-    };
-
     try {
       const files = await this.renderAndCopyTemplates(
         entries,
         sourceDir,
         targetDir,
-        eta,
-        templateData,
+        personalization,
       );
       return ok(files);
     } catch (e) {
@@ -216,8 +221,7 @@ export class InitService {
     entries: string[],
     sourceDir: string,
     targetDir: string,
-    eta: Eta,
-    templateData: Record<string, string>,
+    personalization: Personalization | undefined,
   ): Promise<string[]> {
     const files: string[] = [];
 
@@ -233,7 +237,7 @@ export class InitService {
       const sourceFile = Bun.file(join(sourceDir, entry));
       if (await sourceFile.exists()) {
         const raw = await sourceFile.text();
-        const content = isTemplate ? eta.renderString(raw, templateData) : raw;
+        const content = isTemplate ? renderUserTemplate(raw, personalization) : raw;
         await Bun.write(targetPath, content);
         files.push(targetPath);
       }

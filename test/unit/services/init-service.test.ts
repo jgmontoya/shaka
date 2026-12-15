@@ -155,11 +155,11 @@ describe("InitService", () => {
       await service.copyUserTemplates();
 
       const userContent = await Bun.file(join(testHome, "user", "user.md")).text();
-      expect(userContent).toContain("**Name:** Chief");
+      expect(userContent.split("\n")).toContain("- **Name:** Chief");
       expect(userContent).not.toContain("<%=");
 
       const assistantContent = await Bun.file(join(testHome, "user", "assistant.md")).text();
-      expect(assistantContent).toContain("**Name:** Shaka");
+      expect(assistantContent.split("\n")).toContain("- **Name:** Shaka");
       expect(assistantContent).not.toContain("<%=");
     });
 
@@ -173,10 +173,10 @@ describe("InitService", () => {
       });
 
       const userContent = await Bun.file(join(testHome, "user", "user.md")).text();
-      expect(userContent).toContain("**Name:** Master Bruce");
+      expect(userContent.split("\n")).toContain("- **Name:** Master Bruce");
 
       const assistantContent = await Bun.file(join(testHome, "user", "assistant.md")).text();
-      expect(assistantContent).toContain("**Name:** Alfred");
+      expect(assistantContent.split("\n")).toContain("- **Name:** Alfred");
       // Verify name substitution in examples too
       expect(assistantContent).toContain("Alfred found the issue");
       expect(assistantContent).toContain("When speaking to Master Bruce");

@@ -47,6 +47,9 @@ Shaka's security layer moves out of its own hook and into the permission systems
 - On Codex, a `tool.before` hook that exits 2 with nothing on stderr, or answers `deny` without a reason, now blocks the tool. Codex ran the tool before.
 - opencode inference reports the error opencode 2 writes to its event stream, such as the free model's usage limit, instead of an empty `OpenCode CLI error:`.
 - An opencode inference call that fails before it starts, as one does with a model opencode has no provider for, no longer leaves an archived `inference` session behind. opencode 2 names that session only in its error event, which Shaka did not read the session from.
+- `shaka init` keeps the name lines of `user/user.md` and `user/assistant.md` apart from the lines after them. It wrote `- **Name:** Shaka- **Role:** …`. Shaka does not rewrite those files once they exist, so fix an affected line by hand.
+- The prompt reminder lists each capability and thinking tool on its own line. It ran them together, and ended the last thinking tool on the same line as `</system-reminder>`. The classification prompt's lists lose their trailing spaces.
+- The hint `shaka init`, `shaka doctor` and `shaka update` print for an `auto` opencode summary model asks you to pick a model from `opencode models`. It suggested an OpenRouter model, which the new `Summary model` line fails when opencode has no OpenRouter login.
 
 ## [0.17.0] - 2026-12-07
 
