@@ -225,7 +225,8 @@ shaka memory check            # Check knowledge and learning storage integrity
 1. Fetches latest tags from remote
 2. Compares current vs latest version
 3. Warns and prompts on major version bumps
-4. Checks out the new tag and re-runs init
+4. Fast-forwards to the new tag and runs `bun install`
+5. Runs the new version's init in a new process, so the new code sets up the providers
 
 ## Base Reasoning Framework
 

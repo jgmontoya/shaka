@@ -356,6 +356,29 @@ describe("InitService", () => {
       }
     });
 
+    test("completes an existing config.json with the fields it lacks", async () => {
+      const service = createService();
+      await service.createDirectories();
+      await Bun.write(
+        join(testHome, "config.json"),
+        JSON.stringify({
+          version: "0.3.0",
+          reasoning: { enabled: true },
+          providers: { claude: { enabled: true }, opencode: { enabled: false } },
+          assistant: { name: "Alfred" },
+          principal: { name: "Bruce" },
+        }),
+      );
+
+      const result = await service.init();
+
+      expect(result.ok).toBe(true);
+      const content = await Bun.file(join(testHome, "config.json")).json();
+      expect(content.permissions).toEqual({ managed: true });
+      expect(content.memory.recency_window_days).toBe(90);
+      expect(content.assistant.name).toBe("Alfred");
+    });
+
     test("succeeds with full flow on fresh install", async () => {
       const service = createService();
 

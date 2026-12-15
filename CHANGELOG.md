@@ -30,6 +30,7 @@ Shaka's security layer moves out of its own hook and into the permission systems
 - Shaka no longer reads or writes `opencode.json`. The `permission: {edit: "allow", bash: "allow"}` block an earlier version wrote stays. It matches opencode's defaults, so deleting it changes nothing.
 - Workflow steps carry their permissions on the command line: `claude -p --allowedTools ...` for Claude Code and `codex exec --sandbox workspace-write` for Codex. They no longer depend on allow rules in your settings, and your `ask` and `deny` rules apply to them.
 - `InstallConfig` no longer has `permissionMode`, and the `PermissionMode` type is gone. A provider reads `permissions.managed` from `config.json` itself.
+- `shaka init` fills in an existing `config.json` with the fields the running version adds, as `shaka reload` does.
 
 ### Removed
 
@@ -50,6 +51,7 @@ Shaka's security layer moves out of its own hook and into the permission systems
 - `shaka init` keeps the name lines of `user/user.md` and `user/assistant.md` apart from the lines after them. It wrote `- **Name:** Shaka- **Role:** …`. Shaka does not rewrite those files once they exist, so fix an affected line by hand.
 - The prompt reminder lists each capability and thinking tool on its own line. It ran them together, and ended the last thinking tool on the same line as `</system-reminder>`. The classification prompt's lists lose their trailing spaces.
 - The hint `shaka init`, `shaka doctor` and `shaka update` print for an `auto` opencode summary model asks you to pick a model from `opencode models`. It suggested an OpenRouter model, which the new `Summary model` line fails when opencode has no OpenRouter login.
+- `shaka update` sets the providers up with the new version's code. It ran init inside its own process, which had loaded the old version's code before the update, so a release's new setup reached the providers only with the next `shaka reload`. It now runs init from the new files in a new process. The fix takes effect from the update after the one that installs it: updating to this release still runs the old setup, so run `shaka reload` afterwards.
 
 ## [0.17.0] - 2026-12-07
 
