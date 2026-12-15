@@ -7,16 +7,16 @@ DEPTH LEVELS (choose exactly one):
 - MINIMAL: Pure social with ZERO task content. ONLY: greetings, ratings (1-10), acknowledgments.
 
 CAPABILITIES (choose zero or more):
-<% it.capabilities.forEach(function(cap) { %>
 
+<% it.capabilities.forEach(function(cap) { -%>
 - <%= cap.key %>: <%= cap.description %>
-  <% }) %>
+<% }) -%>
 
 THINKING TOOLS (choose zero or more — hints for the THINK phase):
-<% it.thinkingTools.forEach(function(tool) { %>
 
+<% it.thinkingTools.forEach(function(tool) { -%>
 - <%= tool.key %>: <%= tool.includeWhen %>
-  <% }) %>
+<% }) -%>
 
 RULES:
 

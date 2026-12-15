@@ -30,10 +30,12 @@ export const HOOK_VERSION = "0.6.0";
 
 const SHAKA_HOME = resolveShakaHome();
 
-// Initialize Eta with templates directory
+// Templates render line for line, so a value that ends a line keeps its line
+// break. A control tag that should leave no line of its own ends in `-%>`.
 const eta = new Eta({
   views: join(SHAKA_HOME, "system", "templates"),
   cache: true,
+  autoTrim: false,
 });
 
 // Types

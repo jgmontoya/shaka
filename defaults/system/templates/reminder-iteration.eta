@@ -6,18 +6,18 @@ Nothing escapes the Algorithm. Use condensed format:
 🔧 CHANGE: [what's different]
 ✅ VERIFY: [evidence]
 🗣️ <%= it.assistantName %>: [result]
-<% if (it.capabilities && it.capabilities.length > 0) { %>
+<% if (it.capabilities && it.capabilities.length > 0) { -%>
 
 ⚡ DETECTED CAPABILITIES:
-<% it.capabilities.forEach(function(cap) { %>
+<% it.capabilities.forEach(function(cap) { -%>
 • <%= cap.name %> → <%= cap.agents %>
-<% }) %>
-<% } %>
-<% if (it.thinking && it.thinking.length > 0) { %>
+<% }) -%>
+<% } -%>
+<% if (it.thinking && it.thinking.length > 0) { -%>
 
 🧠 SUGGESTED THINKING TOOLS:
-<% it.thinking.forEach(function(tool) { %>
+<% it.thinking.forEach(function(tool) { -%>
 • <%= tool.name %> — <%= tool.description %>
-<% }) %>
-<% } %>
+<% }) -%>
+<% } -%>
 </system-reminder>

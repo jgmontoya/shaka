@@ -132,6 +132,23 @@ describe("format-reminder hook", () => {
     },
   );
 
+  test.skipIf(process.platform === "win32").each(["FULL", "ITERATION"])(
+    "lists each capability and thinking tool on its own line at depth %s",
+    async (depth) => {
+      const result = await runHook(promptInput("review this design"), fakeShakaHome, {
+        classification: JSON.stringify({
+          depth,
+          capabilities: ["analyst", "engineer"],
+          thinking: ["council", "redteam"],
+        }),
+      });
+
+      const lines = result.stdout.split("\n");
+      expect(lines.filter((line) => line.startsWith("• "))).toHaveLength(4);
+      expect(lines).toContain("</system-reminder>");
+    },
+  );
+
   test.skipIf(process.platform === "win32")(
     "drops capability and tool keys that don't exist",
     async () => {
