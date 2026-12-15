@@ -8,6 +8,7 @@
 import { createInterface } from "node:readline";
 import { Command } from "commander";
 import { loadConfig, resolveShakaHome } from "../domain/config";
+import { recordSetupVersion } from "../domain/setup-version";
 import { findNewerLocalTag, getGitRef } from "../domain/version";
 import { resolveFromModule } from "../platform/paths";
 import { installCommandsForProviders } from "../providers/command-orchestrator";
@@ -318,6 +319,7 @@ export function createInitCommand(): Command {
         process.exit(1);
       }
 
+      await recordSetupVersion(shakaHome);
       await logVersionInfo(result.value);
       await printOpencodeSummarizationHint(shakaHome);
     });

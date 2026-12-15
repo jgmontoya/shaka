@@ -11,6 +11,7 @@
 import { lstat, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { type Result, err, ok } from "../domain/result";
+import { SETUP_VERSION_FILE } from "../domain/setup-version";
 import { readSymlinkTarget, removeLink } from "../platform/paths";
 import { createProvider, getProviderNames } from "../providers/registry";
 import type { ProviderConfigurer, ProviderName } from "../providers/types";
@@ -112,7 +113,10 @@ export class UninstallService {
    */
   async removeFrameworkFiles(): Promise<string[]> {
     const removed: string[] = [];
-    const files = [join(this.shakaHome, "commands-manifest.json")];
+    const files = [
+      join(this.shakaHome, "commands-manifest.json"),
+      join(this.shakaHome, SETUP_VERSION_FILE),
+    ];
 
     for (const filePath of files) {
       try {

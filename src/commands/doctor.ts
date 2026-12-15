@@ -12,7 +12,9 @@ import {
   loadConfig,
   resolveShakaHome,
 } from "../domain/config";
+import { describeStaleSetup, findStaleSetup } from "../domain/setup-version";
 import { loadManifest } from "../domain/skills-manifest";
+import { getCurrentVersion } from "../domain/version";
 import { checkProviderHealth } from "../providers/health";
 import { getAllProviders } from "../providers/registry";
 import type {
@@ -33,6 +35,18 @@ async function checkShakaHome(shakaHome: string): Promise<boolean> {
     return false;
   }
   console.log("  ✗ config.json not found");
+  return true;
+}
+
+/** Whether other code than these files set up the providers, as after an update by an older Shaka. */
+export async function checkSetupVersion(shakaHome: string): Promise<boolean> {
+  const stale = await findStaleSetup(shakaHome);
+  if (!stale) {
+    console.log(`  ✓ Set up by this version (${getCurrentVersion()})`);
+    return false;
+  }
+  console.log(`  ✗ ${describeStaleSetup(stale)}`);
+  console.log("    Run `shaka reload` to set up the providers with this version.");
   return true;
 }
 
@@ -346,6 +360,7 @@ async function checkIncompleteConfig(shakaHome: string): Promise<boolean> {
 
 async function runDoctor(shakaHome: string, options: { fix?: boolean }): Promise<void> {
   let hasIssues = await checkShakaHome(shakaHome);
+  hasIssues = (await checkSetupVersion(shakaHome)) || hasIssues;
   let fixedSomething = false;
 
   // Backfill missing config fields before loading (e.g., permissions added in v0.4.0)

@@ -15,6 +15,7 @@ Shaka's security layer moves out of its own hook and into the permission systems
 - `shaka doctor` shows a `Permissions` line for Claude Code and Codex: whether the rules are in place and current.
 - `shaka doctor` shows a `Summary model` line under opencode when `providers.opencode.summarization_model` names a model. It fails, and `shaka reload` warns, when `opencode models` does not list that model, as after a move to opencode 2 that left a provider's login behind. opencode refuses such a model at once, and Shaka's session summaries used to go to another provider, or fail, without a word.
 - On opencode, a `tool.before` hook that answers `ask` raises opencode's permission prompt for the action `shaka`, naming the command or file, with the hook's reason as the message. Where nobody can answer, as in `opencode run` without `--auto`, opencode refuses the call.
+- Shaka records the version that set up the providers in `.shaka-version` in its home, once `shaka init` or `shaka reload` installs every provider, and `shaka uninstall` removes it. When the record differs from the installed files, as after an update by Shaka 0.17 or earlier or a `git pull` without a reload, `shaka doctor` fails a setup line and the session-start context asks the agent to have you run `shaka reload`.
 
 ### Changed
 

@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, rename, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { recordSetupVersion } from "../../../src/domain/setup-version";
+import { getCurrentVersion } from "../../../src/domain/version";
 import { type LearningEntry, renderLearnings } from "../../../src/memory/learnings";
 import { projectSlug, serializeRollup } from "../../../src/memory/rollups";
 import {
@@ -182,10 +184,40 @@ describe("assembleSessionContext", () => {
     await put("system/reasoning-core.md", "# Core\n\nCORE-MARKER");
     await put("system/base-reasoning-framework.md", "# Full framework");
     await put("system/memory-protocol.md", "PROTOCOL-MARKER");
+    await recordSetupVersion(home);
   });
 
   afterEach(async () => {
     await rm(home, { recursive: true, force: true });
+  });
+
+  describe("setup notice", () => {
+    test("asks for `shaka reload` when another version set up the providers", async () => {
+      await put(".shaka-version", "0.1.0\n");
+
+      const context = await assembleSessionContext({ shakaHome: home, cwd, now });
+
+      expect(context.text).toContain(
+        `Shaka's files are version ${getCurrentVersion()}, but version 0.1.0 set up the providers.`,
+      );
+      expect(context.text).toContain("`shaka reload`");
+    });
+
+    test("asks for `shaka reload` when no setup is recorded", async () => {
+      await rm(join(home, ".shaka-version"));
+
+      const context = await assembleSessionContext({ shakaHome: home, cwd, now });
+
+      expect(context.text).toContain(
+        `Shaka's files are version ${getCurrentVersion()}, but no completed setup is recorded.`,
+      );
+    });
+
+    test("is absent when this version set up the providers", async () => {
+      const context = await assembleSessionContext({ shakaHome: home, cwd, now });
+
+      expect(context.text).not.toContain("shaka reload");
+    });
   });
 
   test("delivers identity, the reasoning core with its framework pointer, and the memory protocol", async () => {
@@ -317,10 +349,13 @@ describe("assembleSessionContext", () => {
       ),
     );
 
+    await put(".shaka-version", "0.1.0\n");
+
     const context = await assembleSessionContext({ shakaHome: home, cwd, now });
 
     expect(context.bytes).toBeLessThanOrEqual(SESSION_CONTEXT_BUDGET_BYTES);
     expect(context.text).toContain("Learning 0");
+    expect(context.text).toContain("`shaka reload`");
   });
 
   test("delivers ranked learnings whole, skipping one too large, with a pointer to the rest", async () => {

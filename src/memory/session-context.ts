@@ -22,6 +22,7 @@ import {
   type StandingInstruction,
   loadStandingInstructions,
 } from "../domain/instructions";
+import { describeStaleSetup, findStaleSetup } from "../domain/setup-version";
 import { listKnowledgeTopics } from "./knowledge";
 import { loadLearnings, rankLearnings, renderEntryForContext } from "./learnings";
 import { dailyRollupPath, loadRollup } from "./rollups";
@@ -236,6 +237,15 @@ SHAKA CONTEXT (Auto-loaded at Session Start)
   };
 }
 
+/** Asks for a reload when other code than these files set up the providers. Packed first, so it always fits. */
+async function setupSection({ shakaHome }: SectionSource): Promise<ContextSection> {
+  const stale = await findStaleSetup(shakaHome);
+  const notice = stale
+    ? `${describeStaleSetup(stale)} Ask the user to run \`shaka reload\`, which sets up the providers with this version.`
+    : undefined;
+  return { id: "setup", heading: "## Setup", entries: notice ? [notice] : [], maxBytes: 400 };
+}
+
 async function reasoningSection({ shakaHome }: SectionSource): Promise<ContextSection> {
   const [core, framework] = await Promise.all([
     loadShakaFileWithSource("system/reasoning-core.md", shakaHome),
@@ -388,6 +398,7 @@ export async function assembleSessionContext(
   };
   const [frame, ...sections] = await Promise.all([
     loadFrame(request),
+    orEmpty("setup", setupSection(source)),
     orEmpty("reasoning", reasoningSection(source)),
     orEmpty("instructions", instructionsSection(source)),
     orEmpty("learnings", learningsSection(source)),

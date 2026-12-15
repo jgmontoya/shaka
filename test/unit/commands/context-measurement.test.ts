@@ -3,6 +3,7 @@ import { mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { collectMeasurements } from "../../../src/commands/context-measurement";
+import { recordSetupVersion } from "../../../src/domain/setup-version";
 import { writeLearnings } from "../../../src/memory/learning-store";
 import type { LearningEntry } from "../../../src/memory/learnings";
 import {
@@ -46,6 +47,7 @@ function makeEntry(overrides: Partial<LearningEntry> = {}): LearningEntry {
 async function setupMinimalHome(shakaHome: string) {
   await mkdir(shakaHome, { recursive: true });
   await Bun.write(join(shakaHome, "config.json"), JSON.stringify(makeConfig(), null, 2));
+  await recordSetupVersion(shakaHome);
 }
 
 const learningsReport = (sections: readonly { id: string }[]) =>
