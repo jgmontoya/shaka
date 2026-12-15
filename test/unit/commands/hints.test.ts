@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -58,7 +58,7 @@ describe("hints", () => {
       await printOpencodeSummarizationHint(testShakaHome);
     });
 
-    test("does not throw when opencode enabled and model is auto", async () => {
+    test("points an auto summary model at the models opencode lists", async () => {
       const config = {
         ...validConfig,
         providers: {
@@ -68,8 +68,21 @@ describe("hints", () => {
       };
       await Bun.write(`${testShakaHome}/config.json`, JSON.stringify(config));
 
-      // This would print the hint, but we just verify it doesn't throw
-      await printOpencodeSummarizationHint(testShakaHome);
+      const lines: string[] = [];
+      const logger = spyOn(console, "log").mockImplementation((...args) => {
+        lines.push(args.join(" "));
+      });
+      try {
+        await printOpencodeSummarizationHint(testShakaHome);
+      } finally {
+        logger.mockRestore();
+      }
+
+      const hint = lines.map((line) => line.trim());
+      expect(hint).toContain(
+        "shaka config set providers.opencode.summarization_model=<provider/model>",
+      );
+      expect(hint.join("\n")).toContain("`opencode models`");
     });
 
     test("does not throw when opencode enabled and model is undefined", async () => {

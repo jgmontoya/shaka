@@ -30,9 +30,8 @@ export async function printOpencodeSummarizationHint(shakaHome: string): Promise
   }
 
   console.log();
-  console.log('Hint: opencode summarization_model is set to "auto".');
-  console.log("      For faster/cheaper session summaries, consider running:");
-  console.log(
-    "      shaka config set providers.opencode.summarization_model=openrouter/anthropic/claude-haiku-4.5",
-  );
+  console.log('Hint: opencode summarization_model is set to "auto", so opencode summarizes');
+  console.log("      sessions with its default model. To try a smaller model for summaries,");
+  console.log("      pick one from `opencode models` and run:");
+  console.log("      shaka config set providers.opencode.summarization_model=<provider/model>");
 }
