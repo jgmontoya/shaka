@@ -1,6 +1,6 @@
 /**
  * Shared utilities for installing/uninstalling agents and skills.
- * Used by both Claude and OpenCode provider configurers.
+ * Used by the provider configurers.
  *
  * Agents use a directory symlink for namespacing:
  * - Agents: ~/.claude/agents/shaka/ → ${shakaHome}/system/agents/
@@ -9,8 +9,9 @@
  * - Skills: ~/.claude/skills/council/ → ${shakaHome}/system/skills/council/
  */
 
+import type { Dirent } from "node:fs";
 import { access, lstat, mkdir, readdir, symlink } from "node:fs/promises";
-import { join, resolve, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { readSymlinkTarget, removeLink } from "../platform/paths";
 import type { ComponentStatus } from "./types";
 
@@ -132,52 +133,70 @@ export async function verifyAssetSymlink(
   }
 }
 
+/** The entries of `dir`, or none when it does not exist. */
+async function readEntries(dir: string): Promise<Dirent[]> {
+  try {
+    return await readdir(dir, { withFileTypes: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+}
+
+/** The names of the skill folders in `sourceDir`. */
+async function listSkills(sourceDir: string): Promise<string[]> {
+  const entries = await readEntries(sourceDir);
+  return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+}
+
+/** A link in a provider's skills folder that Shaka made. */
+interface SkillLink {
+  name: string;
+  /** The skill the link leads to; empty for a link to the whole folder. */
+  skill: string;
+}
+
+/**
+ * The links in `targetDir` that Shaka made: absolute links into `sourceDir`.
+ * Shaka links to absolute paths, so a relative link is the user's.
+ */
+async function findLinksInto(sourceDir: string, targetDir: string): Promise<SkillLink[]> {
+  const source = resolve(sourceDir);
+  const links: SkillLink[] = [];
+  for (const entry of await readEntries(targetDir)) {
+    const target = await readSymlinkTarget(join(targetDir, entry.name));
+    if (target === null || !isAbsolute(target)) continue;
+    const resolved = resolve(target);
+    if (resolved === source || resolved.startsWith(`${source}${sep}`)) {
+      const [skill = ""] = relative(source, resolved).split(sep);
+      links.push({ name: entry.name, skill });
+    }
+  }
+  return links;
+}
+
 /**
  * Install per-skill symlinks: for each subdirectory in sourceDir,
- * create a symlink targetDir/<name> → sourceDir/<name>.
+ * create a symlink targetDir/<name> → sourceDir/<name>, and remove the links
+ * into sourceDir whose skill is gone.
  *
  * Used for skills so each appears as a direct child of the provider's skills dir
  * (e.g., ~/.claude/skills/council/ → system/skills/council/).
  */
 async function installPerSkillSymlinks(sourceDir: string, targetDir: string): Promise<void> {
-  try {
-    await access(sourceDir);
-  } catch {
-    return;
+  const skills = await listSkills(sourceDir);
+  for (const { name, skill } of await findLinksInto(sourceDir, targetDir)) {
+    if (!skills.includes(skill)) await removeLink(join(targetDir, name));
   }
-
-  const entries = await readdir(sourceDir, { withFileTypes: true });
-  for (const entry of entries) {
-    if (entry.isDirectory()) {
-      await installAssetSymlink(join(sourceDir, entry.name), targetDir, entry.name);
-    }
+  for (const name of skills) {
+    await installAssetSymlink(join(sourceDir, name), targetDir, name);
   }
 }
 
-/**
- * Uninstall per-skill symlinks in targetDir that point into sourceDir.
- * Only removes symlinks whose resolved target starts with the resolved sourceDir.
- */
+/** Remove the links into sourceDir that Shaka made in targetDir. */
 async function uninstallPerSkillSymlinks(sourceDir: string, targetDir: string): Promise<void> {
-  try {
-    const entries = await readdir(targetDir, { withFileTypes: true });
-    const resolvedSource = resolve(sourceDir);
-
-    for (const entry of entries) {
-      const linkPath = join(targetDir, entry.name);
-      const currentTarget = await readSymlinkTarget(linkPath);
-      if (currentTarget !== null) {
-        const resolvedTarget = resolve(currentTarget);
-        if (
-          resolvedTarget === resolvedSource ||
-          resolvedTarget.startsWith(`${resolvedSource}${sep}`)
-        ) {
-          await removeLink(linkPath);
-        }
-      }
-    }
-  } catch {
-    // Target dir doesn't exist — nothing to uninstall
+  for (const { name } of await findLinksInto(sourceDir, targetDir)) {
+    await removeLink(join(targetDir, name));
   }
 }
 

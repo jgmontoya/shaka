@@ -6,6 +6,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 
 ## [Unreleased]
 
+### Fixed
+
+- `shaka init` and `shaka reload` remove the skill links they made for skills that are gone. The links to the skills renamed in 0.11 (`BeCreative`, `RedTeam` and four others) stayed in `~/.claude/skills`, `~/.config/opencode/skills` and `~/.agents/skills`, pointing nowhere. Pi already removed its own.
+
 ## [0.18.0] - 2026-12-15
 
 Shaka's security layer moves out of its own hook and into the permission systems Claude Code and Codex already have, and Shaka moves to opencode 2. To upgrade, first move opencode to version 2 with `opencode upgrade --major` if you use it, then run `shaka update`, then `shaka reload`. The update from 0.17 still sets Shaka up with 0.17's code, so the permission rules and the opencode 2 plugin arrive with the reload; until then, `shaka doctor` and new sessions ask for it. Updates from 0.18 on set the providers up with the new version.
