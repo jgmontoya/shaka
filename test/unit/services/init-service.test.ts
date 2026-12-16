@@ -116,6 +116,25 @@ describe("InitService", () => {
       expect(target).toBe(join(defaultsPath, "system"));
     });
 
+    test.skipIf(process.platform === "win32")(
+      "replaces a relative link, even one that names defaults/system from the working directory",
+      async () => {
+        const service = createService();
+        await service.createDirectories();
+        await symlink("system", join(testHome, "system"));
+
+        const cwd = process.cwd();
+        process.chdir(defaultsPath);
+        try {
+          await service.linkSystem();
+        } finally {
+          process.chdir(cwd);
+        }
+
+        expect(await readlink(join(testHome, "system"))).toBe(join(defaultsPath, "system"));
+      },
+    );
+
     test("errors if system/ is a real directory", async () => {
       const service = createService();
       await service.createDirectories();

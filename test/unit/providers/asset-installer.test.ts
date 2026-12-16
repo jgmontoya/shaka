@@ -7,6 +7,7 @@ import {
   installPerSkillSymlinks,
   uninstallAssetSymlink,
   uninstallPerSkillSymlinks,
+  verifyAssetSymlink,
   verifyPerSkillSymlinks,
 } from "../../../src/providers/asset-installer";
 
@@ -24,6 +25,26 @@ describe("asset-installer", () => {
     await rm(testSourceDir, { recursive: true, force: true });
     await rm(testTargetDir, { recursive: true, force: true });
   });
+
+  /** Run `fn` with the working directory set to `dir`. */
+  async function inDirectory<T>(dir: string, fn: () => Promise<T>): Promise<T> {
+    const cwd = process.cwd();
+    process.chdir(dir);
+    try {
+      return await fn();
+    } finally {
+      process.chdir(cwd);
+    }
+  }
+
+  /** A relative `shaka` link that names the source only when read from the folder above both. */
+  async function relativeShakaLink(): Promise<{ source: string; target: string }> {
+    await mkdir(testTargetDir, { recursive: true });
+    const source = await realpath(testSourceDir);
+    const target = await realpath(testTargetDir);
+    await symlink(basename(source), join(target, "shaka"));
+    return { source, target };
+  }
 
   describe("installAssetSymlink", () => {
     test("creates symlink when target does not exist", async () => {
@@ -117,6 +138,17 @@ describe("asset-installer", () => {
       const stats = await lstat(linkPath);
       expect(stats.isSymbolicLink()).toBe(true);
     });
+
+    test.skipIf(process.platform === "win32")(
+      "replaces a relative link, even one that names the source from the working directory",
+      async () => {
+        const { source, target } = await relativeShakaLink();
+
+        await inDirectory(dirname(source), () => installAssetSymlink(source, target));
+
+        expect(await readlink(join(target, "shaka"))).toBe(source);
+      },
+    );
   });
 
   describe("uninstallAssetSymlink", () => {
@@ -170,6 +202,17 @@ describe("asset-installer", () => {
       // Should not throw
       await uninstallAssetSymlink(testSourceDir, testTargetDir);
     });
+
+    test.skipIf(process.platform === "win32")(
+      "keeps a relative link, even one that names the source from the working directory",
+      async () => {
+        const { source, target } = await relativeShakaLink();
+
+        await inDirectory(dirname(source), () => uninstallAssetSymlink(source, target));
+
+        expect(await readlink(join(target, "shaka"))).toBe(basename(source));
+      },
+    );
   });
 
   describe("installPerSkillSymlinks", () => {
@@ -292,13 +335,7 @@ describe("asset-installer", () => {
         // link's own folder, where the system reads it, it is not.
         await symlink(join(basename(source), "local-only"), join(target, "custom"));
 
-        const cwd = process.cwd();
-        process.chdir(dirname(source));
-        try {
-          await installPerSkillSymlinks(source, target);
-        } finally {
-          process.chdir(cwd);
-        }
+        await inDirectory(dirname(source), () => installPerSkillSymlinks(source, target));
 
         expect((await readdir(target)).sort()).toEqual(["council", "custom"]);
       },
@@ -391,6 +428,24 @@ describe("asset-installer", () => {
     test("handles non-existent target directory gracefully", async () => {
       await uninstallPerSkillSymlinks(testSourceDir, testTargetDir);
     });
+  });
+
+  describe("verifyAssetSymlink", () => {
+    test.skipIf(process.platform === "win32")(
+      "reports a relative link as wrong, even one that names the source from the working directory",
+      async () => {
+        const { source, target } = await relativeShakaLink();
+
+        const status = await inDirectory(dirname(source), () =>
+          verifyAssetSymlink(source, target, "agents"),
+        );
+
+        expect(status).toEqual({
+          ok: false,
+          issue: `agents symlink points to wrong location: ${basename(source)}`,
+        });
+      },
+    );
   });
 
   describe("verifyPerSkillSymlinks", () => {
