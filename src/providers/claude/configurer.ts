@@ -261,12 +261,6 @@ export class ClaudeProviderConfigurer implements ProviderConfigurer {
         join(this.claudeHome, "agents"),
       );
 
-      // Clean up legacy single-directory symlink (shaka → system/skills/) if present
-      await uninstallAssetSymlink(
-        join(config.shakaHome, "system", "skills"),
-        join(this.claudeHome, "skills"),
-      );
-
       // System skills: per-skill symlinks so providers discover each as a direct child
       await installPerSkillSymlinks(
         join(config.shakaHome, "system", "skills"),
@@ -439,11 +433,6 @@ export class ClaudeProviderConfigurer implements ProviderConfigurer {
       await uninstallAssetSymlink(
         join(config.shakaHome, "system", "agents"),
         join(this.claudeHome, "agents"),
-      );
-      // Clean up legacy single-directory symlink if present
-      await uninstallAssetSymlink(
-        join(config.shakaHome, "system", "skills"),
-        join(this.claudeHome, "skills"),
       );
       // Remove per-skill symlinks for system skills
       await uninstallPerSkillSymlinks(

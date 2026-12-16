@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { lstat, mkdir, readlink, rm, symlink } from "node:fs/promises";
+import { lstat, mkdir, readdir, readlink, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import {
   installAssetSymlink,
   installPerSkillSymlinks,
@@ -213,6 +213,137 @@ describe("asset-installer", () => {
       // Should not throw
       await installPerSkillSymlinks(testSourceDir, testTargetDir);
     });
+
+    test("removes the link of a skill that left the source", async () => {
+      await mkdir(join(testSourceDir, "council"), { recursive: true });
+      await mkdir(join(testSourceDir, "BeCreative"), { recursive: true });
+      await installPerSkillSymlinks(testSourceDir, testTargetDir);
+
+      await rm(join(testSourceDir, "BeCreative"), { recursive: true });
+      await installPerSkillSymlinks(testSourceDir, testTargetDir);
+
+      expect(await readdir(testTargetDir)).toEqual(["council"]);
+    });
+
+    test("removes every link into a source that no longer exists", async () => {
+      await mkdir(join(testSourceDir, "council"), { recursive: true });
+      await installPerSkillSymlinks(testSourceDir, testTargetDir);
+
+      await rm(testSourceDir, { recursive: true });
+      await installPerSkillSymlinks(testSourceDir, testTargetDir);
+
+      expect(await readdir(testTargetDir)).toEqual([]);
+    });
+
+    test("leaves folders and links it did not make", async () => {
+      const otherSource = join(tmpdir(), "shaka-test-other-source");
+      await mkdir(otherSource, { recursive: true });
+      await mkdir(join(testTargetDir, "my-skill"), { recursive: true });
+      await symlink(otherSource, join(testTargetDir, "user-skill"), "junction");
+      await mkdir(join(testSourceDir, "old-skill"), { recursive: true });
+      await installPerSkillSymlinks(testSourceDir, testTargetDir);
+
+      await rm(join(testSourceDir, "old-skill"), { recursive: true });
+      await installPerSkillSymlinks(testSourceDir, testTargetDir);
+
+      expect((await readdir(testTargetDir)).sort()).toEqual(["my-skill", "user-skill"]);
+      await rm(otherSource, { recursive: true, force: true });
+    });
+
+    test("keeps a link of the user's to a skill that is still there, under another name", async () => {
+      await mkdir(join(testSourceDir, "council"), { recursive: true });
+      await mkdir(testTargetDir, { recursive: true });
+      await symlink(join(testSourceDir, "council"), join(testTargetDir, "my-council"), "junction");
+
+      await installPerSkillSymlinks(testSourceDir, testTargetDir);
+
+      expect((await readdir(testTargetDir)).sort()).toEqual(["council", "my-council"]);
+    });
+
+    test("keeps every link when the source cannot be read", async () => {
+      await mkdir(join(testSourceDir, "council"), { recursive: true });
+      await installPerSkillSymlinks(testSourceDir, testTargetDir);
+
+      await rm(testSourceDir, { recursive: true });
+      await Bun.write(testSourceDir, "not a folder");
+
+      await expect(installPerSkillSymlinks(testSourceDir, testTargetDir)).rejects.toThrow();
+      expect(await readdir(testTargetDir)).toEqual(["council"]);
+    });
+
+    test("replaces the single link to the whole source from before per-skill links", async () => {
+      await installAssetSymlink(testSourceDir, testTargetDir);
+      await mkdir(join(testSourceDir, "council"), { recursive: true });
+
+      await installPerSkillSymlinks(testSourceDir, testTargetDir);
+
+      expect(await readdir(testTargetDir)).toEqual(["council"]);
+    });
+
+    // Windows junctions always hold absolute targets.
+    test.skipIf(process.platform === "win32")(
+      "keeps a relative link that leads outside the source, from any working directory",
+      async () => {
+        await mkdir(join(testSourceDir, "council"), { recursive: true });
+        await mkdir(testTargetDir, { recursive: true });
+        const source = await realpath(testSourceDir);
+        const target = await realpath(testTargetDir);
+        // Read from the folder above both, this target is inside the source; read from the
+        // link's own folder, where the system reads it, it is not.
+        await symlink(join(basename(source), "local-only"), join(target, "custom"));
+
+        const cwd = process.cwd();
+        process.chdir(dirname(source));
+        try {
+          await installPerSkillSymlinks(source, target);
+        } finally {
+          process.chdir(cwd);
+        }
+
+        expect((await readdir(target)).sort()).toEqual(["council", "custom"]);
+      },
+    );
+
+    test.skipIf(process.platform === "win32")(
+      "keeps a relative link into the source, since Shaka never makes one",
+      async () => {
+        await mkdir(join(testSourceDir, "council"), { recursive: true });
+        await mkdir(testTargetDir, { recursive: true });
+        const staleTarget = join("..", basename(testSourceDir), "old-skill");
+        await symlink(staleTarget, join(testTargetDir, "old-skill"));
+
+        await installPerSkillSymlinks(testSourceDir, testTargetDir);
+
+        expect((await readdir(testTargetDir)).sort()).toEqual(["council", "old-skill"]);
+      },
+    );
+
+    test.skipIf(process.platform === "win32")(
+      "keeps a relative link in a skills folder that is itself a link",
+      async () => {
+        await mkdir(join(testSourceDir, "council"), { recursive: true });
+        const tmp = await realpath(tmpdir());
+        const source = join(tmp, basename(testSourceDir));
+        const target = join(tmp, basename(testTargetDir));
+        const elsewhere = join(tmp, "shaka-test-elsewhere");
+        await mkdir(join(elsewhere, "skills"), { recursive: true });
+        await mkdir(join(elsewhere, basename(source), "custom"), { recursive: true });
+        await symlink(join(elsewhere, "skills"), target);
+        // Read from the folder's name, this target is inside the source; read from the folder
+        // the name leads to, where the system reads it, it is not.
+        await symlink(join("..", basename(source), "custom"), join(target, "custom"));
+
+        try {
+          expect(await realpath(join(target, "custom"))).toBe(
+            join(elsewhere, basename(source), "custom"),
+          );
+          await installPerSkillSymlinks(source, target);
+          expect((await readdir(target)).sort()).toEqual(["council", "custom"]);
+        } finally {
+          await rm(elsewhere, { recursive: true, force: true });
+        }
+      },
+    );
   });
 
   describe("uninstallPerSkillSymlinks", () => {

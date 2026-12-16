@@ -15,7 +15,6 @@ import { getSummarizationModel } from "../../domain/config";
 import { type Result, err, ok } from "../../domain/result";
 import {
   installPerSkillSymlinks,
-  uninstallAssetSymlink,
   uninstallPerSkillSymlinks,
   verifyPerSkillSymlinks,
 } from "../asset-installer";
@@ -175,12 +174,6 @@ export class OpencodeProviderConfigurer implements ProviderConfigurer {
 
       await installOpencodeAgents(config.shakaHome, this.opencodeConfigDir, agents);
 
-      // Clean up legacy single-directory symlink (shaka → system/skills/) if present
-      await uninstallAssetSymlink(
-        join(config.shakaHome, "system", "skills"),
-        join(this.opencodeConfigDir, "skills"),
-      );
-
       // System skills: per-skill symlinks so providers discover each as a direct child
       await installPerSkillSymlinks(
         join(config.shakaHome, "system", "skills"),
@@ -207,11 +200,6 @@ export class OpencodeProviderConfigurer implements ProviderConfigurer {
 
       // Remove agents and skills installed by shaka
       await uninstallOpencodeAgents(config.shakaHome, this.opencodeConfigDir);
-      // Clean up legacy single-directory symlink if present
-      await uninstallAssetSymlink(
-        join(config.shakaHome, "system", "skills"),
-        join(this.opencodeConfigDir, "skills"),
-      );
       // Remove per-skill symlinks for system skills
       await uninstallPerSkillSymlinks(
         join(config.shakaHome, "system", "skills"),
