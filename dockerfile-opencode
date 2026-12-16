@@ -37,8 +37,9 @@ RUN bun install --frozen-lockfile && bun link
 # Copy source
 COPY --chown=shakaUser:shakaUser src/ src/
 COPY --chown=shakaUser:shakaUser defaults/ defaults/
+COPY --chown=shakaUser:shakaUser scripts/ scripts/
 COPY --chown=shakaUser:shakaUser test/ test/
-COPY --chown=shakaUser:shakaUser tsconfig.json biome.json ./
+COPY --chown=shakaUser:shakaUser tsconfig.json biome.json bunfig.toml README.md dockerfile-codex ./
 
 # Default: run all checks (typecheck + lint + test)
 CMD ["bun", "run", "check"]
