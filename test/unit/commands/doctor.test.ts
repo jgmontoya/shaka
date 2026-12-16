@@ -236,7 +236,7 @@ describe("logNewlyEnabledHealth", () => {
 
     const hasIssues = await logNewlyEnabledHealth(
       statuses,
-      [{ name: "codex", configEnabled: false, actuallyInstalled: true }],
+      [{ name: "codex", configEnabled: false, shouldBeEnabled: true }],
       INSTALL_CONFIG,
     );
 
@@ -256,7 +256,7 @@ describe("logNewlyEnabledHealth", () => {
 
     const hasIssues = await logNewlyEnabledHealth(
       statuses,
-      [{ name: "codex", configEnabled: true, actuallyInstalled: false }],
+      [{ name: "codex", configEnabled: true, shouldBeEnabled: false }],
       INSTALL_CONFIG,
     );
 
@@ -281,6 +281,43 @@ describe("findConfigMismatches", () => {
 
     expect(findConfigMismatches(config, [{ provider, cliInstalled: true, status }])).toEqual([]);
   });
+
+  test("turns off an enabled provider whose CLI is gone", () => {
+    const provider = createProvider({ name: "pi" });
+    const config = { providers: { pi: { enabled: true } } } as unknown as ShakaConfig;
+
+    expect(
+      findConfigMismatches(config, [{ provider, cliInstalled: false, status: OK_STATUS }]),
+    ).toEqual([{ name: "pi", configEnabled: true, shouldBeEnabled: false }]);
+  });
+
+  test("turns on a disabled provider Shaka is fully set up in", () => {
+    const provider = createProvider({ name: "pi" });
+    const config = { providers: { pi: { enabled: false } } } as unknown as ShakaConfig;
+
+    expect(
+      findConfigMismatches(config, [{ provider, cliInstalled: true, status: OK_STATUS }]),
+    ).toEqual([{ name: "pi", configEnabled: false, shouldBeEnabled: true }]);
+  });
+
+  test("leaves off a disabled provider with only some parts in place", () => {
+    const provider = createProvider({ name: "pi" });
+    const status = { ...OK_STATUS, hooks: { ok: false, issue: "extension not found" } };
+    const config = { providers: { pi: { enabled: false } } } as unknown as ShakaConfig;
+
+    expect(findConfigMismatches(config, [{ provider, cliInstalled: true, status }])).toEqual([]);
+  });
+
+  test.each(["hooks", "agents", "skills", "installedSkills", "commands"] as const)(
+    "a missing or stale %s part does not make an enabled provider look uninstalled",
+    (part) => {
+      const provider = createProvider({ name: "pi" });
+      const status = { ...OK_STATUS, [part]: { ok: false, issue: "stale Shaka-managed skill" } };
+      const config = { providers: { pi: { enabled: true } } } as unknown as ShakaConfig;
+
+      expect(findConfigMismatches(config, [{ provider, cliInstalled: true, status }])).toEqual([]);
+    },
+  );
 });
 
 describe("checkSetupVersion", () => {

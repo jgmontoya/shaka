@@ -10,6 +10,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 
 - `shaka init` and `shaka reload` remove the skill links they made for skills that are gone. The links to the skills renamed in 0.11 (`BeCreative`, `RedTeam` and four others) stayed in `~/.claude/skills`, `~/.config/opencode/skills` and `~/.agents/skills`, pointing nowhere. Pi already removed its own.
 - A relative `SHAKA_HOME`, such as `SHAKA_HOME=custom`, stops the commands and hooks that use it with `SHAKA_HOME must be an absolute path`. Hooks read it again in each project's folder, so it named a different folder in every project, and `shaka init` made links that led nowhere. A relative `XDG_CONFIG_HOME` is ignored, as the XDG spec requires.
+- `shaka doctor --fix` no longer turns off a provider that has a missing or stale part, such as the link a renamed skill leaves in Pi's skills folder. Turned off, the provider was skipped by `shaka reload`, so the part was never repaired. `--fix` now turns a provider off only when its CLI is gone, and on when Shaka is fully set up in it; doctor still reports the part, and `shaka reload` repairs it.
 
 ## [0.18.0] - 2026-12-15
 

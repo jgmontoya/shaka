@@ -137,7 +137,20 @@ function isFullyInstalled(status: InstallationStatus): boolean {
 interface ProviderMismatch {
   name: ProviderName;
   configEnabled: boolean;
-  actuallyInstalled: boolean;
+  shouldBeEnabled: boolean;
+}
+
+/**
+ * Whether config.json should list the provider as enabled. A provider whose CLI is gone is off,
+ * and one Shaka is fully set up in is on. Missing or stale parts change nothing: they are health
+ * issues `shaka reload` repairs, and the reload skips a provider that is off.
+ */
+function expectedEnabled(
+  configEnabled: boolean,
+  cliInstalled: boolean,
+  status: InstallationStatus,
+): boolean {
+  return cliInstalled && (configEnabled || isFullyInstalled(status));
 }
 
 /** Cached provider status from a single check pass. */
@@ -178,10 +191,10 @@ export function findConfigMismatches(
 
   for (const { provider, cliInstalled, status } of statuses) {
     const configEnabled = config.providers[provider.name]?.enabled ?? false;
-    const actuallyInstalled = cliInstalled && isFullyInstalled(status);
+    const enabled = expectedEnabled(configEnabled, cliInstalled, status);
 
-    if (configEnabled !== actuallyInstalled) {
-      mismatches.push({ name: provider.name, configEnabled, actuallyInstalled });
+    if (configEnabled !== enabled) {
+      mismatches.push({ name: provider.name, configEnabled, shouldBeEnabled: enabled });
     }
   }
 
@@ -197,10 +210,10 @@ function logConfigAlignment(mismatches: ProviderMismatch[]): boolean {
   }
 
   for (const m of mismatches) {
-    if (m.actuallyInstalled && !m.configEnabled) {
+    if (m.shouldBeEnabled && !m.configEnabled) {
       console.log(`  ✗ ${m.name}: installed but config says disabled`);
-    } else if (!m.actuallyInstalled && m.configEnabled) {
-      console.log(`  ✗ ${m.name}: config says enabled but not fully installed`);
+    } else if (!m.shouldBeEnabled && m.configEnabled) {
+      console.log(`  ✗ ${m.name}: config says enabled but its CLI is not installed`);
     }
   }
   console.log("  Run `shaka doctor --fix` to update config.json to match.");
@@ -222,8 +235,8 @@ async function fixConfigAlignment(
   const config = await file.json();
 
   for (const m of mismatches) {
-    config.providers[m.name].enabled = m.actuallyInstalled;
-    console.log(`\n  ✓ Set ${m.name}.enabled = ${m.actuallyInstalled}`);
+    config.providers[m.name].enabled = m.shouldBeEnabled;
+    console.log(`\n  ✓ Set ${m.name}.enabled = ${m.shouldBeEnabled}`);
   }
 
   await Bun.write(configPath, `${JSON.stringify(config, null, 2)}\n`);
@@ -266,9 +279,9 @@ export async function logNewlyEnabledHealth(
   config: InstallConfig,
 ): Promise<boolean> {
   let hasIssues = false;
-  for (const { name, actuallyInstalled } of mismatches) {
+  for (const { name, shouldBeEnabled } of mismatches) {
     const provider = statuses.find((status) => status.provider.name === name)?.provider;
-    if (!actuallyInstalled || !provider) continue;
+    if (!shouldBeEnabled || !provider) continue;
     console.log(`\n  ${name} (enabled by --fix):`);
     hasIssues = (await logProviderHealth(provider, config)) || hasIssues;
   }
