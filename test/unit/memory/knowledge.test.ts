@@ -1609,23 +1609,6 @@ Topics: auth
       await Bun.write(join(sessionsDir, filename), content);
     }
 
-    /**
-     * Mock inferFn that returns bootstrap extraction format.
-     * Maps session filenames to fragment output.
-     */
-    function makeBootstrapInferFn(
-      responseMap: Record<string, string>,
-    ): (prompt: string) => Promise<string> {
-      return async (prompt: string): Promise<string> => {
-        // Return the matching response based on which sessions are in the prompt
-        for (const [filename, response] of Object.entries(responseMap)) {
-          if (prompt.includes(filename)) return response;
-        }
-        // Default: return no-knowledge response
-        return "SESSION: unknown.md\n(no knowledge)";
-      };
-    }
-
     test("bootstrap requires portable ASCII kebab-case knowledge topic tags", async () => {
       const memoryDir = join(tmpDir, "memory-bootstrap-topic-tag-contract");
       const sessionsDir = join(memoryDir, "sessions");
@@ -1708,9 +1691,7 @@ SESSION: 2026-04-01-abc12345.md
       // One session WITH knowledge - should be skipped
       await createSessionWithKnowledge(sessionsDir, "2026-04-02-def67890.md");
 
-      let inferCallCount = 0;
       const inferFn = async (prompt: string): Promise<string> => {
-        inferCallCount++;
         if (prompt.includes("knowledge base editor")) {
           return `---
 title: Auth Design

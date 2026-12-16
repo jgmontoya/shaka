@@ -388,8 +388,8 @@ export class CodexProviderConfigurer implements ProviderConfigurer {
         join(this.codexHome, "agents"),
       );
 
-      // Remove generated agent TOML files (only those matching source agents)
-      await removeAgentTomls(config.shakaHome, this.codexHome);
+      // Remove the agent TOML files Shaka generated
+      await removeAgentTomls(this.codexHome);
 
       // Remove compiled command skills (installed to skillsDir by installCommands)
       await this.uninstallCommands(config);

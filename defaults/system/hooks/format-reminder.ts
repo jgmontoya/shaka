@@ -99,7 +99,7 @@ let thinkingToolsCache: ThinkingTool[] | null = null;
  */
 function parseFrontmatter(content: string): Record<string, unknown> | null {
   const match = content.match(/^---\n([\s\S]*?)\n---/);
-  if (!match || !match[1]) return null;
+  if (!match?.[1]) return null;
 
   try {
     return parseYaml(match[1]) as Record<string, unknown>;

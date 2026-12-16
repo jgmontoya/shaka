@@ -7,6 +7,7 @@
 import { Command } from "commander";
 
 // Re-export shared functionality for use by defaults/ templates
+
 export {
   detectInstalledProviders,
   isProviderInstalled,
@@ -14,7 +15,6 @@ export {
   type DetectedProviders,
   type ProviderName,
 } from "./services/provider-detection";
-
 export {
   type ShakaConfig,
   type EnvVars,
@@ -29,7 +29,6 @@ export {
   resolveDefaultsUserDir,
   isUnmodifiedTemplate,
 } from "./domain/config";
-
 export {
   type Result,
   type Ok,
@@ -43,10 +42,8 @@ export {
   map,
   flatMap,
 } from "./domain/result";
-
 export { type HookEvent, HOOK_EVENTS, discoverAllHooks } from "./providers/hook-discovery";
 export { loadsStandingInstructions } from "./providers/instruction-channel";
-
 export {
   type NormalizedMessage,
   type SessionTranscript,
@@ -59,7 +56,6 @@ export {
   type TranscriptExcerpt,
   excerptTranscript,
 } from "./memory/transcript";
-
 export {
   type CaptureOrigin,
   type CaptureRecord,
@@ -72,7 +68,6 @@ export {
 } from "./memory/events";
 export { type SessionEndInput, launchSessionEndWorker } from "./memory/session-end-launch";
 export { dispatchCodexMarker } from "./memory/codex-capture";
-
 export {
   type SessionMetadata,
   type SessionSummary,
@@ -84,7 +79,6 @@ export {
   unwrapFencedOutput,
   parseExtractedKnowledge,
 } from "./memory/summarize";
-
 export {
   type ContextSection,
   type SectionReport,
@@ -93,7 +87,6 @@ export {
   SESSION_CONTEXT_BUDGET_BYTES,
   assembleSessionContext,
 } from "./memory/session-context";
-
 export {
   readExistingTopicTitles,
   resolveKnowledgeProjectDir,
@@ -104,16 +97,13 @@ export {
   type BootstrapOptions,
   type BootstrapResult,
 } from "./memory/knowledge";
-
 export {
   type SummaryIndex,
   writeSummary,
   listSummaries,
   loadSummary,
 } from "./memory/storage";
-
 export { type SearchFilter, type SearchResult, searchMemory } from "./memory/search";
-
 export {
   type Rollup,
   type RollupPeriod,
@@ -131,7 +121,6 @@ export {
   currentIsoWeek,
   currentMonth,
 } from "./memory/rollups";
-
 export {
   type LearningEntry,
   type LearningCategory,
@@ -150,7 +139,6 @@ export {
   parseExtractedLearnings,
   hashSessionId,
 } from "./memory/learnings";
-
 export {
   type LearningRemovalResult,
   type LearningUpdateResult,
@@ -162,7 +150,6 @@ export {
   replaceLearningsIfUnchanged,
   appendToArchive,
 } from "./memory/learning-store";
-
 export {
   type SessionRewriteContext,
   type SessionRewriteCounts,
@@ -170,19 +157,16 @@ export {
   rewriteSessionLearnings,
   validateSessionRewriteInput,
 } from "./memory/session-rewrite";
-
 export {
   type InferenceOptions,
   type InferenceResult,
   inference,
   hasInferenceProvider,
 } from "./inference";
-
 export {
   type MaintenanceResult,
   runMaintenance,
 } from "./memory/maintenance";
-
 export {
   type SemVer,
   type GitRef,
@@ -194,9 +178,7 @@ export {
   findLatestTag,
   findNewerLocalTag,
 } from "./domain/version";
-
 export { expandTilde, normalizeCwd } from "./domain/paths";
-
 export type {
   Workflow,
   WorkflowStep,
@@ -207,9 +189,7 @@ export type {
   StepResult,
   RunMetadata,
 } from "./domain/workflow";
-
 export { discoverWorkflows } from "./providers/workflow-discovery";
-
 export {
   type AgentExecutionOptions,
   type AgentExecutionResult,

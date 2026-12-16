@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type Rollup,
-  type RollupPeriod,
   archiveRollup,
   buildDailyUpdatePrompt,
   buildFoldPrompt,
@@ -37,10 +36,6 @@ function makeRollup(overrides: Partial<Rollup> = {}): Rollup {
     sessionCount: overrides.sessionCount ?? 3,
     body: overrides.body ?? "- Fixed auth bug\n- Started rollups feature",
   };
-}
-
-function makeRollupContent(rollup: Rollup): string {
-  return serializeRollup(rollup);
 }
 
 describe("Rollups", () => {

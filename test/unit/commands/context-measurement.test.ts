@@ -6,10 +6,7 @@ import { collectMeasurements } from "../../../src/commands/context-measurement";
 import { recordSetupVersion } from "../../../src/domain/setup-version";
 import { writeLearnings } from "../../../src/memory/learning-store";
 import type { LearningEntry } from "../../../src/memory/learnings";
-import {
-  SESSION_CONTEXT_BUDGET_BYTES,
-  assembleSessionContext,
-} from "../../../src/memory/session-context";
+import { SESSION_CONTEXT_BUDGET_BYTES } from "../../../src/memory/session-context";
 import { testCwd, testCwds } from "../../helpers/memory-path";
 
 const testDir = join(tmpdir(), `shaka-test-context-${process.pid}`);

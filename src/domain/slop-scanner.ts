@@ -581,7 +581,6 @@ function scanForPattern(
   pattern: RegExp,
   type: ViolationType,
   severity: Violation["severity"],
-  name: string,
   suggestion?: string,
 ): Violation[] {
   const violations: Violation[] = [];
@@ -609,7 +608,7 @@ function scanForBannedWords(content: string): Violation[] {
     const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const pattern = new RegExp(`\\b${escaped}\\b`, "gi");
     violations.push(
-      ...scanForPattern(content, pattern, "banned_word", "high", word, `Use: ${alternative}`),
+      ...scanForPattern(content, pattern, "banned_word", "high", `Use: ${alternative}`),
     );
   }
   return violations;
@@ -628,7 +627,7 @@ function protectPeriods(text: string): string {
 function locateSentence(sentences: string[], idx: number, content: string) {
   const startSentence = (sentences[idx] ?? "").trim();
   const index = content.indexOf(startSentence);
-  return getLineAndColumn(content, index >= 0 ? index : 0);
+  return getLineAndColumn(content, Math.max(index, 0));
 }
 
 function buildRhythmViolation(
@@ -758,9 +757,7 @@ function scanForAiTells(content: string): Violation[] {
   const violations: Violation[] = [];
 
   for (const tell of AI_TELL_PATTERNS) {
-    violations.push(
-      ...scanForPattern(content, tell.pattern, "ai_tell", "high", tell.name, tell.suggestion),
-    );
+    violations.push(...scanForPattern(content, tell.pattern, "ai_tell", "high", tell.suggestion));
   }
 
   // Smart/curly quotes
@@ -934,7 +931,7 @@ export function scanContent(
   // Cardinal sins
   for (const sin of CARDINAL_SINS) {
     violations.push(
-      ...scanForPattern(prose, sin.pattern, "cardinal_sin", "critical", sin.name, sin.suggestion),
+      ...scanForPattern(prose, sin.pattern, "cardinal_sin", "critical", sin.suggestion),
     );
   }
 
@@ -944,18 +941,18 @@ export function scanContent(
   // Banned constructions
   for (const c of BANNED_CONSTRUCTIONS) {
     violations.push(
-      ...scanForPattern(prose, c.pattern, "banned_construction", "high", c.name, c.suggestion),
+      ...scanForPattern(prose, c.pattern, "banned_construction", "high", c.suggestion),
     );
   }
 
   // Dash patterns
   for (const d of DASH_PATTERNS) {
-    violations.push(...scanForPattern(prose, d.pattern, "dash", "high", d.name, d.suggestion));
+    violations.push(...scanForPattern(prose, d.pattern, "dash", "high", d.suggestion));
   }
 
   // Hedging
   for (const h of HEDGING_PATTERNS) {
-    violations.push(...scanForPattern(prose, h.pattern, "hedging", "medium", h.name, h.suggestion));
+    violations.push(...scanForPattern(prose, h.pattern, "hedging", "medium", h.suggestion));
   }
 
   // AI tells

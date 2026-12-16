@@ -26,7 +26,7 @@ import {
 } from "./learning-scope";
 import { type DirectoryLockOptions, withDirectoryLock } from "./lock";
 import { markdownSections } from "./markdown-sections";
-import { arePathsRelated, hashSessionId, isPathRelated } from "./utils";
+import { arePathsRelated, isPathRelated } from "./utils";
 
 export type { Exposure, PromotionEvidence, PromotionReason } from "./learning-scope";
 

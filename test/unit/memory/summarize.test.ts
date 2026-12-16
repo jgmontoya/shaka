@@ -1,8 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
-  type KnowledgeFragment,
   type SessionMetadata,
-  type SessionSummary,
   buildSummarizationPrompt,
   parseExtractedKnowledge,
   parseGeneratedLearnings,

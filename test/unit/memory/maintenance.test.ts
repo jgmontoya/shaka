@@ -1047,7 +1047,6 @@ RANK 5 [5] — reason 5`;
     }));
 
     const { runMaintenance } = await import("../../../src/memory/maintenance");
-    const { loadLearnings: loadL } = await import("../../../src/memory/learnings");
 
     const now = new Date("2026-03-30T12:00:00Z");
 
