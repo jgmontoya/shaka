@@ -154,7 +154,7 @@ export async function runInit(repoRoot: string, args: string[]): Promise<boolean
   return (await proc.exited) === 0;
 }
 
-async function checkoutAndInit(repoRoot: string, tag: string): Promise<boolean> {
+async function checkoutAndInit(repoRoot: string, tag: string, shakaHome: string): Promise<boolean> {
   console.log(`Updating to ${tag}...`);
   const mergeResult = await run(["git", "merge", "--ff-only", tag], repoRoot);
   if (!mergeResult.ok) {
@@ -176,10 +176,10 @@ async function checkoutAndInit(repoRoot: string, tag: string): Promise<boolean> 
 
   // Lets this version read the providers from a config older than 0.4, which lacks
   // `permissions`. Init, from the new files, completes the fields that version adds.
-  await ensureConfigComplete(resolveShakaHome());
+  await ensureConfigComplete(shakaHome);
 
   // Read config to determine which providers the user originally selected
-  const config = await loadConfig();
+  const config = await loadConfig(shakaHome);
   const args = buildReinitArgs(config);
 
   // No providers enabled — config exists but is stale or from before provider tracking
@@ -200,6 +200,8 @@ export function createUpdateCommand(): Command {
     .option("--force", "Skip major version confirmation")
     .option("--dry-run", "Show what an update would do without changing anything")
     .action(async (options) => {
+      // Resolved first, so a SHAKA_HOME it refuses stops the update before any file changes.
+      const shakaHome = resolveShakaHome();
       const repoRoot = getRepoRoot();
 
       console.log("Checking for updates...\n");
@@ -216,7 +218,7 @@ export function createUpdateCommand(): Command {
       }
 
       if (options.dryRun) {
-        console.log(buildUpdatePlan(info, await loadConfig()));
+        console.log(buildUpdatePlan(info, await loadConfig(shakaHome)));
         return;
       }
 
@@ -229,17 +231,10 @@ export function createUpdateCommand(): Command {
         console.log();
       }
 
-      const success = await checkoutAndInit(repoRoot, info.latestTag);
+      const success = await checkoutAndInit(repoRoot, info.latestTag, shakaHome);
       if (!success) process.exit(1);
 
       console.log(`\n✅ Shaka updated: v${info.localVersion} → v${info.latestVersion}`);
-
-      const shakaHome = resolveShakaHome({
-        SHAKA_HOME: process.env.SHAKA_HOME,
-        XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME,
-        HOME: process.env.HOME,
-        USERPROFILE: process.env.USERPROFILE,
-      });
       await printOpencodeSummarizationHint(shakaHome);
     });
 }

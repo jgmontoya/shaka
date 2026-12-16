@@ -28,15 +28,15 @@ import { parse as parseYaml } from "yaml";
 export const TRIGGER = ["prompt.submit"] as const;
 export const HOOK_VERSION = "0.6.0";
 
-const SHAKA_HOME = resolveShakaHome();
-
-// Templates render line for line, so a value that ends a line keeps its line
-// break. A control tag that should leave no line of its own ends in `-%>`.
-const eta = new Eta({
-  views: join(SHAKA_HOME, "system", "templates"),
-  cache: true,
-  autoTrim: false,
-});
+/**
+ * Render one of Shaka's templates. They render line for line, so a value that
+ * ends a line keeps its line break. A control tag that should leave no line of
+ * its own ends in `-%>`.
+ */
+function renderTemplate(shakaHome: string, name: string, data: object): Promise<string> {
+  const eta = new Eta({ views: join(shakaHome, "system", "templates"), autoTrim: false });
+  return eta.renderAsync(name, data);
+}
 
 // Types
 interface AgentMeta {
@@ -145,13 +145,13 @@ async function scanAgentsDir(dir: string, capabilities: Map<string, Capability>)
  * system/agents/ and customizations/agents/.
  * Customization agents with the same capability key extend system ones.
  */
-async function discoverCapabilities(): Promise<Capability[]> {
+async function discoverCapabilities(shakaHome: string): Promise<Capability[]> {
   if (capabilitiesCache) return capabilitiesCache;
 
   const capabilities = new Map<string, Capability>();
 
-  await scanAgentsDir(join(SHAKA_HOME, "system", "agents"), capabilities);
-  await scanAgentsDir(join(SHAKA_HOME, "customizations", "agents"), capabilities);
+  await scanAgentsDir(join(shakaHome, "system", "agents"), capabilities);
+  await scanAgentsDir(join(shakaHome, "customizations", "agents"), capabilities);
 
   capabilitiesCache = Array.from(capabilities.values());
   return capabilitiesCache;
@@ -189,13 +189,13 @@ async function scanSkillsDir(dir: string, toolsMap: Map<string, ThinkingTool>): 
  * Scans system/skills/ first, then installed skills/.
  * Installed skills with the same key override system ones.
  */
-async function discoverThinkingTools(): Promise<ThinkingTool[]> {
+async function discoverThinkingTools(shakaHome: string): Promise<ThinkingTool[]> {
   if (thinkingToolsCache) return thinkingToolsCache;
 
   const toolsMap = new Map<string, ThinkingTool>();
 
-  await scanSkillsDir(join(SHAKA_HOME, "system", "skills"), toolsMap);
-  await scanSkillsDir(join(SHAKA_HOME, "skills"), toolsMap);
+  await scanSkillsDir(join(shakaHome, "system", "skills"), toolsMap);
+  await scanSkillsDir(join(shakaHome, "skills"), toolsMap);
 
   thinkingToolsCache = Array.from(toolsMap.values());
   return thinkingToolsCache;
@@ -232,12 +232,12 @@ async function readStdin(timeout = 3000): Promise<string> {
 /**
  * Classify prompt using AI inference
  */
-async function classifyPrompt(prompt: string): Promise<Classification> {
-  const capabilities = await discoverCapabilities();
-  const thinkingTools = await discoverThinkingTools();
+async function classifyPrompt(shakaHome: string, prompt: string): Promise<Classification> {
+  const capabilities = await discoverCapabilities(shakaHome);
+  const thinkingTools = await discoverThinkingTools(shakaHome);
 
   // Build classification prompt from template
-  const systemPrompt = await eta.renderAsync("classification-prompt", {
+  const systemPrompt = await renderTemplate(shakaHome, "classification-prompt", {
     capabilities: capabilities.map((c) => ({
       key: c.key,
       description: c.description,
@@ -291,11 +291,12 @@ async function classifyPrompt(prompt: string): Promise<Classification> {
 
 /** Record whether the reminder came from the model, so a broken backend stays visible. */
 async function recordClassification(
+  shakaHome: string,
   classification: Classification,
   origin: PromptOrigin,
 ): Promise<void> {
   try {
-    await appendMemoryEvent(join(SHAKA_HOME, "memory"), {
+    await appendMemoryEvent(join(shakaHome, "memory"), {
       v: 1,
       at: new Date().toISOString(),
       operation: "classify",
@@ -311,9 +312,13 @@ async function recordClassification(
 /**
  * Build reminder from template
  */
-async function buildReminder(result: ClassificationResult, assistantName: string): Promise<string> {
-  const capabilities = await discoverCapabilities();
-  const thinkingTools = await discoverThinkingTools();
+async function buildReminder(
+  shakaHome: string,
+  result: ClassificationResult,
+  assistantName: string,
+): Promise<string> {
+  const capabilities = await discoverCapabilities(shakaHome);
+  const thinkingTools = await discoverThinkingTools(shakaHome);
 
   // Map capability keys to full capability info
   const selectedCaps = result.capabilities
@@ -337,7 +342,7 @@ async function buildReminder(result: ClassificationResult, assistantName: string
   const templateName = `reminder-${result.depth.toLowerCase()}`;
 
   try {
-    return (await eta.renderAsync(templateName, data)) || "";
+    return (await renderTemplate(shakaHome, templateName, data)) || "";
   } catch {
     // Fallback if template fails
     return `<system-reminder>
@@ -351,6 +356,7 @@ async function main(): Promise<void> {
   // Skip for subagents
   if (isSubagent()) return;
 
+  const shakaHome = resolveShakaHome();
   const input = await readStdin();
   if (!input) return;
 
@@ -362,9 +368,9 @@ async function main(): Promise<void> {
     if (!prompt) return;
     origin = promptOrigin(data);
 
-    const assistantName = await getAssistantName(SHAKA_HOME);
-    classification = await classifyPrompt(prompt);
-    console.log(await buildReminder(classification.result, assistantName));
+    const assistantName = await getAssistantName(shakaHome);
+    classification = await classifyPrompt(shakaHome, prompt);
+    console.log(await buildReminder(shakaHome, classification.result, assistantName));
   } catch {
     // On any error, output FULL as safe default
     classification = FALLBACK_CLASSIFICATION;
@@ -373,7 +379,7 @@ ALGORITHM REQUIRED — DEPTH: FULL
 Nothing escapes the Algorithm. Your response MUST use the 7-phase format.
 </system-reminder>`);
   }
-  await recordClassification(classification, origin);
+  await recordClassification(shakaHome, classification, origin);
 }
 
 /** The session a prompt came from, as the hook input reports it. */
@@ -390,6 +396,9 @@ function promptOrigin(data: { session_id?: unknown; cwd?: unknown }): PromptOrig
 }
 
 if (import.meta.main) {
-  await main();
+  await main().catch((err) => {
+    console.error(`❌ Error: ${err.message}`);
+    process.exit(1);
+  });
   process.exit(0);
 }

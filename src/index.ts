@@ -232,6 +232,7 @@ import { createSkillCommand } from "./commands/skill";
 import { createToolCommand } from "./commands/tool";
 import { createUninstallCommand } from "./commands/uninstall";
 import { createUpdateCommand } from "./commands/update";
+import { ShakaHomeError } from "./domain/config";
 import { getCurrentVersion } from "./domain/version";
 import { registerDefaultProviders } from "./services/skill-source";
 
@@ -259,5 +260,11 @@ if (import.meta.main) {
   program.addCommand(createScanCommand());
   program.addCommand(createSkillCommand());
 
-  await program.parseAsync(process.argv);
+  try {
+    await program.parseAsync(process.argv);
+  } catch (error) {
+    if (!(error instanceof ShakaHomeError)) throw error;
+    console.error(`✗ ${error.message}`);
+    process.exit(1);
+  }
 }
