@@ -6,6 +6,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-18
+
+To update from any version between 0.12 and 0.18, first run `git checkout HEAD bun.lock` at the root of your Shaka clone, then `shaka update`. Installing those versions changed `bun.lock`, and until you discard that change the update stops with `Fast-forward to tag failed` and changes nothing. Do not commit the file, which would block every later update. Installing 0.18.1 leaves it unchanged, so updates from 0.18.1 on do not need this step. From 0.17 or earlier, also follow the 0.18.0 upgrade steps below: opencode 2 first, and `shaka reload` after the update.
+
 ### Fixed
 
 - `shaka init` and `shaka reload` remove the skill links they made for skills that are gone. The links to the skills renamed in 0.11 (`BeCreative`, `RedTeam` and four others) stayed in `~/.claude/skills`, `~/.config/opencode/skills` and `~/.agents/skills`, pointing nowhere. Pi already removed its own.
@@ -602,7 +606,8 @@ Initial release. Core infrastructure for a provider-agnostic AI assistant framew
 - **E2E tests** — Docker-based end-to-end tests for both providers
 - **Unit tests** — 200+ tests covering core logic
 
-[Unreleased]: https://github.com/jgmontoya/shaka/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/jgmontoya/shaka/compare/v0.18.1...HEAD
+[0.18.1]: https://github.com/jgmontoya/shaka/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/jgmontoya/shaka/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/jgmontoya/shaka/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/jgmontoya/shaka/compare/v0.15.0...v0.16.0
