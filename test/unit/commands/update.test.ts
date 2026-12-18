@@ -127,7 +127,7 @@ describe("buildUpdatePlan", () => {
 
     expect(plan).toContain("v0.12.0 → v0.13.0");
     expect(plan).toContain("git merge --ff-only v0.13.0");
-    expect(plan).toContain("bun install");
+    expect(plan).toContain("bun install --frozen-lockfile");
     expect(plan).toContain("shaka init --defaults --claude --codex --pi");
   });
 

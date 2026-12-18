@@ -5,7 +5,8 @@
  * Checks latest tag BEFORE changing any files. Warns on major version bumps.
  *
  * Flow: git fetch --tags → find latest vX.Y.Z tag → compare → confirm if major
- *       → git merge --ff-only <tag> → bun install → shaka init in a new process
+ *       → git merge --ff-only <tag> → bun install --frozen-lockfile
+ *       → shaka init in a new process
  */
 
 import { join } from "node:path";
@@ -27,6 +28,9 @@ import {
 import { resolveFromModule } from "../platform/paths";
 import { getEnabledProviderNames } from "../providers/registry";
 import { printOpencodeSummarizationHint } from "./hints";
+
+/** A plain install can rewrite bun.lock, and git then refuses to fast-forward the next update. */
+const INSTALL = ["install", "--frozen-lockfile"];
 
 export interface UpdateInfo {
   localVersion: string;
@@ -70,6 +74,21 @@ async function checkForUpdate(repoRoot: string): Promise<UpdateInfo> {
     latestVersion,
     isMajor: isMajorUpgrade(localVersion, latestVersion),
   };
+}
+
+/**
+ * Stop unless this Bun can run `tag`. The release's own package.json says which Bun it needs,
+ * and it is read before the merge: an install that fails after it leaves the new files without
+ * their packages.
+ */
+async function requireBun(repoRoot: string, tag: string): Promise<void> {
+  const manifest = await run(["git", "show", `${tag}:package.json`], repoRoot);
+  const range = manifest.ok ? JSON.parse(manifest.stdout).engines?.bun : undefined;
+  if (!range || Bun.semver.satisfies(Bun.version, range)) return;
+
+  console.error(`ERROR: ${tag} needs Bun ${range}, and this is ${Bun.version}. Nothing changed.`);
+  console.error("       Upgrade Bun, then run `shaka update` again.");
+  process.exit(1);
 }
 
 async function confirm(message: string): Promise<boolean> {
@@ -123,7 +142,7 @@ export function buildUpdatePlan(info: UpdateInfo, config: ShakaConfig | null): s
   if (info.isMajor) {
     lines.push("Major version upgrade — a real run asks for confirmation (skip with --force).");
   }
-  lines.push("", `  1. git merge --ff-only ${info.latestTag}`, "  2. bun install");
+  lines.push("", `  1. git merge --ff-only ${info.latestTag}`, `  2. bun ${INSTALL.join(" ")}`);
 
   const args = buildReinitArgs(config);
   if (args) {
@@ -166,7 +185,7 @@ async function checkoutAndInit(repoRoot: string, tag: string, shakaHome: string)
   }
 
   console.log("Installing dependencies...");
-  const installResult = await run(["bun", "install"], repoRoot);
+  const installResult = await run([process.execPath, ...INSTALL], repoRoot);
   if (!installResult.ok) {
     console.error("ERROR: bun install failed.");
     return false;
@@ -216,6 +235,8 @@ export function createUpdateCommand(): Command {
         console.log(`Already up to date (v${info.localVersion}).`);
         return;
       }
+
+      await requireBun(repoRoot, info.latestTag);
 
       if (options.dryRun) {
         console.log(buildUpdatePlan(info, await loadConfig(shakaHome)));
