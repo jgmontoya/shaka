@@ -86,6 +86,11 @@ function update(...args: string[]) {
   return makeRunShaka(home, join(clone, "src", "index.ts"))(["update", ...args]);
 }
 
+async function expectReleaseSetUp(): Promise<void> {
+  const args = await Bun.file(join(home, "init.json")).json();
+  expect(args).toEqual(["init", "--defaults", "--claude"]);
+}
+
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), "shaka-update-cli-"));
   clone = join(root, "installed");
@@ -133,11 +138,7 @@ describe("shaka update", () => {
     expect(result.status).toBe(0);
     expect(git("describe", "--tags")).toBe(`v${RELEASE}`);
     expect(git("status", "--porcelain")).toBe("");
-    expect(await Bun.file(join(home, "init.json")).json()).toEqual([
-      "init",
-      "--defaults",
-      "--claude",
-    ]);
+    await expectReleaseSetUp();
   });
 
   test("refuses a release that needs a newer Bun before it changes anything", async () => {
@@ -152,5 +153,63 @@ describe("shaka update", () => {
       expect(result.stderr).toContain(`v${RELEASE} needs Bun >=99.0.0, and this is ${Bun.version}`);
       expect(git("describe", "--tags")).toBe(`v${INSTALLED}`);
     }
+  });
+
+  test("names the changed file in its way, and discarding it lets the update through", async () => {
+    await release();
+    await write({ "bun.lock": `${lockfile("1.0.0")}\n` });
+
+    const blocked = update();
+
+    expect(blocked.status).toBe(1);
+    expect(blocked.stderr).toContain("bun.lock");
+    expect(blocked.stderr).not.toContain("commit your changes");
+    expect(blocked.stderr).toContain("git checkout HEAD <file>");
+    expect(git("describe", "--tags")).toBe(`v${INSTALLED}`);
+
+    git("checkout", "HEAD", "bun.lock");
+    expect(update().status).toBe(0);
+    await expectReleaseSetUp();
+  });
+
+  test("says how to move a local commit out of its way without losing it", async () => {
+    await release();
+    await write({ "bun.lock": `${lockfile("1.0.0")}\n` });
+    commit("mine");
+    const mine = git("rev-parse", "HEAD");
+
+    const blocked = update();
+
+    expect(blocked.status).toBe(1);
+    expect(blocked.stderr).not.toContain("git merge --no-ff");
+    expect(git("rev-parse", "HEAD")).toBe(mine);
+    const steps = [...blocked.stderr.matchAll(/`git ((?:branch|reset) [^`]+)`/g)];
+    expect(steps).toHaveLength(2);
+
+    for (const [, step] of steps) git(...(step as string).split(" "));
+    expect(update().status).toBe(0);
+    await expectReleaseSetUp();
+    expect(git("rev-parse", "my-changes")).toBe(mine);
+  });
+
+  test("shows why git could not fetch the releases", async () => {
+    git("remote", "set-url", "origin", join(root, "gone"));
+
+    const result = update();
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("gone");
+    expect(result.stderr).not.toContain("No release tags found");
+  });
+
+  test("shows why the install failed, and how to finish the update", async () => {
+    await release({ "bun.lock": "not a lockfile" });
+
+    const result = update();
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("error:");
+    expect(result.stderr).toContain("`bun install --frozen-lockfile`, then `shaka reload`");
+    expect(git("describe", "--tags")).toBe(`v${RELEASE}`);
   });
 });

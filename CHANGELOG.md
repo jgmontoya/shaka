@@ -13,6 +13,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 ### Fixed
 
 - `shaka update` leaves `bun.lock` as released. It ran a plain `bun install`, which can rewrite the file, and the next update then stops at the change. It now passes `--frozen-lockfile`, as the install steps do.
+- When `shaka update` cannot go on, it shows what git or Bun printed and says what to do next. It told you to stash or commit your changes, and a commit of your own blocks every later update. It now names the file in its way and gives the commands that discard it, set it aside, or move a commit to another branch. A failed fetch no longer reads as `No release tags found`, and a failed install says how to finish the update.
 
 ## [0.18.1] - 2026-12-18
 
