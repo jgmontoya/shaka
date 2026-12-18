@@ -11,23 +11,23 @@ import { chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { Command } from "commander";
 import {
-  type ExperimentWorktree,
-  type LoopState,
-  RUNNER_STATE_EXCLUDES,
-  SETUP_ARTIFACTS,
-  type WizardAnswers,
   assertOnlySetupDirty,
+  type ExperimentWorktree,
   findExperimentWorktree,
   forceStageSetupArtifacts,
+  type LoopState,
   parseAutoresearchSpec,
+  RUNNER_STATE_EXCLUDES,
   resolveExperimentWorktree,
   resolveResumeTarget,
   runLoop,
   runResume,
+  SETUP_ARTIFACTS,
   setupArtifactsDirty,
   setupWorkspace,
   summarizeHypothesis,
   validateSetup,
+  type WizardAnswers,
   writeBaselineMetaFromMeasurement,
 } from "../services/autoresearch";
 import {
@@ -44,8 +44,8 @@ import {
 } from "../services/git";
 import {
   type DetectedProviders,
-  type ProviderName,
   detectInstalledProviders,
+  type ProviderName,
 } from "../services/provider-detection";
 import { runSetupInteractive, runSetupOneshot } from "../services/setup-session";
 import { loadSkill } from "../services/skills";

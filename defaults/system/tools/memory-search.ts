@@ -6,7 +6,7 @@
  */
 
 import { join } from "node:path";
-import { type SearchFilter, loadConfig, resolveShakaHome, searchMemory } from "shaka";
+import { loadConfig, resolveShakaHome, type SearchFilter, searchMemory } from "shaka";
 
 export default {
   name: "memory-search",

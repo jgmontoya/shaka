@@ -10,9 +10,9 @@ import { Command } from "commander";
 import { resolveShakaHome } from "../domain/config";
 import {
   type DiscoveredHook,
+  discoverAllHooks,
   HOOK_EVENTS,
   type HookEvent,
-  discoverAllHooks,
 } from "../providers/hook-discovery";
 
 const COMMAND_TIMEOUT_MS = 25_000;

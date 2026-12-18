@@ -9,18 +9,18 @@
 
 import { join } from "node:path";
 import {
-  type ShakaConfig,
   getAssistantName,
   getPrincipalName,
   isUnmodifiedTemplate,
   loadConfig,
   loadShakaFileWithSource,
   resolveDefaultsUserDir,
+  type ShakaConfig,
 } from "../domain/config";
 import {
+  loadStandingInstructions,
   STANDING_ORDERS_FILE,
   type StandingInstruction,
-  loadStandingInstructions,
 } from "../domain/instructions";
 import { describeStaleSetup, findStaleSetup } from "../domain/setup-version";
 import { listKnowledgeTopics } from "./knowledge";

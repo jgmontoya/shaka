@@ -8,7 +8,7 @@
 
 import { lstat, mkdir, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { STANDING_ORDERS_FILE, loadStandingInstructions } from "../../domain/instructions";
+import { loadStandingInstructions, STANDING_ORDERS_FILE } from "../../domain/instructions";
 import { replaceFileAtomically } from "../../memory/learning-file";
 import { readSymlinkTarget } from "../../platform/paths";
 import { installAssetSymlink, uninstallAssetSymlink } from "../asset-installer";

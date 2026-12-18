@@ -3,7 +3,6 @@ import { mkdir, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  type ShakaConfig,
   ensureConfigComplete,
   getAssistantName,
   getPrincipalName,
@@ -13,6 +12,7 @@ import {
   loadConfig,
   loadShakaFile,
   resolveShakaHome,
+  type ShakaConfig,
   validateConfig,
 } from "../../../src/domain/config";
 

@@ -235,8 +235,8 @@ async function verifyPerSkillSymlinks(
 
 export {
   installAssetSymlink,
-  uninstallAssetSymlink,
   installPerSkillSymlinks,
+  uninstallAssetSymlink,
   uninstallPerSkillSymlinks,
   verifyPerSkillSymlinks,
 };

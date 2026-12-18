@@ -9,192 +9,192 @@ import { Command } from "commander";
 // Re-export shared functionality for use by defaults/ templates
 
 export {
-  detectInstalledProviders,
-  isProviderInstalled,
-  clearDetectionCache,
-  type DetectedProviders,
-  type ProviderName,
-} from "./services/provider-detection";
+  type AgentExecutionOptions,
+  type AgentExecutionResult,
+  runAgentStep,
+} from "./domain/agent-execution";
 export {
-  type ShakaConfig,
   type EnvVars,
-  validateConfig,
-  resolveShakaHome,
-  loadConfig,
-  loadShakaFile,
-  isSubagent,
   getAssistantName,
   getPrincipalName,
   getSummarizationModel,
-  resolveDefaultsUserDir,
+  isSubagent,
   isUnmodifiedTemplate,
+  loadConfig,
+  loadShakaFile,
+  resolveDefaultsUserDir,
+  resolveShakaHome,
+  type ShakaConfig,
+  validateConfig,
 } from "./domain/config";
+export { expandTilde, normalizeCwd } from "./domain/paths";
 export {
-  type Result,
-  type Ok,
   type Err,
-  ok,
   err,
-  isOk,
+  flatMap,
   isErr,
+  isOk,
+  map,
+  type Ok,
+  ok,
+  type Result,
   unwrap,
   unwrapOr,
-  map,
-  flatMap,
 } from "./domain/result";
-export { type HookEvent, HOOK_EVENTS, discoverAllHooks } from "./providers/hook-discovery";
-export { loadsStandingInstructions } from "./providers/instruction-channel";
 export {
-  type NormalizedMessage,
-  type SessionTranscript,
-  parseClaudeCodeTranscript,
-  parseCodexTranscript,
-  parseOpencodeTranscript,
-  parsePiTranscript,
-  readCodexTranscript,
-  transcriptSkipReason,
-  type TranscriptExcerpt,
-  excerptTranscript,
-} from "./memory/transcript";
+  compareSemver,
+  findLatestTag,
+  findNewerLocalTag,
+  type GitRef,
+  getCurrentVersion,
+  getGitRef,
+  isMajorUpgrade,
+  parseSemver,
+  type SemVer,
+} from "./domain/version";
+export type {
+  CommandStep,
+  GroupStep,
+  PromptStep,
+  RunMetadata,
+  RunStep,
+  StepResult,
+  Workflow,
+  WorkflowStep,
+} from "./domain/workflow";
 export {
+  hasInferenceProvider,
+  type InferenceOptions,
+  type InferenceResult,
+  inference,
+} from "./inference";
+export { dispatchCodexMarker } from "./memory/codex-capture";
+export {
+  appendMemoryEvent,
   type CaptureOrigin,
   type CaptureRecord,
   type CaptureResult,
   type CaptureSkipReason,
   type DownstreamStage,
   type MemoryEvent,
-  appendMemoryEvent,
   recordCapture,
 } from "./memory/events";
-export { type SessionEndInput, launchSessionEndWorker } from "./memory/session-end-launch";
-export { dispatchCodexMarker } from "./memory/codex-capture";
 export {
-  type SessionMetadata,
-  type SessionSummary,
-  type KnowledgeFragment,
-  buildSummarizationPrompt,
-  parseGeneratedLearnings,
-  parseGeneratedSummary,
-  parseSummaryOutput,
-  unwrapFencedOutput,
-  parseExtractedKnowledge,
-} from "./memory/summarize";
-export {
-  type ContextSection,
-  type SectionReport,
-  type SessionContext,
-  type SessionContextRequest,
-  SESSION_CONTEXT_BUDGET_BYTES,
-  assembleSessionContext,
-} from "./memory/session-context";
-export {
-  readExistingTopicTitles,
-  resolveKnowledgeProjectDir,
-  compileKnowledge,
-  bootstrapKnowledge,
-  type CompilationResult,
-  type KnowledgeManifest,
   type BootstrapOptions,
   type BootstrapResult,
+  bootstrapKnowledge,
+  type CompilationResult,
+  compileKnowledge,
+  type KnowledgeManifest,
+  readExistingTopicTitles,
+  resolveKnowledgeProjectDir,
 } from "./memory/knowledge";
 export {
-  type SummaryIndex,
-  writeSummary,
-  listSummaries,
-  loadSummary,
-} from "./memory/storage";
-export { type SearchFilter, type SearchResult, searchMemory } from "./memory/search";
+  appendToArchive,
+  type LearningRemovalResult,
+  type LearningUpdateResult,
+  mutateLearnings,
+  prepareLearningStoreForMutation,
+  removeLearningIfUnchanged,
+  replaceLearningsIfUnchanged,
+  updateLearningIfUnchanged,
+  writeLearnings,
+} from "./memory/learning-store";
 export {
-  type Rollup,
-  type RollupPeriod,
-  projectSlug,
-  projectDir,
-  needsRollover,
-  parseRollupFile,
-  serializeRollup,
-  buildDailyUpdatePrompt,
-  buildFoldPrompt,
-  gatherTodaySessions,
-  updateRollups,
-  todayDateString,
-  isoWeekString,
-  currentIsoWeek,
-  currentMonth,
-} from "./memory/rollups";
-export {
-  type LearningEntry,
-  type LearningCategory,
-  type ExtractedLearningsResult,
-  type Exposure,
-  type SessionLearningDraft,
   ARCHIVE_FILE,
+  buildExtractionPromptSection,
+  type Exposure,
+  type ExtractedLearningsResult,
+  hashSessionId,
+  type LearningCategory,
+  type LearningEntry,
+  loadLearnings,
+  parseExtractedLearnings,
   parseLearnings,
   renderEntry,
   renderEntryForContext,
   renderLearnings,
-  loadLearnings,
-  withLearningsLock,
+  type SessionLearningDraft,
   scoreEntry,
-  buildExtractionPromptSection,
-  parseExtractedLearnings,
-  hashSessionId,
+  withLearningsLock,
 } from "./memory/learnings";
-export {
-  type LearningRemovalResult,
-  type LearningUpdateResult,
-  prepareLearningStoreForMutation,
-  writeLearnings,
-  mutateLearnings,
-  updateLearningIfUnchanged,
-  removeLearningIfUnchanged,
-  replaceLearningsIfUnchanged,
-  appendToArchive,
-} from "./memory/learning-store";
-export {
-  type SessionRewriteContext,
-  type SessionRewriteCounts,
-  type SessionRewriteResult,
-  rewriteSessionLearnings,
-  validateSessionRewriteInput,
-} from "./memory/session-rewrite";
-export {
-  type InferenceOptions,
-  type InferenceResult,
-  inference,
-  hasInferenceProvider,
-} from "./inference";
 export {
   type MaintenanceResult,
   runMaintenance,
 } from "./memory/maintenance";
 export {
-  type SemVer,
-  type GitRef,
-  parseSemver,
-  compareSemver,
-  isMajorUpgrade,
-  getCurrentVersion,
-  getGitRef,
-  findLatestTag,
-  findNewerLocalTag,
-} from "./domain/version";
-export { expandTilde, normalizeCwd } from "./domain/paths";
-export type {
-  Workflow,
-  WorkflowStep,
-  CommandStep,
-  PromptStep,
-  RunStep,
-  GroupStep,
-  StepResult,
-  RunMetadata,
-} from "./domain/workflow";
+  buildDailyUpdatePrompt,
+  buildFoldPrompt,
+  currentIsoWeek,
+  currentMonth,
+  gatherTodaySessions,
+  isoWeekString,
+  needsRollover,
+  parseRollupFile,
+  projectDir,
+  projectSlug,
+  type Rollup,
+  type RollupPeriod,
+  serializeRollup,
+  todayDateString,
+  updateRollups,
+} from "./memory/rollups";
+export { type SearchFilter, type SearchResult, searchMemory } from "./memory/search";
+export {
+  assembleSessionContext,
+  type ContextSection,
+  SESSION_CONTEXT_BUDGET_BYTES,
+  type SectionReport,
+  type SessionContext,
+  type SessionContextRequest,
+} from "./memory/session-context";
+export { launchSessionEndWorker, type SessionEndInput } from "./memory/session-end-launch";
+export {
+  rewriteSessionLearnings,
+  type SessionRewriteContext,
+  type SessionRewriteCounts,
+  type SessionRewriteResult,
+  validateSessionRewriteInput,
+} from "./memory/session-rewrite";
+export {
+  listSummaries,
+  loadSummary,
+  type SummaryIndex,
+  writeSummary,
+} from "./memory/storage";
+export {
+  buildSummarizationPrompt,
+  type KnowledgeFragment,
+  parseExtractedKnowledge,
+  parseGeneratedLearnings,
+  parseGeneratedSummary,
+  parseSummaryOutput,
+  type SessionMetadata,
+  type SessionSummary,
+  unwrapFencedOutput,
+} from "./memory/summarize";
+export {
+  excerptTranscript,
+  type NormalizedMessage,
+  parseClaudeCodeTranscript,
+  parseCodexTranscript,
+  parseOpencodeTranscript,
+  parsePiTranscript,
+  readCodexTranscript,
+  type SessionTranscript,
+  type TranscriptExcerpt,
+  transcriptSkipReason,
+} from "./memory/transcript";
+export { discoverAllHooks, HOOK_EVENTS, type HookEvent } from "./providers/hook-discovery";
+export { loadsStandingInstructions } from "./providers/instruction-channel";
 export { discoverWorkflows } from "./providers/workflow-discovery";
 export {
-  type AgentExecutionOptions,
-  type AgentExecutionResult,
-  runAgentStep,
-} from "./domain/agent-execution";
+  clearDetectionCache,
+  type DetectedProviders,
+  detectInstalledProviders,
+  isProviderInstalled,
+  type ProviderName,
+} from "./services/provider-detection";
 
 // Import commands and version
 import { createAutoresearchCommand, createOptimizeCommand } from "./commands/autoresearch";

@@ -7,19 +7,16 @@ import type {
   AgentExecutionResult,
 } from "../../../src/domain/agent-execution";
 import {
-  type BenchResult,
-  type Direction,
-  type LogEntry,
-  type VerdictInput,
-  type WidgetState,
-  type WizardAnswers,
   assertOnlySetupDirty,
+  type BenchResult,
   buildPrompt,
   classifyVerdict,
+  type Direction,
   extractAsi,
   extractHypothesis,
   findExperimentWorktree,
   improvesBest,
+  type LogEntry,
   parseMetricLine,
   parseSpec,
   readAutoresearchMeta,
@@ -32,7 +29,10 @@ import {
   setupWorkspace,
   slugify,
   summarizeHypothesis,
+  type VerdictInput,
   validateSetup,
+  type WidgetState,
+  type WizardAnswers,
 } from "../../../src/services/autoresearch";
 import { isCleanExcept } from "../../../src/services/git";
 import type { DetectedProviders } from "../../../src/services/provider-detection";

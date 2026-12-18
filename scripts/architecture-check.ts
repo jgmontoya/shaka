@@ -4,8 +4,8 @@ import * as ts from "typescript/ast";
 import {
   API,
   type Diagnostic,
-  type ModuleResolver,
   flattenDiagnosticMessage,
+  type ModuleResolver,
 } from "typescript/async";
 
 interface Finding {

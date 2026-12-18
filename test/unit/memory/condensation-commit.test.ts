@@ -4,14 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CONDENSATION_COMMIT_FILE } from "../../../src/memory/condensation-commit";
 import {
-  type CandidateWithClusters,
   applyCondensation,
   applyDuplicateMerges,
+  type CandidateWithClusters,
   parseCondensationOutput,
 } from "../../../src/memory/consolidation";
 import {
-  type ConsolidationCommitRequest,
   appendToArchive,
+  type ConsolidationCommitRequest,
   commitConsolidationIfUnchanged,
   commitConsolidationIfUnchangedUnderLock,
   mutateLearnings,

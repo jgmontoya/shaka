@@ -18,10 +18,10 @@ import { runFullConsolidation } from "./consolidation";
 import { normalizeCwdPath } from "./learning-scope";
 import { commitConsolidationIfUnchanged, prepareLearningStoreForMutation } from "./learning-store";
 import {
-  type LearningEntry,
   assertLearningsRepresentable,
   buildRankingPrompt,
   generalizeLearningScopes,
+  type LearningEntry,
   matchesCwd,
   parseRankingOutput,
   renderEntryForContext,

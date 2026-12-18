@@ -12,10 +12,10 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { Command } from "commander";
 import {
-  type ShakaConfig,
   ensureConfigComplete,
   loadConfig,
   resolveShakaHome,
+  type ShakaConfig,
 } from "../domain/config";
 import {
   compareSemver,

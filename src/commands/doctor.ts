@@ -7,10 +7,10 @@ import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { Command } from "commander";
 import {
-  type ShakaConfig,
   ensureConfigComplete,
   loadConfig,
   resolveShakaHome,
+  type ShakaConfig,
 } from "../domain/config";
 import { describeStaleSetup, findStaleSetup } from "../domain/setup-version";
 import { loadManifest } from "../domain/skills-manifest";
@@ -18,8 +18,8 @@ import { getCurrentVersion } from "../domain/version";
 import { checkProviderHealth } from "../providers/health";
 import { getAllProviders } from "../providers/registry";
 import type {
-  InstallConfig,
   InstallationStatus,
+  InstallConfig,
   ProviderConfigurer,
   ProviderName,
 } from "../providers/types";

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type MemoryEvent, appendMemoryEvent, pruneMemoryEvents } from "../../../src/memory/events";
+import { appendMemoryEvent, type MemoryEvent, pruneMemoryEvents } from "../../../src/memory/events";
 
 function captureEvent(at: string, sessionId: string): MemoryEvent {
   return {

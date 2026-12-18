@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import {
-  type SessionMetadata,
   buildSummarizationPrompt,
   parseExtractedKnowledge,
   parseGeneratedLearnings,
   parseGeneratedSummary,
   parseSummaryOutput,
+  type SessionMetadata,
 } from "../../../src/memory/summarize";
 import type { NormalizedMessage } from "../../../src/memory/transcript";
 

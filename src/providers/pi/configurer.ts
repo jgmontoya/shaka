@@ -32,20 +32,20 @@ import {
 } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Result, err, ok } from "../../domain/result";
+import { err, ok, type Result } from "../../domain/result";
 import { resolveFromModule } from "../../platform/paths";
 import { installAssetSymlink, verifyAssetSymlink } from "../asset-installer";
 import { replaceExactlyOnce } from "../template-placeholders";
-import { type ToolManifest, buildToolManifests } from "../tool-manifest";
+import { buildToolManifests, type ToolManifest } from "../tool-manifest";
 import type {
   CommandInstallConfig,
-  InstallConfig,
   InstallationStatus,
+  InstallConfig,
   ProviderConfigurer,
 } from "../types";
 import { checkPiCommands, installPiCommands, uninstallPiCommands } from "./commands";
 import { checkPiHealth } from "./health";
-import { type SmokeLoadRunner, defaultSmokeLoadRunner } from "./smoke-load";
+import { defaultSmokeLoadRunner, type SmokeLoadRunner } from "./smoke-load";
 
 /** Source of truth for the generated Pi extension template. */
 const EXTENSION_TEMPLATE_PATH = resolveFromModule(

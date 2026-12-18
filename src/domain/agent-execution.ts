@@ -14,8 +14,8 @@ import { runProcess } from "../platform/process-runner";
 import { getInstalledProviderModules, getProviderNames } from "../providers/registry";
 import {
   type DetectedProviders,
-  type ProviderName,
   detectInstalledProviders,
+  type ProviderName,
 } from "../services/provider-detection";
 
 export interface AgentExecutionOptions {

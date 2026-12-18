@@ -15,9 +15,9 @@
 import { join } from "node:path";
 import { Eta } from "eta";
 import {
-  type InferenceResult,
   appendMemoryEvent,
   getAssistantName,
+  type InferenceResult,
   inference,
   isSubagent,
   resolveShakaHome,

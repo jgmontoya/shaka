@@ -179,8 +179,7 @@ export function findCommonAncestorCandidate(
 }
 
 type ScopeValidationResult =
-  | { readonly ok: true }
-  | { readonly ok: false; readonly issue: ScopeValidationIssue };
+  { readonly ok: true } | { readonly ok: false; readonly issue: ScopeValidationIssue };
 
 function invalidScope(code: ScopeValidationIssueCode, message: string): ScopeValidationResult {
   return { ok: false, issue: { code, message } };

@@ -15,7 +15,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isPermissionsManaged, loadConfig } from "../../domain/config";
-import { type Result, err, ok } from "../../domain/result";
+import { err, ok, type Result } from "../../domain/result";
 import { replaceFileAtomically } from "../../platform/atomic-file";
 import {
   installAssetSymlink,
@@ -27,8 +27,8 @@ import {
 import { discoverAllHooks } from "../hook-discovery";
 import type {
   CommandInstallConfig,
-  InstallConfig,
   InstallationStatus,
+  InstallConfig,
   ProviderConfigurer,
   ProviderHealthItem,
 } from "../types";

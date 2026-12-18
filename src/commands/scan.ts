@@ -4,7 +4,7 @@
  */
 
 import { Command } from "commander";
-import { PASS_THRESHOLD, type ScanResult, formatResult, scanContent } from "../domain/slop-scanner";
+import { formatResult, PASS_THRESHOLD, type ScanResult, scanContent } from "../domain/slop-scanner";
 
 async function scanFile(filepath: string, paragraphMode: boolean): Promise<ScanResult> {
   const file = Bun.file(filepath);

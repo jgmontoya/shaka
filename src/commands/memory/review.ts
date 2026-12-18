@@ -11,15 +11,15 @@
 import { join } from "node:path";
 import { inference } from "../../inference";
 import {
-  type LearningScopeState,
-  type ScopeChoice,
-  type ScopeTransitionResult,
   allowScopeWidening,
   effectiveSourceCwds,
   findCommonAncestorCandidate,
   includeCwdInScope,
+  type LearningScopeState,
   narrowScopeForExclusion,
   normalizeCwdPath,
+  type ScopeChoice,
+  type ScopeTransitionResult,
 } from "../../memory/learning-scope";
 import {
   prepareLearningStoreForMutation,
@@ -27,11 +27,11 @@ import {
   updateLearningIfUnchanged,
 } from "../../memory/learning-store";
 import {
-  type LearningEntry,
-  type QualityVerdict,
   buildQualityAssessmentPrompt,
   filterLearnings,
+  type LearningEntry,
   parseQualityAssessmentOutput,
+  type QualityVerdict,
   sortByExposures,
 } from "../../memory/learnings";
 import { arePathsRelated } from "../../memory/utils";

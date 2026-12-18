@@ -1,4 +1,4 @@
-import { type Result, err, ok } from "../../domain/result";
+import { err, ok, type Result } from "../../domain/result";
 
 export type CodexCommandRunner = (args: string[]) => Promise<{ exitCode: number; stderr: string }>;
 

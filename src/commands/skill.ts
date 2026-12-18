@@ -11,8 +11,8 @@ import { resolveShakaHome } from "../domain/config";
 import { loadManifest } from "../domain/skills-manifest";
 import {
   InstallCancelledError,
-  type SecurityReport,
   installSkill,
+  type SecurityReport,
 } from "../services/skill-install-service";
 import { removeSkill } from "../services/skill-remove-service";
 import { getProviderByName } from "../services/skill-source";

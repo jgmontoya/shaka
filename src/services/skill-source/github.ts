@@ -13,7 +13,7 @@ import { mkdir, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { parseGitHubUrl } from "../../domain/github-url";
-import { type Result, err, ok } from "../../domain/result";
+import { err, ok, type Result } from "../../domain/result";
 import { cleanupTempDir } from "../skill-pipeline";
 import type { FetchOptions, FetchResult, SkillSourceProvider } from "./types";
 

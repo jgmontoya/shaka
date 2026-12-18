@@ -11,8 +11,8 @@
 
 import { parse as parseYaml } from "yaml";
 import {
-  type ExtractedLearningsResult,
   buildExtractionPromptSection,
+  type ExtractedLearningsResult,
   parseExtractedLearnings,
 } from "./learnings";
 import {

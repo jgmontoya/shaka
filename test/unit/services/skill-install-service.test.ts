@@ -5,9 +5,9 @@ import { dirname, join } from "node:path";
 import { ok } from "../../../src/domain/result";
 import { loadManifest } from "../../../src/domain/skills-manifest";
 import {
-  type SecurityReport,
   installSkill,
   runSecurityChecks,
+  type SecurityReport,
   scanForExecutableContent,
 } from "../../../src/services/skill-install-service";
 import { validateSkillStructure } from "../../../src/services/skill-pipeline";

@@ -31,19 +31,19 @@ export function registerDefaultProviders(): void {
   defaultsRegistered = true;
 }
 
-export {
-  detectProvider,
-  getProviderByName,
-  getAllSourceProviders,
-  clearProviders,
-} from "./registry";
-export type { SkillSourceProvider, FetchResult, FetchOptions } from "./types";
-export { createGitHubProvider } from "./github";
-export type { GitHubProviderOptions, GitCloneFn, GitRevParseFn } from "./github";
-export { createClawhubProvider, createClawdhubProvider } from "./clawhub";
 export type {
-  ClawhubProviderOptions,
-  ClawhubFetchFn,
-  ClawdhubProviderOptions,
   ClawdhubFetchFn,
+  ClawdhubProviderOptions,
+  ClawhubFetchFn,
+  ClawhubProviderOptions,
 } from "./clawhub";
+export { createClawdhubProvider, createClawhubProvider } from "./clawhub";
+export type { GitCloneFn, GitHubProviderOptions, GitRevParseFn } from "./github";
+export { createGitHubProvider } from "./github";
+export {
+  clearProviders,
+  detectProvider,
+  getAllSourceProviders,
+  getProviderByName,
+} from "./registry";
+export type { FetchOptions, FetchResult, SkillSourceProvider } from "./types";

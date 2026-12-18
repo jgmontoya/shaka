@@ -14,7 +14,7 @@ import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { isPermissionsManaged, loadConfig } from "../../domain/config";
-import { type Result, err, ok } from "../../domain/result";
+import { err, ok, type Result } from "../../domain/result";
 import { replaceFileAtomically } from "../../platform/atomic-file";
 import { shellQuotePosix } from "../../platform/paths";
 import {
@@ -27,23 +27,23 @@ import {
 } from "../asset-installer";
 import {
   type DiscoveredHook,
+  discoverAllHooks,
   type HookEvent,
   SHAKA_TO_CLAUDE_EVENT,
-  discoverAllHooks,
 } from "../hook-discovery";
 import type {
   CommandInstallConfig,
   ComponentStatus,
-  InstallConfig,
   InstallationStatus,
+  InstallConfig,
   InstructionChannelStatus,
   ProviderConfigurer,
 } from "../types";
 import { checkClaudeCommands, installClaudeCommands, uninstallClaudeCommands } from "./commands";
 import { checkClaudeRules, installClaudeRules, uninstallClaudeRules } from "./instructions";
 import {
-  type RuleRevision,
   parseClaudePermissions,
+  type RuleRevision,
   readRuleLedger,
   removeRuleLedger,
   reviseRules,

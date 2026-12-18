@@ -9,13 +9,13 @@ import { Command, Option } from "commander";
 import { loadConfig, resolveShakaHome } from "../../domain/config";
 import { CondensationCommitError } from "../../memory/condensation-commit";
 import {
-  type KnowledgeInspection,
   findKnowledgeSourceImpact,
   inspectKnowledge,
+  type KnowledgeInspection,
 } from "../../memory/inspection";
 import {
-  type LearningStorageDiagnostic,
   inspectLearningStorage,
+  type LearningStorageDiagnostic,
 } from "../../memory/learning-inspection";
 import { normalizeCwdPath } from "../../memory/learning-scope";
 import {
@@ -26,7 +26,7 @@ import {
 } from "../../memory/learnings";
 import { LearningScopeMigrationError } from "../../memory/legacy-scope-migration";
 import { type SearchFilter, searchMemory } from "../../memory/search";
-import { type SummaryIndex, listSummaries } from "../../memory/storage";
+import { listSummaries, type SummaryIndex } from "../../memory/storage";
 import { runCompile } from "./compile";
 import { runConsolidation } from "./consolidate";
 import { runReview } from "./review";

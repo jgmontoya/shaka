@@ -6,7 +6,7 @@
  */
 
 import { join } from "node:path";
-import { type Result, err, ok } from "./result";
+import { err, ok, type Result } from "./result";
 
 /** A skill installed from any source provider. */
 export interface InstalledSkill {

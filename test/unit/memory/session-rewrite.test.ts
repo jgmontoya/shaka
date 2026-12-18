@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { LearningEntry } from "../../../src/memory/learnings";
 import {
-  SessionRewriteValidationError,
   rewriteSessionLearnings,
+  SessionRewriteValidationError,
   validateSessionRewriteInput,
 } from "../../../src/memory/session-rewrite";
 import { testCwd, testCwdInput, testCwds } from "../../helpers/memory-path";

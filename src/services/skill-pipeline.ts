@@ -8,10 +8,10 @@
 import { cp, mkdir, readdir, rename, rm } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { parse as parseYaml } from "yaml";
-import { type Result, err, ok } from "../domain/result";
+import { err, ok, type Result } from "../domain/result";
 import {
-  type InstalledSkill,
   addSkill,
+  type InstalledSkill,
   loadManifest,
   saveManifest,
 } from "../domain/skills-manifest";

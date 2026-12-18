@@ -10,7 +10,7 @@
 
 import { lstat, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { type Result, err, ok } from "../domain/result";
+import { err, ok, type Result } from "../domain/result";
 import { SETUP_VERSION_FILE } from "../domain/setup-version";
 import { readSymlinkTarget, removeLink } from "../platform/paths";
 import { createProvider, getProviderNames } from "../providers/registry";

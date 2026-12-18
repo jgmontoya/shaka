@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { CandidateWithClusters } from "../../../src/memory/consolidation";
 import {
   applyCondensation,
   applyDuplicateMerges,
@@ -12,7 +13,6 @@ import {
   parseDuplicateOutput,
   resolveContradictions,
 } from "../../../src/memory/consolidation";
-import type { CandidateWithClusters } from "../../../src/memory/consolidation";
 import { type LearningEntry, promoteToGlobal } from "../../../src/memory/learnings";
 import { testCwd, testCwds } from "../../helpers/memory-path";
 

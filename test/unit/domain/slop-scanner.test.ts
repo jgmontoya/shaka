@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
-  PASS_THRESHOLD,
   computeQualitativeScore,
   countWords,
+  PASS_THRESHOLD,
   scanContent,
 } from "../../../src/domain/slop-scanner";
 
