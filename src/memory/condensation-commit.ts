@@ -16,17 +16,14 @@ const VERSION = 1 as const;
 export const CONDENSATION_COMMIT_FILE = ".learning-condensation-v1.intent.json";
 
 export type CondensationCommitCheckpoint =
-  | "intent-published"
-  | "archive-replaced"
-  | "active-replaced";
+  "intent-published" | "archive-replaced" | "active-replaced";
 
 export interface CondensationCommitTestHooks {
   readonly afterCheckpoint?: (checkpoint: CondensationCommitCheckpoint) => void;
 }
 
 export type CondensationSourceVersion =
-  | { readonly exists: false }
-  | { readonly exists: true; readonly sha256: string };
+  { readonly exists: false } | { readonly exists: true; readonly sha256: string };
 
 export interface CondensationReplacement {
   readonly exists: true;

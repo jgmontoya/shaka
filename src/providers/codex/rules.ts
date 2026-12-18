@@ -10,7 +10,7 @@
 import { lstat, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Result, err, ok } from "../../domain/result";
+import { err, ok, type Result } from "../../domain/result";
 import { replaceFileAtomically } from "../../platform/atomic-file";
 import type { ComponentStatus } from "../types";
 import type { CodexCommandRunner } from "./cli";

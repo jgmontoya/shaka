@@ -25,15 +25,6 @@ function fakeFetchSkill(skillMd: string = VALID_SKILL_MD, resolvedVersion = "1.0
   };
 }
 
-/** Fake fetchSkill that returns a specific version (version param or default). */
-function fakeFetchSkillWithVersion(resolvedVersion: string) {
-  return async (_slug: string, version: string | undefined, destDir: string) => {
-    await mkdir(destDir, { recursive: true });
-    await writeFile(join(destDir, "SKILL.md"), VALID_SKILL_MD);
-    return ok({ version: version ?? resolvedVersion });
-  };
-}
-
 describe("ClawhubSourceProvider", () => {
   let tempDir: string;
 
@@ -138,7 +129,7 @@ describe("ClawhubSourceProvider", () => {
     test("passes version from input to fetchSkill", async () => {
       let receivedVersion: string | undefined;
       const provider = createClawhubProvider({
-        fetchSkill: async (slug, version, destDir) => {
+        fetchSkill: async (_slug, version, destDir) => {
           receivedVersion = version;
           await mkdir(destDir, { recursive: true });
           await writeFile(join(destDir, "SKILL.md"), VALID_SKILL_MD);

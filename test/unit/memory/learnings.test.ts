@@ -10,12 +10,12 @@ import {
   writeLearnings,
 } from "../../../src/memory/learning-store";
 import {
-  type LearningEntry,
   buildExtractionPromptSection,
   buildQualityAssessmentPrompt,
   filterLearnings,
   findScopeReviewCandidates,
   generalizeLearningScopes,
+  type LearningEntry,
   loadLearnings,
   markNonglobal,
   matchesCwd,

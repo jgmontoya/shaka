@@ -1,4 +1,4 @@
-import { constants, closeSync, fchmodSync, fstatSync, openSync } from "node:fs";
+import { closeSync, constants, fchmodSync, fstatSync, openSync } from "node:fs";
 import { mkdir, stat, unlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { type CaptureOrigin, recordCapture } from "./events";

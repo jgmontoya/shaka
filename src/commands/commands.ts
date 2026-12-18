@@ -9,9 +9,9 @@ import { Command } from "commander";
 import { loadConfig, resolveShakaHome } from "../domain/config";
 import {
   type DiscoveredCommand,
+  discoverCommands,
   MAX_NAME_LENGTH,
   NAME_PATTERN,
-  discoverCommands,
 } from "../providers/command-discovery";
 import { type CommandManifest, readManifest } from "../providers/command-manifest";
 import { installCommandsForProviders } from "../providers/command-orchestrator";

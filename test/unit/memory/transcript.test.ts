@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import {
+  excerptTranscript,
   MAX_MESSAGE_CHARS,
   type NormalizedMessage,
-  excerptTranscript,
   parseClaudeCodeTranscript,
   parseCodexTranscript,
   parseOpencodeTranscript,

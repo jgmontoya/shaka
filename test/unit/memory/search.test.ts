@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeLearnings } from "../../../src/memory/learning-store";
 import { projectSlug } from "../../../src/memory/rollups";
-import { type SearchFilter, type SearchResult, searchMemory } from "../../../src/memory/search";
+import { searchMemory } from "../../../src/memory/search";
 import { writeSummary } from "../../../src/memory/storage";
 import type { SessionSummary } from "../../../src/memory/summarize";
 import { testCwd, testCwds } from "../../helpers/memory-path";

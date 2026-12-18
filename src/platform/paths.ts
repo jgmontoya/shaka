@@ -7,6 +7,7 @@
  */
 
 import { readlink, rm, rmdir } from "node:fs/promises";
+import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /**
@@ -44,6 +45,14 @@ export async function readSymlinkTarget(path: string): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * Whether a link target, as `readSymlinkTarget` returns it, is a link Shaka made to `path`.
+ * Shaka links to absolute paths, so a relative target never is one.
+ */
+export function isLinkTo(target: string, path: string): boolean {
+  return isAbsolute(target) && resolve(target) === resolve(path);
 }
 
 /**

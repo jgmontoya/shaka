@@ -18,9 +18,9 @@ import {
 import {
   type Exposure,
   type LearningEntry,
-  type PromotionEvidence,
   mergeLearningCwds,
   mergePromotionEvidence,
+  type PromotionEvidence,
 } from "./learnings";
 import { arePathsRelated } from "./utils";
 

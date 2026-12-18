@@ -81,7 +81,7 @@ describe("memory consolidate", () => {
   afterEach(async () => {
     process.stdin.isTTY = savedIsTTY as boolean;
     if (savedShakaHome === undefined) {
-      process.env.SHAKA_HOME = undefined;
+      delete process.env.SHAKA_HOME;
     } else {
       process.env.SHAKA_HOME = savedShakaHome;
     }
@@ -140,7 +140,7 @@ describe("memory mutation command errors", () => {
 
   afterEach(async () => {
     process.exitCode = savedExitCode ?? 0;
-    if (savedShakaHome === undefined) process.env.SHAKA_HOME = undefined;
+    if (savedShakaHome === undefined) delete process.env.SHAKA_HOME;
     else process.env.SHAKA_HOME = savedShakaHome;
     await rm(commandRoot, { recursive: true, force: true });
   });
@@ -504,7 +504,7 @@ describe("memory stats", () => {
 
   afterEach(async () => {
     if (savedShakaHome === undefined) {
-      process.env.SHAKA_HOME = undefined;
+      delete process.env.SHAKA_HOME;
     } else {
       process.env.SHAKA_HOME = savedShakaHome;
     }
@@ -591,7 +591,7 @@ describe("memory search", () => {
   });
 
   afterEach(async () => {
-    if (savedShakaHome === undefined) process.env.SHAKA_HOME = undefined;
+    if (savedShakaHome === undefined) delete process.env.SHAKA_HOME;
     else process.env.SHAKA_HOME = savedShakaHome;
     await rm(searchTestDir, { recursive: true, force: true });
   });
@@ -735,7 +735,7 @@ describe("memory check", () => {
   });
 
   afterEach(async () => {
-    if (savedShakaHome === undefined) process.env.SHAKA_HOME = undefined;
+    if (savedShakaHome === undefined) delete process.env.SHAKA_HOME;
     else process.env.SHAKA_HOME = savedShakaHome;
     process.exitCode = savedExitCode ?? 0;
     await rm(checkRoot, { recursive: true, force: true });
@@ -1052,7 +1052,7 @@ describe("memory impact", () => {
   });
 
   afterEach(async () => {
-    if (savedShakaHome === undefined) process.env.SHAKA_HOME = undefined;
+    if (savedShakaHome === undefined) delete process.env.SHAKA_HOME;
     else process.env.SHAKA_HOME = savedShakaHome;
     await rm(impactRoot, { recursive: true, force: true });
   });

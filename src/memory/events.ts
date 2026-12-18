@@ -54,8 +54,7 @@ export interface CaptureOrigin {
  * handoff to the worker, which leaves the session unknown.
  */
 export type CaptureRecord =
-  | (CaptureOrigin & CaptureResult)
-  | { readonly outcome: "failed"; readonly stage: "input" };
+  (CaptureOrigin & CaptureResult) | { readonly outcome: "failed"; readonly stage: "input" };
 
 interface EventBase {
   readonly v: 1;

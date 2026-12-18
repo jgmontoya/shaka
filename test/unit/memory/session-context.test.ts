@@ -7,10 +7,10 @@ import { getCurrentVersion } from "../../../src/domain/version";
 import { type LearningEntry, renderLearnings } from "../../../src/memory/learnings";
 import { projectSlug, serializeRollup } from "../../../src/memory/rollups";
 import {
-  type ContextSection,
-  SESSION_CONTEXT_BUDGET_BYTES,
   assembleSessionContext,
+  type ContextSection,
   packSessionContext,
+  SESSION_CONTEXT_BUDGET_BYTES,
 } from "../../../src/memory/session-context";
 import { writeSummary } from "../../../src/memory/storage";
 import { testCwd } from "../../helpers/memory-path";

@@ -7,12 +7,12 @@
  */
 
 import { lstat, mkdir, readdir, symlink } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { Eta } from "eta";
 import { ensureConfigComplete } from "../domain/config";
-import { type Result, err, ok } from "../domain/result";
+import { err, ok, type Result } from "../domain/result";
 import { getCurrentVersion } from "../domain/version";
-import { readSymlinkTarget, removeLink, resolveFromModule } from "../platform/paths";
+import { isLinkTo, readSymlinkTarget, removeLink, resolveFromModule } from "../platform/paths";
 import { getProviderNames } from "../providers/registry";
 import type { ProviderName } from "../providers/types";
 import { type DetectedProviders, detectInstalledProviders } from "./provider-detection";
@@ -165,7 +165,7 @@ export class InitService {
             ),
           );
         }
-        if (resolve(currentTarget) === resolve(target)) {
+        if (isLinkTo(currentTarget, target)) {
           // Already correct
           return ok(symlinks);
         }

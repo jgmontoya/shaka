@@ -12,7 +12,7 @@ import { mkdir, rename, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { getSummarizationModel } from "../../domain/config";
-import { type Result, err, ok } from "../../domain/result";
+import { err, ok, type Result } from "../../domain/result";
 import {
   installPerSkillSymlinks,
   uninstallPerSkillSymlinks,
@@ -22,8 +22,8 @@ import { discoverAllHooks } from "../hook-discovery";
 import { buildToolManifests } from "../tool-manifest";
 import type {
   CommandInstallConfig,
-  InstallConfig,
   InstallationStatus,
+  InstallConfig,
   ProviderConfigurer,
   ProviderHealthItem,
 } from "../types";
@@ -39,7 +39,7 @@ import {
   uninstallOpencodeCommands,
 } from "./commands";
 import { isOpencodeModelId } from "./inference";
-import { listOpencodeModels, listedModelId } from "./models";
+import { listedModelId, listOpencodeModels } from "./models";
 import { renderOpencodePlugin } from "./plugin-template";
 import { validateOpencodePluginSyntax } from "./plugin-validation";
 import { opencodeVersionProblem, readOpencodeVersion } from "./version";

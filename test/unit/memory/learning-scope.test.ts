@@ -1,17 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import { join, parse, sep } from "node:path";
 import {
-  type LearningScopeState,
-  type PromotionEvidence,
   allowScopeWidening,
   effectiveSourceCwds,
   findCommonAncestorCandidate,
   generalizeLearningScope,
   includeCwdInScope,
   independentPositiveRoots,
+  type LearningScopeState,
   narrowScopeForExclusion,
   narrowScopeForExclusions,
   normalizeCwdPath,
+  type PromotionEvidence,
   reviewScopeWidening,
   validateLearningScope,
 } from "../../../src/memory/learning-scope";

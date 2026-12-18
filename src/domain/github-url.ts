@@ -5,7 +5,7 @@
  * suitable for git clone operations.
  */
 
-import { type Result, err, ok } from "./result";
+import { err, ok, type Result } from "./result";
 
 export interface ParsedGitHubUrl {
   /** GitHub username or organization. */

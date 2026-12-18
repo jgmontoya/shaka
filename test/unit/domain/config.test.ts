@@ -3,7 +3,6 @@ import { mkdir, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  type ShakaConfig,
   ensureConfigComplete,
   getAssistantName,
   getPrincipalName,
@@ -13,6 +12,7 @@ import {
   loadConfig,
   loadShakaFile,
   resolveShakaHome,
+  type ShakaConfig,
   validateConfig,
 } from "../../../src/domain/config";
 
@@ -112,12 +112,23 @@ describe("Config", () => {
       expect(home).toBe("/custom/shaka");
     });
 
+    test("rejects a relative SHAKA_HOME, which names a different folder in each directory", () => {
+      expect(() => resolveShakaHome({ SHAKA_HOME: "custom", HOME: "/home/user" })).toThrow(
+        'SHAKA_HOME must be an absolute path (got "custom")',
+      );
+    });
+
     test("uses XDG_CONFIG_HOME if set", () => {
       const home = resolveShakaHome({
         XDG_CONFIG_HOME: "/custom/config",
         HOME: "/home/user",
       });
       expect(home).toBe(join("/custom/config", "shaka"));
+    });
+
+    test("ignores a relative XDG_CONFIG_HOME, as the XDG spec requires", () => {
+      const home = resolveShakaHome({ XDG_CONFIG_HOME: "config", HOME: "/home/user" });
+      expect(home).toBe(join("/home/user", ".config", "shaka"));
     });
 
     test("falls back to ~/.config/shaka", () => {

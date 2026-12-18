@@ -7,7 +7,7 @@
 
 import { readdir, rm } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
-import { type Result, err, ok } from "../domain/result";
+import { err, ok, type Result } from "../domain/result";
 import type { InstalledSkill } from "../domain/skills-manifest";
 import { loadManifest } from "../domain/skills-manifest";
 import { linkSkillToProviders, unlinkSkillFromProviders } from "./skill-linker";

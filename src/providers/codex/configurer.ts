@@ -15,7 +15,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isPermissionsManaged, loadConfig } from "../../domain/config";
-import { type Result, err, ok } from "../../domain/result";
+import { err, ok, type Result } from "../../domain/result";
 import { replaceFileAtomically } from "../../platform/atomic-file";
 import {
   installAssetSymlink,
@@ -27,8 +27,8 @@ import {
 import { discoverAllHooks } from "../hook-discovery";
 import type {
   CommandInstallConfig,
-  InstallConfig,
   InstallationStatus,
+  InstallConfig,
   ProviderConfigurer,
   ProviderHealthItem,
 } from "../types";
@@ -388,8 +388,8 @@ export class CodexProviderConfigurer implements ProviderConfigurer {
         join(this.codexHome, "agents"),
       );
 
-      // Remove generated agent TOML files (only those matching source agents)
-      await removeAgentTomls(config.shakaHome, this.codexHome);
+      // Remove the agent TOML files Shaka generated
+      await removeAgentTomls(this.codexHome);
 
       // Remove compiled command skills (installed to skillsDir by installCommands)
       await this.uninstallCommands(config);

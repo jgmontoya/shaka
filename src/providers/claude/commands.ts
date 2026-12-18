@@ -2,17 +2,17 @@ import { mkdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { loadConfig } from "../../domain/config";
 import {
-  type CompiledCommand,
   applyOverrides,
   autoAppendArguments,
   buildFrontmatter,
+  type CompiledCommand,
   decrementPositionalArgs,
 } from "../command-compiler";
 import { type DiscoveredCommand, discoverCommands } from "../command-discovery";
 import { checkCommandHealth } from "../command-health";
 import {
-  type CommandManifest,
   assertValidCommandManifest,
+  type CommandManifest,
   readManifest,
 } from "../command-manifest";
 import type { CommandInstallConfig, ComponentStatus, InstallConfig } from "../types";

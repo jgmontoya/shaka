@@ -7,8 +7,8 @@
 
 import { readlink } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
-import { type Result, err, ok } from "./result";
+import { isAbsolute, join, resolve } from "node:path";
+import { err, ok, type Result } from "./result";
 
 export interface ShakaConfig {
   readonly version: string;
@@ -96,16 +96,28 @@ export interface EnvVars {
   USERPROFILE?: string;
 }
 
+/** A SHAKA_HOME that cannot name Shaka's folder. */
+export class ShakaHomeError extends Error {
+  override name = "ShakaHomeError";
+}
+
+/**
+ * The folder Shaka keeps its files in. Hooks and commands read SHAKA_HOME again in whatever
+ * directory they run in, so a relative one would name a different folder in each: it is refused.
+ */
 export function resolveShakaHome(env?: EnvVars): string {
   const e = env ?? process.env;
 
   // 1. Explicit SHAKA_HOME
   if (e.SHAKA_HOME) {
+    if (!isAbsolute(e.SHAKA_HOME)) {
+      throw new ShakaHomeError(`SHAKA_HOME must be an absolute path (got "${e.SHAKA_HOME}")`);
+    }
     return e.SHAKA_HOME;
   }
 
-  // 2. XDG_CONFIG_HOME/shaka
-  if (e.XDG_CONFIG_HOME) {
+  // 2. XDG_CONFIG_HOME/shaka; the XDG spec says to ignore a relative one
+  if (e.XDG_CONFIG_HOME && isAbsolute(e.XDG_CONFIG_HOME)) {
     return join(e.XDG_CONFIG_HOME, "shaka");
   }
 

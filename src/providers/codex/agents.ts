@@ -206,7 +206,7 @@ export async function generateAgentTomls(shakaHome: string, codexHome: string): 
   }
 }
 
-export async function removeAgentTomls(shakaHome: string, codexHome: string): Promise<void> {
+export async function removeAgentTomls(codexHome: string): Promise<void> {
   const outputDir = join(codexHome, "agents");
   await removeGeneratedTomlsOutside(outputDir, new Set());
 }

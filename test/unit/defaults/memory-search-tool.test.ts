@@ -19,7 +19,7 @@ describe("memory-search tool", () => {
   });
 
   afterEach(async () => {
-    if (previousShakaHome === undefined) process.env.SHAKA_HOME = undefined;
+    if (previousShakaHome === undefined) delete process.env.SHAKA_HOME;
     else process.env.SHAKA_HOME = previousShakaHome;
     await rm(shakaHome, { recursive: true, force: true });
   });

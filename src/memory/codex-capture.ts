@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { CodexCaptureLockTimeoutError, withCodexCaptureLock } from "./codex-capture-lock";
 import type { CaptureOrigin } from "./events";
 import { replaceFileAtomically } from "./learning-file";
-import { type SessionEndInput, launchSessionEndWorker } from "./session-end-launch";
+import { launchSessionEndWorker, type SessionEndInput } from "./session-end-launch";
 
 interface CodexMarker {
   session_id: string;

@@ -15,18 +15,18 @@ import { join, relative, sep } from "node:path";
 import { inspectLearningFileStatus, replaceFileAtomically } from "./learning-file";
 import {
   type Exposure,
-  type LearningScopeState,
-  type PromotionEvidence,
-  type PromotionReason,
   effectiveSourceCwds,
   generalizeLearningScope,
   independentPositiveRoots,
+  type LearningScopeState,
   normalizeCwdPath,
+  type PromotionEvidence,
+  type PromotionReason,
   validateLearningScope,
 } from "./learning-scope";
 import { type DirectoryLockOptions, withDirectoryLock } from "./lock";
 import { markdownSections } from "./markdown-sections";
-import { arePathsRelated, hashSessionId, isPathRelated } from "./utils";
+import { arePathsRelated, isPathRelated } from "./utils";
 
 export type { Exposure, PromotionEvidence, PromotionReason } from "./learning-scope";
 

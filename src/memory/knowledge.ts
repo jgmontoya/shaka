@@ -16,8 +16,8 @@ import { projectSlug } from "./rollups";
 import { type KnowledgeFragment, parseExtractedKnowledge, unwrapFencedOutput } from "./summarize";
 import {
   type CompiledTopicPage,
-  type TopicPageValidationIssue,
   parseCompiledTopicPage,
+  type TopicPageValidationIssue,
   validateGeneratedTopicPage,
 } from "./topic-page";
 import { parseTopicFilename, parseTopicSlug, topicFilePath, topicSlugFromTag } from "./topic-slug";

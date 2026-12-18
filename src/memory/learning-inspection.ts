@@ -18,13 +18,13 @@ import {
   parseLegacyScopeMigrationDocument,
 } from "./learnings";
 import {
+  classifyLearningScopeMigrationTarget,
+  hashLearningScopeMigrationText,
   LEARNING_SCOPE_MIGRATION_FILES,
   LearningScopeMigrationError,
   type LearningScopeMigrationIntentV1,
   type LearningScopeMigrationMarkerV1,
   MIGRATION_EVIDENCE_SOURCES,
-  classifyLearningScopeMigrationTarget,
-  hashLearningScopeMigrationText,
   parseLearningScopeMigrationIntent,
   parseLearningScopeMigrationMarker,
   validateLearningScopeMigrationReplacement,

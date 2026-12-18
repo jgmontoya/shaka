@@ -9,9 +9,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { runFullConsolidation } from "../../memory/consolidation";
 import {
-  type LearningScopeState,
   effectiveSourceCwds,
   findCommonAncestorCandidate,
+  type LearningScopeState,
   normalizeCwdPath,
   reviewScopeWidening,
 } from "../../memory/learning-scope";
@@ -20,10 +20,10 @@ import {
   prepareLearningStoreForMutation,
 } from "../../memory/learning-store";
 import {
-  type LearningEntry,
   findScopeReviewCandidates,
   findUniqueLearningMatch,
   generalizeLearningScopes,
+  type LearningEntry,
   renderEntry,
 } from "../../memory/learnings";
 import { promptUser } from "./index";

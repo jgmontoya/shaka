@@ -6,7 +6,6 @@ import {
   parseAutoresearchSpec,
   readAutoresearchJsonlEntries,
   readAutoresearchMeta,
-  summarizeHypothesis,
 } from "./autoresearch";
 
 type ReportVerdict = "baseline" | "keep" | "discard" | "incorrect";

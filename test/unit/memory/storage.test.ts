@@ -2,12 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  type SummaryIndex,
-  listSummaries,
-  loadSummary,
-  writeSummary,
-} from "../../../src/memory/storage";
+import { listSummaries, loadSummary, writeSummary } from "../../../src/memory/storage";
 import type { SessionSummary } from "../../../src/memory/summarize";
 
 const testMemoryDir = join(tmpdir(), "shaka-test-memory");
@@ -51,7 +46,6 @@ describe("Storage", () => {
       const summary = makeSummary();
       await writeSummary(testMemoryDir, summary);
 
-      const sessionsDir = Bun.file(`${testMemoryDir}/sessions`);
       // Check that a file was written inside sessions/
       const glob = new Bun.Glob("*.md");
       const files = await Array.fromAsync(glob.scan(`${testMemoryDir}/sessions`));

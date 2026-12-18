@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import {
-  type Result,
   err,
   flatMap,
   isErr,
   isOk,
   map,
   ok,
+  type Result,
   unwrap,
   unwrapOr,
 } from "../../../src/domain/result";

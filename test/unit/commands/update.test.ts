@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInitCommand } from "../../../src/commands/init";
 import {
-  type UpdateInfo,
   buildReinitArgs,
   buildUpdatePlan,
   createUpdateCommand,
   runInit,
+  type UpdateInfo,
 } from "../../../src/commands/update";
 import type { ShakaConfig } from "../../../src/domain/config";
 import { getProviderNames } from "../../../src/providers/registry";

@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ok } from "../../../src/domain/result";
 import {
-  type InstalledSkill,
   addSkill,
   emptyManifest,
+  type InstalledSkill,
   loadManifest,
   saveManifest,
 } from "../../../src/domain/skills-manifest";

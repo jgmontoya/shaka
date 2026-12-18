@@ -202,6 +202,16 @@ describe("format-reminder hook", () => {
     }
   });
 
+  test("reports a relative SHAKA_HOME in one line", async () => {
+    const result = await runHook(promptInput("build something"), "custom");
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr.trim()).toBe(
+      '❌ Error: SHAKA_HOME must be an absolute path (got "custom")',
+    );
+  });
+
   test("stays silent for subagents", async () => {
     const result = await runHook(promptInput("hello"), fakeShakaHome, {
       classification: JSON.stringify({ depth: "FULL", capabilities: [], thinking: [] }),

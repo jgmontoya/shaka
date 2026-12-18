@@ -11,7 +11,7 @@
 import { mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { stringify as stringifyYaml } from "yaml";
-import { type SessionSummary, parseSummaryOutput } from "./summarize";
+import { parseSummaryOutput, type SessionSummary } from "./summarize";
 import { hashSessionId } from "./utils";
 
 export interface SummaryIndex {

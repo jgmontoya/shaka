@@ -1,8 +1,8 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { getProviderNames } from "../../../src/providers/registry";
 import {
-  type DetectedProviders,
   clearDetectionCache,
+  type DetectedProviders,
   detectInstalledProviders,
   isProviderInstalled,
 } from "../../../src/services/provider-detection";

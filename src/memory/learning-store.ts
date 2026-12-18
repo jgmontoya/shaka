@@ -8,12 +8,12 @@ import {
 import { replaceFileAtomically } from "./learning-file";
 import {
   ARCHIVE_FILE,
-  LEARNINGS_FILE,
-  type LearningEntry,
-  type LoadedLearningsDocument,
   appendToArchiveUnderLock,
   assertLearningsRepresentable,
   findUniqueLearningMatch,
+  LEARNINGS_FILE,
+  type LearningEntry,
+  type LoadedLearningsDocument,
   learningEntriesEqual,
   loadDocumentForMutation,
   renderValidatedLearnings,

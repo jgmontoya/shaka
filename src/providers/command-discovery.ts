@@ -15,6 +15,7 @@ import { MAX_NAME_LENGTH, NAME_PATTERN, validateCommandName } from "./command-na
 import type { ProviderName } from "./types";
 
 export { MAX_NAME_LENGTH, NAME_PATTERN };
+
 // `Record<ProviderName, true>` makes the table exhaustive: adding a new
 // member to `ProviderName` without a key here is a TypeScript error, not a
 // silent runtime "Unknown provider" rejection. The array and set are

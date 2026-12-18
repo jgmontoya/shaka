@@ -1,4 +1,4 @@
-import { type Mock, afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, type Mock, spyOn, test } from "bun:test";
 import type { ProcessInvocation } from "../../src/platform/process-runner";
 import { getProviderModule, getProviderNames } from "../../src/providers/registry";
 import type { ProviderName } from "../../src/providers/types";

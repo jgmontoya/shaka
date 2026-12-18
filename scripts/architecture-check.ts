@@ -1,6 +1,12 @@
 import { readdir } from "node:fs/promises";
-import { join, relative, resolve } from "node:path";
-import ts from "typescript";
+import { dirname, join, relative, resolve } from "node:path";
+import * as ts from "typescript/ast";
+import {
+  API,
+  type Diagnostic,
+  flattenDiagnosticMessage,
+  type ModuleResolver,
+} from "typescript/async";
 
 interface Finding {
   rule: string;
@@ -10,6 +16,10 @@ interface Finding {
 
 function toPosixPath(path: string): string {
   return path.replaceAll("\\", "/");
+}
+
+function repositoryPath(path: string): string {
+  return toPosixPath(relative(process.cwd(), path));
 }
 
 async function walk(dir: string): Promise<string[]> {
@@ -50,47 +60,53 @@ function dependencyArgument(node: ts.Node): ts.Node | undefined {
   return undefined;
 }
 
-function dependencySpecifier(node: ts.Node): ts.StringLiteralLike | undefined {
-  const argument = dependencyArgument(node);
-  return argument && ts.isStringLiteralLike(argument) ? argument : undefined;
+function dependencySpecifiers(source: ts.SourceFile): ts.StringLiteralLikeNode[] {
+  const specifiers: ts.StringLiteralLikeNode[] = [];
+  function visit(node: ts.Node): void {
+    const argument = dependencyArgument(node);
+    if (argument && ts.isStringLiteralLikeNode(argument)) specifiers.push(argument);
+    node.forEachChild(visit);
+  }
+  visit(source);
+  return specifiers;
 }
 
-function configurationError(diagnostics: readonly ts.Diagnostic[]): Error {
+function configurationError(diagnostics: readonly Diagnostic[]): Error {
   const details = diagnostics
-    .map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"))
+    .map((diagnostic) => flattenDiagnosticMessage(diagnostic, "\n"))
     .join("\n");
   return new Error(`Invalid tsconfig.json:\n${details}`);
 }
 
-function compilerOptions(): ts.CompilerOptions {
-  const config = ts.readConfigFile(toPosixPath(resolve("tsconfig.json")), ts.sys.readFile);
+async function createResolver(api: API): Promise<ModuleResolver> {
+  const configFileName = toPosixPath(resolve("tsconfig.json"));
+  const config = await api.readConfigFile(configFileName);
   if (config.error) {
     throw configurationError([config.error]);
   }
-  const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, process.cwd());
+  const parsed = await api.parseJsonConfigFileContent(config.config, { configFileName });
   if (parsed.errors.length > 0) {
     throw configurationError(parsed.errors);
   }
-  return parsed.options;
+  return api.createModuleResolver(parsed.options);
 }
 
 function concreteProvider(path: string): string | undefined {
   return /^src\/providers\/([^/]+)\//.exec(path)?.[1];
 }
 
-function providerDependency(
-  node: ts.Node,
+async function providerDependency(
+  specifier: ts.StringLiteralLikeNode,
   source: ts.SourceFile,
-  options: ts.CompilerOptions,
-): Finding | undefined {
-  const specifier = dependencySpecifier(node);
-  if (!specifier) return;
-  const resolved = ts.resolveModuleName(specifier.text, resolve(source.fileName), options, ts.sys);
+  resolver: ModuleResolver,
+): Promise<Finding | undefined> {
+  const resolved = await resolver.resolveModuleName(specifier.text, dirname(source.fileName));
   const target = resolved.resolvedModule?.resolvedFileName;
   if (!target) return;
-  const targetPath = toPosixPath(relative(process.cwd(), target));
+  const sourcePath = repositoryPath(source.fileName);
+  const targetPath = repositoryPath(target);
+  const sourceProvider = concreteProvider(sourcePath);
   const targetProvider = concreteProvider(targetPath);
-  const sourceProvider = concreteProvider(source.fileName);
   if (!targetProvider || targetProvider === sourceProvider) return;
 
   const { line } = source.getLineAndCharacterOfPosition(specifier.getStart(source));
@@ -99,27 +115,25 @@ function providerDependency(
     : "use provider capabilities instead";
   return {
     rule: sourceProvider ? "cross-provider-dependency" : "concrete-provider-dependency",
-    path: `${source.fileName}:${line + 1}`,
+    path: `${sourcePath}:${line + 1}`,
     detail: `${specifier.text} resolves to ${targetPath}; ${guidance}`,
   };
 }
 
 async function checkProviderDependencies(errors: Finding[]): Promise<void> {
-  const options = compilerOptions();
+  await using api = new API({ cwd: process.cwd() });
+  await using resolver = await createResolver(api);
 
   for (const path of await walk("src")) {
     if (!/\.(?:[cm]?[jt]s|[jt]sx)$/.test(path)) continue;
     const sourceProvider = concreteProvider(path);
     if (path.startsWith("src/providers/") && !sourceProvider) continue;
-    const source = ts.createSourceFile(path, await textFile(path), ts.ScriptTarget.Latest, true);
-
-    function visit(node: ts.Node): void {
-      const finding = providerDependency(node, source, options);
+    await using retained = await api.createSourceFile(path, await textFile(path));
+    const source = retained.sourceFile;
+    for (const specifier of dependencySpecifiers(source)) {
+      const finding = await providerDependency(specifier, source, resolver);
       if (finding) errors.push(finding);
-      ts.forEachChild(node, visit);
     }
-
-    visit(source);
   }
 }
 

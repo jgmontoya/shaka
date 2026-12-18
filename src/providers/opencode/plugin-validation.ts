@@ -1,4 +1,4 @@
-import { type Result, err, ok } from "../../domain/result";
+import { err, ok, type Result } from "../../domain/result";
 
 /** Bundles the generated plugin, so a broken template fails the install, not OpenCode. */
 export async function validateOpencodePluginSyntax(

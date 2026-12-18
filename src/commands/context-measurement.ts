@@ -11,9 +11,9 @@
 import { join } from "node:path";
 import { resolveShakaHome } from "../domain/config";
 import {
+  assembleSessionContext,
   SESSION_CONTEXT_BUDGET_BYTES,
   type SessionContext,
-  assembleSessionContext,
 } from "../memory/session-context";
 
 // ─── Types ───────────────────────────────────────────────────────────────────

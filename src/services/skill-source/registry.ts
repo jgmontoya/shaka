@@ -9,7 +9,7 @@
  *   2. Clawhub (catches bare words like `sonoscli`, `sonoscli@1.2.0`)
  */
 
-import { type Result, err, ok } from "../../domain/result";
+import { err, ok, type Result } from "../../domain/result";
 import type { SkillSourceProvider } from "./types";
 
 const providers: SkillSourceProvider[] = [];

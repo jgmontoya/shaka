@@ -4,7 +4,7 @@ import {
   inspectLearningFileStatus,
   replaceFileAtomically,
 } from "./learning-file";
-import { type PromotionEvidence, type PromotionReason, normalizeCwdPath } from "./learning-scope";
+import { normalizeCwdPath, type PromotionEvidence, type PromotionReason } from "./learning-scope";
 import {
   ARCHIVE_FILE,
   LEARNINGS_FILE,
@@ -16,7 +16,7 @@ import {
   parseLegacyScopeMigrationDocument,
   renderValidatedLearnings,
 } from "./learnings";
-import { type SummaryIndex, listSummaries } from "./storage";
+import { listSummaries, type SummaryIndex } from "./storage";
 import { hashSessionId } from "./utils";
 
 const VERSION = 1 as const;

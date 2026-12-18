@@ -111,8 +111,7 @@ describe("architecture check", () => {
         compilerOptions: {
           module: "preserve",
           moduleResolution: "bundler",
-          baseUrl: ".",
-          paths: { "@providers/*": ["src/providers/*"] },
+          paths: { "@providers/*": ["./src/providers/*"] },
         },
       }),
     );
@@ -202,8 +201,7 @@ describe("architecture check", () => {
         compilerOptions: {
           module: "preserve",
           moduleResolution: "bundler",
-          baseUrl: ".",
-          paths: { "@providers/*": ["src/providers/*"] },
+          paths: { "@providers/*": ["./src/providers/*"] },
         },
       }),
     );

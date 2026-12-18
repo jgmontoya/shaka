@@ -6,11 +6,11 @@ import { removeLink } from "../../../../src/platform/paths";
 import { ClaudeProviderConfigurer } from "../../../../src/providers/claude/configurer";
 import { installCommandsForProviders } from "../../../../src/providers/command-orchestrator";
 import {
-  HOOK_EVENTS,
-  SHAKA_TO_CLAUDE_EVENT,
   discoverAllHooks,
   discoverHooks,
+  HOOK_EVENTS,
   parseHookTrigger,
+  SHAKA_TO_CLAUDE_EVENT,
 } from "../../../../src/providers/hook-discovery";
 
 describe("ClaudeProviderConfigurer", () => {

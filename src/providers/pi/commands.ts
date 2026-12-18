@@ -1,7 +1,7 @@
 import { mkdir, readdir, rm, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { loadConfig } from "../../domain/config";
-import { type CompiledCommand, applyOverrides, buildFrontmatter } from "../command-compiler";
+import { applyOverrides, buildFrontmatter, type CompiledCommand } from "../command-compiler";
 import { type DiscoveredCommand, discoverCommands } from "../command-discovery";
 import type { CommandInstallConfig, ComponentStatus, InstallConfig } from "../types";
 

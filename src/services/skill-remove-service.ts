@@ -6,7 +6,7 @@
 
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import { type Result, err, ok } from "../domain/result";
+import { err, ok, type Result } from "../domain/result";
 import {
   type InstalledSkill,
   loadManifest,

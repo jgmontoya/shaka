@@ -12,7 +12,7 @@
 import type { Dirent } from "node:fs";
 import { access, lstat, mkdir, readdir, symlink } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { readSymlinkTarget, removeLink } from "../platform/paths";
+import { isLinkTo, readSymlinkTarget, removeLink } from "../platform/paths";
 import type { ComponentStatus } from "./types";
 
 /**
@@ -50,7 +50,7 @@ async function installAssetSymlink(
       // Real directory exists — user has custom content, preserve it
       return;
     }
-    if (resolve(currentTarget) === resolve(sourceDir)) {
+    if (isLinkTo(currentTarget, sourceDir)) {
       return;
     }
     // Wrong target — remove and re-create
@@ -85,7 +85,7 @@ async function uninstallAssetSymlink(
       return; // Not a symlink/junction — preserve it
     }
 
-    if (resolve(currentTarget) === resolve(sourceDir)) {
+    if (isLinkTo(currentTarget, sourceDir)) {
       await removeLink(linkPath);
     }
   } catch {
@@ -120,7 +120,7 @@ export async function verifyAssetSymlink(
       return { ok: true };
     }
 
-    if (resolve(currentTarget) !== resolve(sourceDir)) {
+    if (!isLinkTo(currentTarget, sourceDir)) {
       return {
         ok: false,
         issue: `${assetName} symlink points to wrong location: ${currentTarget}`,
@@ -235,8 +235,8 @@ async function verifyPerSkillSymlinks(
 
 export {
   installAssetSymlink,
-  uninstallAssetSymlink,
   installPerSkillSymlinks,
+  uninstallAssetSymlink,
   uninstallPerSkillSymlinks,
   verifyPerSkillSymlinks,
 };

@@ -3,12 +3,12 @@ import { mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  type InstalledSkill,
-  type SkillsManifest,
   addSkill,
   emptyManifest,
+  type InstalledSkill,
   loadManifest,
   removeSkill,
+  type SkillsManifest,
   saveManifest,
 } from "../../../src/domain/skills-manifest";
 
