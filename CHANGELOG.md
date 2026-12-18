@@ -6,6 +6,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 
 ## [Unreleased]
 
+### Changed
+
+- Shaka needs Bun 1.2 or later, the first version that reads its `bun.lock`. On an older Bun, `shaka update` stops before it changes anything and says which version it needs.
+
+### Fixed
+
+- `shaka update` leaves `bun.lock` as released. It ran a plain `bun install`, which can rewrite the file, and the next update then stops at the change. It now passes `--frozen-lockfile`, as the install steps do.
+
 ## [0.18.1] - 2026-12-18
 
 To update from any version between 0.12 and 0.18, first run `git checkout HEAD bun.lock` at the root of your Shaka clone, then `shaka update`. Installing those versions changed `bun.lock`, and until you discard that change the update stops with `Fast-forward to tag failed` and changes nothing. Do not commit the file, which would block every later update. Installing 0.18.1 leaves it unchanged, so updates from 0.18.1 on do not need this step. From 0.17 or earlier, also follow the 0.18.0 upgrade steps below: opencode 2 first, and `shaka reload` after the update.

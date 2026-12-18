@@ -23,10 +23,11 @@ export interface RunShakaResult {
   status: number;
 }
 
-export function makeRunShaka(testHome: string) {
+/** `entry` is the CLI to run: this checkout's, unless a test runs a copy of it. */
+export function makeRunShaka(testHome: string, entry = ENTRY) {
   return function runShaka(args: string[], stdin = ""): RunShakaResult {
     const testUserHome = join(testHome, ".user-home");
-    const result = spawnSync("bun", [ENTRY, ...args], {
+    const result = spawnSync("bun", [entry, ...args], {
       input: stdin,
       encoding: "utf8",
       env: {

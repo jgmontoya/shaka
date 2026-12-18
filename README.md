@@ -20,14 +20,14 @@ Shaka is organized around a few concrete pieces:
 ```bash
 git clone https://github.com/jgmontoya/shaka.git
 cd shaka
-bun install
+bun install --frozen-lockfile
 bun link
 shaka init
 ```
 
 `shaka init` will detect your installed providers (Claude Code, opencode, Codex, Pi, or any combination) and set everything up.
 
-**Prerequisites:** [Bun](https://bun.sh) (make sure it's [on your `PATH`](https://bun.com/docs/installation#add-bun-to-your-path)) and at least one of [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [opencode](https://opencode.ai) 2 or later, [Codex](https://developers.openai.com/codex/cli/), or [Pi](https://pi.dev).
+**Prerequisites:** [Bun](https://bun.sh) 1.2 or later (make sure it's [on your `PATH`](https://bun.com/docs/installation#add-bun-to-your-path)) and at least one of [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [opencode](https://opencode.ai) 2 or later, [Codex](https://developers.openai.com/codex/cli/), or [Pi](https://pi.dev).
 
 After installation, the quickest inspection commands are:
 
@@ -225,8 +225,9 @@ shaka memory check            # Check knowledge and learning storage integrity
 1. Fetches latest tags from remote
 2. Compares current vs latest version
 3. Warns and prompts on major version bumps
-4. Fast-forwards to the new tag and runs `bun install`
-5. Runs the new version's init in a new process, so the new code sets up the providers
+4. Stops, before anything changes, if the release needs a newer Bun (`engines.bun` in its `package.json`)
+5. Fast-forwards to the new tag and runs `bun install --frozen-lockfile`, which leaves `bun.lock` as released
+6. Runs the new version's init in a new process, so the new code sets up the providers
 
 When `.shaka-version` differs from the installed files, as after an update by Shaka 0.17 or earlier, `shaka doctor` and the session-start context ask you to run `shaka reload`.
 

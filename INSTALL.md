@@ -4,7 +4,7 @@ Get Shaka running in under 5 minutes.
 
 ## Prerequisites
 
-- [Bun](https://bun.sh/) runtime (v1.0+)
+- [Bun](https://bun.sh/) 1.2 or later
 - [Git](https://git-scm.com/)
 - At least one AI coding assistant:
   - [Claude Code](https://claude.ai/download) (`claude` CLI)
@@ -22,7 +22,7 @@ git clone https://github.com/jgmontoya/shaka.git
 cd shaka
 
 # Install dependencies
-bun install
+bun install --frozen-lockfile
 
 # Register shaka globally (makes `shaka` available in PATH)
 bun link
@@ -176,7 +176,8 @@ This will:
 1. Fetch the latest release tags from the remote
 2. Compare your current version against the latest `vX.Y.Z` tag
 3. Warn and ask for confirmation on major version upgrades
-4. Check out the new tag, run `bun install`, and re-initialize
+4. Stop, before anything changes, if the release needs a newer Bun
+5. Check out the new tag, run `bun install --frozen-lockfile`, and re-initialize
 
 Your `user/`, `customizations/`, and `memory/` directories are never touched during upgrades. The `system/` symlink ensures framework updates are instant.
 
