@@ -2,6 +2,7 @@
   "compilerOptions": {
     // Environment setup & latest features
     "lib": ["ESNext"],
+    "types": ["bun"],
     "target": "ESNext",
     "module": "Preserve",
     "moduleDetection": "force",
@@ -16,7 +17,6 @@
 
     // Path mappings for development
     // Allows defaults/ to import from "shaka" before package is published
-    "baseUrl": ".",
     "paths": {
       "shaka": ["./src/index.ts"]
     },
