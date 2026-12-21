@@ -5,7 +5,8 @@
  * Checks latest tag BEFORE changing any files. Warns on major version bumps.
  *
  * Flow: git fetch --tags → find latest vX.Y.Z tag → compare → confirm if major
- *       → git merge --ff-only <tag> → bun install → shaka init in a new process
+ *       → git merge --ff-only <tag> → bun install --frozen-lockfile
+ *       → shaka init in a new process
  */
 
 import { join } from "node:path";
@@ -25,8 +26,12 @@ import {
   parseSemver,
 } from "../domain/version";
 import { resolveFromModule } from "../platform/paths";
+import { type ProcessResult, runProcess } from "../platform/process-runner";
 import { getEnabledProviderNames } from "../providers/registry";
 import { printOpencodeSummarizationHint } from "./hints";
+
+/** A plain install can rewrite bun.lock, and git then refuses to fast-forward the next update. */
+const INSTALL = ["install", "--frozen-lockfile"];
 
 export interface UpdateInfo {
   localVersion: string;
@@ -35,11 +40,14 @@ export interface UpdateInfo {
   isMajor: boolean;
 }
 
-async function run(args: string[], cwd: string): Promise<{ stdout: string; ok: boolean }> {
-  const proc = Bun.spawn(args, { cwd, stdout: "pipe", stderr: "pipe" });
-  const exitCode = await proc.exited;
-  const stdout = await new Response(proc.stdout).text();
-  return { stdout: stdout.trim(), ok: exitCode === 0 };
+function git(repoRoot: string, ...args: string[]): Promise<ProcessResult> {
+  return runProcess({ command: "git", args, cwd: repoRoot });
+}
+
+/** Stop the update: what went wrong, what the failed command printed, and what to do next. */
+function stop(...paragraphs: string[]): never {
+  console.error(`ERROR: ${paragraphs.map((text) => text.trim()).join("\n\n")}`);
+  process.exit(1);
 }
 
 function getRepoRoot(): string {
@@ -52,10 +60,8 @@ async function checkForUpdate(repoRoot: string): Promise<UpdateInfo> {
   const localVersion = getCurrentVersion();
 
   // Fetch tags from remote
-  const fetchResult = await run(["git", "fetch", "--tags"], repoRoot);
-  if (!fetchResult.ok) {
-    return { localVersion, latestTag: null, latestVersion: null, isMajor: false };
-  }
+  const fetched = await git(repoRoot, "fetch", "--tags");
+  if (fetched.exitCode !== 0) stop("Could not fetch the release tags.", fetched.stderr);
 
   const latestTag = await findLatestTag(repoRoot);
   if (!latestTag) {
@@ -70,6 +76,22 @@ async function checkForUpdate(repoRoot: string): Promise<UpdateInfo> {
     latestVersion,
     isMajor: isMajorUpgrade(localVersion, latestVersion),
   };
+}
+
+/**
+ * Stop unless this Bun can run `tag`. The release's own package.json says which Bun it needs,
+ * and it is read before the merge: an install that fails after it leaves the new files without
+ * their packages.
+ */
+async function requireBun(repoRoot: string, tag: string): Promise<void> {
+  const manifest = await git(repoRoot, "show", `${tag}:package.json`);
+  const range = manifest.exitCode === 0 ? JSON.parse(manifest.stdout).engines?.bun : undefined;
+  if (!range || Bun.semver.satisfies(Bun.version, range)) return;
+
+  stop(
+    `${tag} needs Bun ${range}, and this is ${Bun.version}. Nothing changed.`,
+    "Install a matching Bun version, then run `shaka update` again.",
+  );
 }
 
 async function confirm(message: string): Promise<boolean> {
@@ -123,7 +145,7 @@ export function buildUpdatePlan(info: UpdateInfo, config: ShakaConfig | null): s
   if (info.isMajor) {
     lines.push("Major version upgrade — a real run asks for confirmation (skip with --force).");
   }
-  lines.push("", `  1. git merge --ff-only ${info.latestTag}`, "  2. bun install");
+  lines.push("", `  1. git merge --ff-only ${info.latestTag}`, `  2. bun ${INSTALL.join(" ")}`);
 
   const args = buildReinitArgs(config);
   if (args) {
@@ -154,23 +176,41 @@ export async function runInit(repoRoot: string, args: string[]): Promise<boolean
   return (await proc.exited) === 0;
 }
 
+/** Git's own advice is left out: it says to commit the changes, which blocks every update. */
+async function fastForward(repoRoot: string, tag: string): Promise<void> {
+  const quiet = ["-c", "advice.commitBeforeMerge=false", "-c", "advice.diverging=false"];
+  const merged = await git(repoRoot, ...quiet, "merge", "--ff-only", tag);
+  if (merged.exitCode === 0) return;
+
+  stop(
+    `Could not fast-forward to ${tag}. Nothing changed.`,
+    merged.stderr,
+    `An update stops at files it would overwrite, and at commits of your own. In ${repoRoot}:
+  - Changed files: \`git stash\` sets them aside, \`git checkout HEAD <file>\` discards them.
+  - Untracked files: move or delete them.
+  - Your own commits: \`git branch my-changes\` keeps them, then \`git reset --keep v${getCurrentVersion()}\` takes them off this branch.`,
+    "Then run `shaka update` again.",
+  );
+}
+
+async function installPackages(repoRoot: string, tag: string, shakaHome: string): Promise<void> {
+  const installed = await runProcess({ command: process.execPath, args: INSTALL, cwd: repoRoot });
+  if (installed.exitCode === 0) return;
+
+  const init = ["shaka init", ...(buildReinitArgs(await loadConfig(shakaHome)) ?? [])].join(" ");
+  stop(
+    `The files are now at ${tag}, but their packages could not be installed.`,
+    installed.stderr,
+    `To finish the update, fix that, then in ${repoRoot} run \`bun ${INSTALL.join(" ")}\`, then \`${init}\`.`,
+  );
+}
+
 async function checkoutAndInit(repoRoot: string, tag: string, shakaHome: string): Promise<boolean> {
   console.log(`Updating to ${tag}...`);
-  const mergeResult = await run(["git", "merge", "--ff-only", tag], repoRoot);
-  if (!mergeResult.ok) {
-    console.error(
-      "ERROR: Fast-forward to tag failed. You may have local commits ahead of the tag.",
-    );
-    console.error("       Stash or commit your changes, then retry.");
-    return false;
-  }
+  await fastForward(repoRoot, tag);
 
   console.log("Installing dependencies...");
-  const installResult = await run(["bun", "install"], repoRoot);
-  if (!installResult.ok) {
-    console.error("ERROR: bun install failed.");
-    return false;
-  }
+  await installPackages(repoRoot, tag, shakaHome);
 
   console.log("Re-initializing...\n");
 
@@ -208,14 +248,15 @@ export function createUpdateCommand(): Command {
       const info = await checkForUpdate(repoRoot);
 
       if (!info.latestTag || !info.latestVersion) {
-        console.error("ERROR: No release tags found. Check your git remote.");
-        process.exit(1);
+        stop("No release tags found. Check your git remote.");
       }
 
       if (compareSemver(info.localVersion, info.latestVersion) >= 0) {
         console.log(`Already up to date (v${info.localVersion}).`);
         return;
       }
+
+      await requireBun(repoRoot, info.latestTag);
 
       if (options.dryRun) {
         console.log(buildUpdatePlan(info, await loadConfig(shakaHome)));
