@@ -6,6 +6,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 
 ## [Unreleased]
 
+## [0.18.2] - 2026-12-21
+
+From 0.18.1, run `shaka update`. From an earlier version, follow the 0.18.1 steps below; they bring you to this release. Before either, upgrade Bun if `bun --version` shows less than 1.2. The update to 0.18.2 runs the code of the version you have, which does not check.
+
 ### Changed
 
 - Shaka needs Bun 1.2 or later, the first version that reads its `bun.lock`. On an older Bun, `shaka update` stops before it changes anything and says which version it needs.
@@ -615,7 +619,8 @@ Initial release. Core infrastructure for a provider-agnostic AI assistant framew
 - **E2E tests** — Docker-based end-to-end tests for both providers
 - **Unit tests** — 200+ tests covering core logic
 
-[Unreleased]: https://github.com/jgmontoya/shaka/compare/v0.18.1...HEAD
+[Unreleased]: https://github.com/jgmontoya/shaka/compare/v0.18.2...HEAD
+[0.18.2]: https://github.com/jgmontoya/shaka/compare/v0.18.1...v0.18.2
 [0.18.1]: https://github.com/jgmontoya/shaka/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/jgmontoya/shaka/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/jgmontoya/shaka/compare/v0.16.0...v0.17.0
