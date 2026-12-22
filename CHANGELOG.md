@@ -6,14 +6,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 
 ## [Unreleased]
 
+## [0.18.3] - 2026-12-22
+
+From 0.18.2, run `shaka update`. From 0.18.1 or earlier, follow the upgrade steps under 0.18.2 below. They take you straight to 0.18.3. If you update with `git pull`, run `shaka reload` afterward.
+
 ### Fixed
 
-- `shaka reload` completes the setup. It installed the providers again but left out the rest of what `shaka init` and `shaka update` do: add the user files a new version ships, create missing folders, link Shaka's files and library, and register the MCP server. It then recorded the setup as current, so nothing pointed at the gap. If you update with `git pull` and `shaka reload`, you may lack `user/standing-orders.md`, new in 0.17; the next reload adds it.
-- `shaka init` and `shaka update` keep your Codex settings for Shaka's MCP server, such as the tool approvals you saved. They replaced the whole entry. On Claude Code they no longer print `Failed to register MCP server` when the server is already registered.
+- `shaka reload` now creates missing folders, links Shaka's files and library, registers the MCP server and adds missing user files. Earlier versions marked setup as complete after reinstalling only the providers. If you missed `user/standing-orders.md` when you upgraded to 0.17, the next reload adds it.
+- `shaka init` and `shaka update` preserve your Codex settings for Shaka's MCP server, including saved tool approvals. They used to replace the whole entry. On Claude Code they no longer print `Failed to register MCP server` when the server is already registered.
 - New Claude Code and Codex MCP registrations use the Shaka home selected during setup. Previously, the server could load tools from another home if the provider omitted `SHAKA_HOME`. Existing registrations keep their settings.
-- A user file that `shaka update` adds has the names from `config.json`. It had the default names, `Chief` and `Shaka`.
-- When a provider's commands cannot be installed or its MCP server cannot be registered, `shaka init`, `shaka update` and `shaka reload` exit with an error. Previously they printed the failure and recorded the setup as current. Now `shaka doctor` and the session-start context ask for a reload even if the failed setup was for the same version. Setup also stops if it cannot save your provider selection.
-- `shaka init` stops at a `config.json` that Shaka cannot load, and says what is wrong with it. It reported success, and `shaka reload` then asked for `shaka init` again.
+- `shaka update` uses the names in `config.json` for new user files. It previously used the default names, `Chief` and `Shaka`.
+- `shaka init`, `shaka update` and `shaka reload` exit with an error if Shaka cannot install a provider's commands or register its MCP server. Previously they printed the failure and recorded setup as current. Now `shaka doctor` and new sessions ask for a reload even if the failed setup was for the same version. Setup also stops if it cannot save your provider selection.
+- `shaka init` stops and explains the problem if it cannot load `config.json`. It used to report success, only for `shaka reload` to ask you to run `shaka init` again.
 
 ## [0.18.2] - 2026-12-21
 
@@ -628,7 +632,8 @@ Initial release. Core infrastructure for a provider-agnostic AI assistant framew
 - **E2E tests** — Docker-based end-to-end tests for both providers
 - **Unit tests** — 200+ tests covering core logic
 
-[Unreleased]: https://github.com/jgmontoya/shaka/compare/v0.18.2...HEAD
+[Unreleased]: https://github.com/jgmontoya/shaka/compare/v0.18.3...HEAD
+[0.18.3]: https://github.com/jgmontoya/shaka/compare/v0.18.2...v0.18.3
 [0.18.2]: https://github.com/jgmontoya/shaka/compare/v0.18.1...v0.18.2
 [0.18.1]: https://github.com/jgmontoya/shaka/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/jgmontoya/shaka/compare/v0.17.0...v0.18.0
