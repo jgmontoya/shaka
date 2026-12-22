@@ -38,6 +38,8 @@ export function makeRunShaka(testHome: string, entry = ENTRY) {
         CLAUDE_CONFIG_DIR: join(testUserHome, ".claude"),
         CODEX_HOME: join(testUserHome, ".codex"),
         PI_CODING_AGENT_DIR: join(testUserHome, ".pi", "agent"),
+        // `bun link` writes here, and prefers it to HOME when the shell sets it.
+        BUN_INSTALL: join(testUserHome, ".bun"),
         SHAKA_HOME: testHome,
         NO_COLOR: "1",
       },

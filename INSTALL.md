@@ -47,15 +47,17 @@ shaka doctor
 
 2. **Symlinks `system/`** — Points `~/.config/shaka/system/` to `<repo>/defaults/system/`. This means `git pull` or `shaka update` instantly updates the framework without copying files.
 
-3. **Links the shaka library** — Runs `bun link` so that hooks can `import { ... } from "shaka"` to access shared utilities (config, inference, etc.).
+   When switching checkouts, Shaka prepares the new link alongside the old one. On macOS and Linux a single rename replaces the old link. On Windows, Shaka moves the old junction aside and restores it if the second rename fails. If the process stops between those two renames, run `shaka reload` again to recreate the link.
 
-4. **Copies user templates** — Deploys starter files from `defaults/user/` to `~/.config/shaka/user/` (per-file, never overwrites existing files). New templates added in future versions are deployed automatically.
+3. **Links the shaka library** — Hooks import shared utilities from `"shaka"`. If `node_modules/shaka` in the Shaka home already points to this checkout, setup leaves it and Bun's global registration alone. Otherwise it runs `bun link` in the checkout and `bun link shaka` in the Shaka home.
+
+4. **Copies user templates** — Adds missing files from `defaults/user/` to `~/.config/shaka/user/`. Shaka uses a hard link to put each complete file in place without overwriting an existing file. If you keep `user/` on a separate volume, it must allow hard links within that directory for setup to add new templates.
 
 5. **Copies default config** — Creates `~/.config/shaka/config.json` if it doesn't exist.
 
 6. **Detects providers** (Claude Code, opencode, Codex, Pi) and installs hooks, tools, commands, skills, and agents for each one present.
 
-7. **Records the setup version** — Writes `.shaka-version` in the shaka home directory once every provider installs. `shaka reload` updates it, and `shaka doctor` and the session-start context ask for a reload when it differs from the installed files.
+7. **Records the setup version** — Writes `.shaka-version` in the Shaka home once every provider installs. Setup clears a matching record before it starts and keeps an older version for diagnostics. If setup fails or stops halfway, fix the reported problem and run `shaka reload`. It repeats these steps for the providers in `config.json`.
 
 ## Verifying Installation
 

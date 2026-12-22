@@ -1,10 +1,10 @@
 /**
- * The version whose code last set up the providers, kept in `.shaka-version` in
- * Shaka's home. `shaka init` and `shaka reload` record it when every provider
- * installs. A record that differs from the files means the providers were set up by
- * other code than the files now in place, as after an update by an older Shaka.
+ * A matching `.shaka-version` means setup completed with the installed code.
+ * Clear a match before changing the installation, and record this version
+ * only when the home and every provider are ready.
  */
 
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { getCurrentVersion } from "./version";
 
@@ -17,15 +17,25 @@ export interface StaleSetup {
   readonly recorded: string | null;
 }
 
+/** Keep an older version for diagnostics. A match would hide an interrupted or failed rerun. */
+export async function clearCurrentSetupVersion(shakaHome: string): Promise<void> {
+  if ((await readSetupVersion(shakaHome)) === getCurrentVersion()) {
+    await rm(join(shakaHome, SETUP_VERSION_FILE), { force: true });
+  }
+}
+
 /** Record that this version's code set up the providers. */
 export async function recordSetupVersion(shakaHome: string): Promise<void> {
   await Bun.write(join(shakaHome, SETUP_VERSION_FILE), `${getCurrentVersion()}\n`);
 }
 
 async function readSetupVersion(shakaHome: string): Promise<string | null> {
-  const file = Bun.file(join(shakaHome, SETUP_VERSION_FILE));
-  if (!(await file.exists())) return null;
-  return (await file.text()).trim() || null;
+  try {
+    return (await Bun.file(join(shakaHome, SETUP_VERSION_FILE)).text()).trim() || null;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
 }
 
 /** Both versions when the providers were set up by another version than the files; null otherwise. */

@@ -180,7 +180,7 @@ shaka init --pi               # Set up for Pi only
 shaka init --all              # Set up for all detected providers
 shaka update                  # Upgrade to latest release (tag-based)
 shaka uninstall               # Remove hooks and framework links; keep user data
-shaka reload                  # Re-discover hooks and regenerate provider configs
+shaka reload                  # Set Shaka up again, e.g. after adding a hook or a git pull
 shaka doctor                  # Check installation health
 shaka mcp serve               # Start MCP server (for Claude Code/Codex tool integration)
 shaka commands list            # Show all commands and status
@@ -214,9 +214,11 @@ shaka memory check            # Check knowledge and learning storage integrity
 3. Creates `user/`, `memory/`, `customizations/` directories
 4. Symlinks `system/` to the repo's `defaults/system/`
 5. Copies user file templates (`user.md`, `assistant.md`, `missions.md`, `goals.md`, `projects.md`, `tech-stack.md`, `standing-orders.md`)
-6. Registers the `shaka` package globally via `bun link`
-7. Installs hooks for selected providers
-8. Records in `.shaka-version` the version that set up the providers, once every provider installs. `shaka reload` records it too
+6. Links the `shaka` library into the Shaka home with `bun link` if it doesn't already point to this checkout
+7. Installs hooks and commands for selected providers, and registers the MCP server with Claude Code and Codex
+8. Records in `.shaka-version` the version that set up the providers, once step 7 succeeds for all of them
+
+`shaka reload` repeats steps 3 to 8 for the providers and names in `config.json`, without the questions.
 
 ### Upgrade Flow
 
@@ -229,7 +231,7 @@ shaka memory check            # Check knowledge and learning storage integrity
 5. Fast-forwards to the new tag and runs `bun install --frozen-lockfile`, which leaves `bun.lock` as released
 6. Runs the new version's init in a new process, so the new code sets up the providers
 
-When `.shaka-version` differs from the installed files, as after an update by Shaka 0.17 or earlier, `shaka doctor` and the session-start context ask you to run `shaka reload`.
+When `.shaka-version` is missing or differs from the installed version, `shaka doctor` and the session-start context ask you to run `shaka reload`. This can happen after a `git pull` or an incomplete setup, even if you are reinstalling the same version.
 
 ## Base Reasoning Framework
 

@@ -1,22 +1,21 @@
 /**
  * CLI handler for `shaka reload` command.
  *
- * Re-discovers hooks from system/hooks/ and customizations/hooks/,
- * then regenerates provider configurations (settings.json, opencode plugin).
- * Also reinstalls agents and skills symlinks.
+ * Sets Shaka up again from the files now in place, for the providers and names in
+ * config.json: the same setup as `shaka init`, without its questions.
  *
- * Use after adding, removing, or modifying hook files.
+ * Use after changing hooks, commands or standing orders, or after a `git pull`.
  */
 
 import { Command } from "commander";
 import { ensureConfigComplete, loadConfig, resolveShakaHome } from "../domain/config";
-import { recordSetupVersion } from "../domain/setup-version";
-import { installCommandsForProviders } from "../providers/command-orchestrator";
-import { warnAboutProviderHealth } from "../providers/health";
-import { createProvider, getEnabledProviderNames } from "../providers/registry";
-import type { ProviderConfigurer } from "../providers/types";
+import { getEnabledProviderNames } from "../providers/registry";
+import { InitService } from "../services/init-service";
+import { beginSetup, setUpProviders } from "./setup";
 
-async function reloadProviders(shakaHome: string): Promise<void> {
+async function reload(shakaHome: string): Promise<void> {
+  await beginSetup(shakaHome);
+
   // Backfill missing config fields (e.g., permissions added in v0.4.0)
   await ensureConfigComplete(shakaHome);
 
@@ -26,49 +25,27 @@ async function reloadProviders(shakaHome: string): Promise<void> {
     process.exit(1);
   }
 
-  const providerNames = getEnabledProviderNames(config);
-
-  if (providerNames.length === 0) {
+  const providers = getEnabledProviderNames(config);
+  if (providers.length === 0) {
     console.error("ERROR: No providers enabled in config. Run `shaka init` first.");
     process.exit(1);
   }
 
   console.log("Reloading configuration...\n");
 
-  const installedProviders: ProviderConfigurer[] = [];
-  const failedProviders: string[] = [];
-  for (const providerName of providerNames) {
-    const provider = createProvider(providerName);
-    const result = await provider.install({ shakaHome });
-    if (!result.ok) {
-      console.error(`  ✗ Failed to reload ${provider.label}: ${result.error.message}`);
-      failedProviders.push(providerName);
-    } else {
-      console.log(`  ✓ Reloaded ${provider.label} configuration`);
-      installedProviders.push(provider);
-    }
-  }
-
-  if (installedProviders.length > 0) {
-    await installCommandsForProviders(shakaHome, installedProviders);
-  }
-  await warnAboutProviderHealth(installedProviders, { shakaHome });
-
-  // Fail loudly on partial reloads — a half-wired provider is worse than an
-  // aborted run that says exactly what to fix.
-  if (failedProviders.length > 0) {
-    console.error(`\n❌ Reload incomplete — failed for: ${failedProviders.join(", ")}.`);
-    console.error("   Fix the error above, then re-run `shaka reload`.");
+  const home = await new InitService({ shakaHome }).setUpHome();
+  if (!home.ok) {
+    console.error(`ERROR: ${home.error.message}`);
     process.exit(1);
   }
 
-  await recordSetupVersion(shakaHome);
+  await setUpProviders(shakaHome, home.value, providers);
   console.log("\nDone. Restart your provider session to pick up changes.");
 }
 
 export function createReloadCommand(): Command {
   return new Command("reload")
-    .description("Reload provider configuration (hooks, agents, skills)")
+    .description("Set Shaka up again from its current files (hooks, skills, commands, user files)")
     .action(async () => {
       const shakaHome = resolveShakaHome({
         SHAKA_HOME: process.env.SHAKA_HOME,
@@ -77,6 +54,6 @@ export function createReloadCommand(): Command {
         USERPROFILE: process.env.USERPROFILE,
       });
 
-      await reloadProviders(shakaHome);
+      await reload(shakaHome);
     });
 }

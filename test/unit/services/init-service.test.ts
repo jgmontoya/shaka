@@ -1,19 +1,22 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { existsSync, writeFileSync } from "node:fs";
+import * as fs from "node:fs/promises";
 import { lstat, mkdir, readlink, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { Result } from "../../../src/domain/result";
 import { ok } from "../../../src/domain/result";
 import { resolveFromModule } from "../../../src/platform/paths";
 import { getProviderNames } from "../../../src/providers/registry";
-import { InitService } from "../../../src/services/init-service";
+import { InitService, renderUserTemplate } from "../../../src/services/init-service";
 
 describe("InitService", () => {
   const testHome = join(tmpdir(), "shaka-test-init");
   const defaultsPath = resolveFromModule(import.meta.url, "../../../defaults");
 
   // Mock bun link — always succeeds, never runs real bun link
-  const mockBunLink = async (): Promise<Result<void, Error>> => ok(undefined);
+  const mockBunLink = async (_cwd: string, _args: string[]): Promise<Result<void, Error>> =>
+    ok(undefined);
 
   function createService(overrides: Record<string, unknown> = {}) {
     return new InitService({
@@ -98,6 +101,40 @@ describe("InitService", () => {
       }
     });
 
+    test("keeps the previous hooks available when the replacement link cannot be created", async () => {
+      const service = createService();
+      await service.createDirectories();
+      const previous = join(testHome, "previous");
+      await Bun.write(join(previous, "hooks", "session-start.ts"), "old hook");
+      await symlink(previous, join(testHome, "system"), "junction");
+      const before = await fs.readdir(testHome);
+      const create = spyOn(fs, "symlink").mockRejectedValue(new Error("link creation denied"));
+      try {
+        const result = await service.linkSystem();
+        expect(result.ok).toBe(false);
+        if (!result.ok) expect(result.error.message).toContain("link creation denied");
+        expect(await Bun.file(join(testHome, "system", "hooks", "session-start.ts")).text()).toBe(
+          "old hook",
+        );
+        expect(await fs.readdir(testHome)).toEqual(before);
+      } finally {
+        create.mockRestore();
+      }
+    });
+
+    test("keeps the working system link when the new checkout lacks defaults/system", async () => {
+      const service = createService({ defaultsPath: join(testHome, "missing") });
+      await service.createDirectories();
+      const path = join(testHome, "system");
+      const previous = join(defaultsPath, "system");
+      await symlink(previous, path, "junction");
+      const before = await fs.readdir(testHome);
+
+      expect((await service.linkSystem()).ok).toBe(false);
+      expect(await readlink(path)).toBe(previous);
+      expect(await fs.readdir(testHome)).toEqual(before);
+    });
+
     test("replaces symlink with wrong target", async () => {
       const service = createService();
       await service.createDirectories();
@@ -152,6 +189,15 @@ describe("InitService", () => {
   });
 
   describe("copyUserTemplates", () => {
+    test("fails when the shipped templates cannot be read", async () => {
+      const service = new InitService({
+        shakaHome: testHome,
+        defaultsPath: join(testHome, "no-defaults"),
+      });
+
+      expect((await service.copyUserTemplates()).ok).toBe(false);
+    });
+
     test("copies all user templates on fresh install", async () => {
       const service = createService();
       await service.createDirectories();
@@ -236,6 +282,92 @@ describe("InitService", () => {
       const content = await Bun.file(join(testHome, "user", "user.md")).text();
       expect(content).toBe(customContent);
     });
+
+    test("explains the hard-link requirement without leaving a partial template", async () => {
+      const service = createService();
+      await service.createDirectories();
+      const userDir = join(testHome, "user");
+      const link = spyOn(fs, "link").mockRejectedValue(
+        Object.assign(new Error("operation not supported"), { code: "ENOTSUP", syscall: "link" }),
+      );
+      try {
+        const result = await service.copyUserTemplates();
+        expect(result.ok).toBe(false);
+        if (!result.ok) {
+          expect(result.error.message).toContain(userDir);
+          expect(result.error.message).toContain("hard links");
+          expect(result.error.message).toContain("operation not supported");
+        }
+        expect(await fs.readdir(userDir)).toEqual([]);
+      } finally {
+        link.mockRestore();
+      }
+    });
+
+    test("does not overwrite a user file that appears during the copy", async () => {
+      const service = createService();
+      await service.createDirectories();
+      const assistant = join(testHome, "user", "assistant.md");
+
+      // The names are read while a template is rendered, after Shaka saw that the file is missing.
+      const result = await service.copyUserTemplates({
+        principalName: "Javier",
+        get assistantName() {
+          if (!existsSync(assistant)) writeFileSync(assistant, "mine");
+          return "Shaka";
+        },
+      });
+
+      expect(await Bun.file(assistant).text()).toBe("mine");
+      expect(result.ok && result.value.includes(assistant)).toBe(false);
+    });
+
+    test.skipIf(process.platform === "win32")(
+      "leaves a user's link alone while the file it leads to is missing",
+      async () => {
+        const service = createService();
+        await service.createDirectories();
+        const missions = join(testHome, "user", "missions.md");
+        const unmounted = join(testHome, "not-mounted", "missions.md");
+        await symlink(unmounted, missions);
+
+        const result = await service.copyUserTemplates();
+
+        expect(await readlink(missions)).toBe(unmounted);
+        expect(result.ok && result.value.map((file) => basename(file))).toEqual(
+          expect.arrayContaining(["goals.md", "standing-orders.md", "user.md"]),
+        );
+        expect(result.ok && result.value.includes(missions)).toBe(false);
+      },
+    );
+
+    test.skipIf(process.platform === "win32")(
+      "writes a file again when the last attempt was cut short",
+      async () => {
+        const service = createService();
+        await service.createDirectories();
+        const copy = `
+          import { InitService } from ${JSON.stringify(join(import.meta.dir, "../../../src/services/init-service"))};
+          const service = new InitService(${JSON.stringify({ shakaHome: testHome, defaultsPath })});
+          process.exit((await service.copyUserTemplates()).ok ? 0 : 1);
+        `;
+        // assistant.md is larger than the 1024 bytes this shell lets a file have.
+        const cutShort = Bun.spawn([
+          "sh",
+          "-c",
+          'ulimit -f 2; exec "$0" -e "$1"',
+          process.execPath,
+          copy,
+        ]);
+        expect(await cutShort.exited).not.toBe(0);
+
+        expect((await service.copyUserTemplates()).ok).toBe(true);
+
+        const assistant = await Bun.file(join(testHome, "user", "assistant.md")).text();
+        const template = await Bun.file(join(defaultsPath, "user", "assistant.md.eta")).text();
+        expect(assistant).toBe(renderUserTemplate(template));
+      },
+    );
 
     test("copies new templates added in future versions", async () => {
       const service = createService();
@@ -339,29 +471,59 @@ describe("InitService", () => {
   });
 
   describe("linkLibrary", () => {
-    test("calls bun link twice — register then link shaka", async () => {
-      const calls: Array<{ cwd: string; args: string[] }> = [];
-      const trackingBunLink = async (cwd: string, args: string[]): Promise<Result<void, Error>> => {
-        calls.push({ cwd, args });
-        return ok(undefined);
-      };
+    test("reuses a link to this checkout without writing to Bun's global registry", async () => {
+      const repoRoot = join(testHome, "checkout");
+      const modules = join(testHome, "node_modules");
+      await mkdir(repoRoot, { recursive: true });
+      await mkdir(modules);
+      // Bun can create a relative link on Unix and a junction on Windows.
+      const target = process.platform === "win32" ? repoRoot : "../checkout";
+      await symlink(target, join(modules, "shaka"), "junction");
+      const runBunLink = mock(mockBunLink);
+      const service = createService({ repoRoot, runBunLink });
 
-      const service = createService({ runBunLink: trackingBunLink });
-      const result = await service.linkLibrary();
-
-      expect(result.ok).toBe(true);
-      expect(calls.length).toBe(2);
-
-      // First call: bun link (register globally) — from repo root
-      expect(calls[0]?.args).toEqual([]);
-
-      // Second call: bun link shaka (link at shakaHome)
-      expect(calls[1]?.cwd).toBe(testHome);
-      expect(calls[1]?.args).toEqual(["shaka"]);
+      expect((await service.linkLibrary()).ok).toBe(true);
+      expect(runBunLink).not.toHaveBeenCalled();
     });
+
+    test.each(["missing", "wrong", "dangling"])(
+      "registers the checkout and links the library when the link is %s",
+      async (state) => {
+        const repoRoot = resolveFromModule(import.meta.url, "../../..");
+        if (state !== "missing") {
+          const modules = join(testHome, "node_modules");
+          await mkdir(modules, { recursive: true });
+          const target = state === "wrong" ? defaultsPath : join(testHome, "gone");
+          await symlink(target, join(modules, "shaka"), "junction");
+        }
+        const runBunLink = mock(mockBunLink);
+        const service = createService({ repoRoot, runBunLink });
+
+        expect((await service.linkLibrary()).ok).toBe(true);
+        expect(runBunLink.mock.calls).toEqual([
+          [repoRoot, []],
+          [testHome, ["shaka"]],
+        ]);
+      },
+    );
   });
 
   describe("init", () => {
+    test("stops if config.json disappears before it can save the provider selection", async () => {
+      const service = createService();
+      const setUpHome = service.setUpHome.bind(service);
+      spyOn(service, "setUpHome").mockImplementation(async () => {
+        const home = await setUpHome();
+        await rm(join(testHome, "config.json"));
+        return home;
+      });
+
+      const result = await service.init({ providers: ["claude"] });
+
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error.message).toContain("Failed to update config providers");
+    });
+
     test("returns error when no providers detected", async () => {
       const service = createService({
         detectProviders: async () => ({ claude: false, opencode: false, codex: false, pi: false }),
@@ -396,6 +558,35 @@ describe("InitService", () => {
       expect(content.permissions).toEqual({ managed: true });
       expect(content.memory.recency_window_days).toBe(90);
       expect(content.assistant.name).toBe("Alfred");
+    });
+
+    test("stops at a config.json that Shaka cannot load, and names what is wrong", async () => {
+      const service = createService();
+      const { reasoning: _, ...config } = await Bun.file(join(defaultsPath, "config.json")).json();
+      await Bun.write(join(testHome, "config.json"), JSON.stringify(config));
+
+      const result = await service.init({
+        personalization: { principalName: "Master Bruce", assistantName: "Alfred" },
+      });
+
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.error.message).toContain(join(testHome, "config.json"));
+        expect(result.error.message).toContain("reasoning");
+      }
+      expect(await Bun.file(join(testHome, "user", "user.md")).exists()).toBe(false);
+    });
+
+    test.each([
+      ["saved", undefined],
+      ["new", { principalName: "Master Bruce", assistantName: "Alfred" }],
+    ])("stops at a config.json that is not JSON, with %s names", async (_, personalization) => {
+      await Bun.write(join(testHome, "config.json"), '{"version": ');
+
+      const result = await createService().init({ personalization });
+
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error.message).toContain(join(testHome, "config.json"));
     });
 
     test("succeeds with full flow on fresh install", async () => {
@@ -536,7 +727,11 @@ describe("InitService", () => {
 
       // User customizes a file
       await Bun.write(join(testHome, "user", "user.md"), "# Custom content");
-      await Bun.write(join(testHome, "config.json"), '{"version":"0.3.0","custom":true}');
+      const customConfig = await Bun.file(join(testHome, "config.json")).json();
+      await Bun.write(
+        join(testHome, "config.json"),
+        JSON.stringify({ ...customConfig, custom: true }),
+      );
 
       // Re-init
       const result = await service.init();

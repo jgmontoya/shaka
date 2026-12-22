@@ -135,6 +135,21 @@ beforeEach(async () => {
 });
 
 describe("shaka update", () => {
+  test("invalidates a previous setup of the target release if migration stops before init", async () => {
+    await release();
+    const marker = Bun.file(join(home, ".shaka-version"));
+    await Bun.write(marker, `${RELEASE}\n`);
+    const config = Bun.file(join(home, "config.json"));
+    await Bun.write(config, JSON.stringify({ ...(await config.json()), providers: {} }));
+
+    const result = update();
+
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("No providers enabled");
+    expect(git("describe", "--tags")).toBe(`v${RELEASE}`);
+    expect(await marker.exists()).toBe(false);
+  });
+
   test("leaves the clone clean, also when the release's lockfile lags its package.json", async () => {
     await release({ "package.json": packageJson(RELEASE, "workspace:^1.0.0") });
 

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { realpathSync } from "node:fs";
 import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { isBuiltin } from "node:module";
@@ -1814,37 +1814,97 @@ if (import.meta.main) {
   });
 
   describe("registerMcpServer", () => {
-    test("shells out to codex mcp add shaka", async () => {
-      let capturedArgs: string[] = [];
-      const mockRunCommand = async (args: string[]) => {
-        capturedArgs = args;
-        return { exitCode: 0, stderr: "" };
-      };
+    const user = { name: { type: "user", profile: null }, config: {}, version: "before" };
+    const registered = { mcp_servers: { shaka: { command: "custom", enabled: false } } };
 
-      const configurer = new CodexProviderConfigurer({
-        codexHome: testCodexHome,
-        runCommand: mockRunCommand,
+    function fakeCodex(layers: readonly unknown[], write = () => ({ status: "ok" })) {
+      const writes: unknown[] = [];
+      const configurer = makeConfigurer({
+        requestAppServer: async (method, params, options) => {
+          if (options.codexHome !== testCodexHome) throw new Error("Wrong Codex home");
+          if (method === "config/read") {
+            if (!(params as { includeLayers: boolean }).includeLayers) return {};
+            return { layers };
+          }
+          writes.push({ method, params });
+          return write();
+        },
       });
-      const result = await configurer.registerMcpServer();
-      expect(result.ok).toBe(true);
-      expect(capturedArgs).toEqual(["codex", "mcp", "add", "shaka", "--", "shaka", "mcp", "serve"]);
+      return { writes, configurer };
+    }
+
+    test("adds the server for the selected Shaka home only at the version Codex read", async () => {
+      const { configurer, writes } = fakeCodex([user]);
+      const shakaHome = join(testShakaHome, "home with spaces");
+
+      expect((await configurer.registerMcpServer({ shakaHome })).ok).toBe(true);
+      expect(writes).toEqual([
+        {
+          method: "config/value/write",
+          params: {
+            keyPath: "mcp_servers.shaka",
+            value: { command: "shaka", args: ["mcp", "serve"], env: { SHAKA_HOME: shakaHome } },
+            expectedVersion: "before",
+            mergeStrategy: "replace",
+          },
+        },
+      ]);
     });
 
-    test("returns error when command fails", async () => {
-      const mockRunCommand = async (_args: string[]) => ({
-        exitCode: 1,
-        stderr: "mcp add failed",
+    test("adds the user entry even if a project or profile has one", async () => {
+      const { writes, configurer } = fakeCodex([
+        { name: { type: "project" }, config: registered },
+        { name: { type: "user", profile: "work" }, config: registered, version: "profile" },
+        user,
+      ]);
+
+      expect((await configurer.registerMcpServer({ shakaHome: testShakaHome })).ok).toBe(true);
+      expect(writes).toHaveLength(1);
+    });
+
+    test("leaves a user registration and its settings alone, even when disabled", async () => {
+      const { writes, configurer } = fakeCodex([{ ...user, config: registered }]);
+
+      expect((await configurer.registerMcpServer({ shakaHome: testShakaHome })).ok).toBe(true);
+      expect(writes).toEqual([]);
+    });
+
+    test("warns when Codex saved the user entry but a higher-priority setting overrides it", async () => {
+      const { configurer, writes } = fakeCodex([user], () => ({ status: "okOverridden" }));
+      const warning = spyOn(console, "error").mockImplementation(() => {});
+      try {
+        expect((await configurer.registerMcpServer({ shakaHome: testShakaHome })).ok).toBe(true);
+        expect(writes).toHaveLength(1);
+        expect(warning).toHaveBeenCalledWith(expect.stringContaining("higher-priority"));
+      } finally {
+        warning.mockRestore();
+      }
+    });
+
+    test("fails when Codex does not confirm the write", async () => {
+      const { configurer } = fakeCodex([user], () => ({ status: "unexpected" }));
+      expect((await configurer.registerMcpServer({ shakaHome: testShakaHome })).ok).toBe(false);
+    });
+
+    test("stops on a concurrent edit without retrying the write", async () => {
+      const { writes, configurer } = fakeCodex([user], () => {
+        throw new Error("Configuration was modified since last read");
       });
 
-      const configurer = new CodexProviderConfigurer({
-        codexHome: testCodexHome,
-        runCommand: mockRunCommand,
-      });
-      const result = await configurer.registerMcpServer();
+      const result = await configurer.registerMcpServer({ shakaHome: testShakaHome });
       expect(result.ok).toBe(false);
-      if (!result.ok) {
-        expect(result.error.message).toContain("codex mcp add failed");
-      }
+      if (!result.ok) expect(result.error.message).toContain("modified since last read");
+      expect(writes).toHaveLength(1);
+    });
+
+    test.each([
+      { layers: [] },
+      { layers: [{ ...user, version: undefined }] },
+      { layers: [{ ...user, config: { mcp_servers: [] } }] },
+    ])("never writes on incomplete or invalid configuration data %j", async ({ layers }) => {
+      const { configurer, writes } = fakeCodex(layers);
+      expect((await configurer.registerMcpServer({ shakaHome: testShakaHome })).ok).toBe(false);
+      expect(writes).toEqual([]);
     });
   });
 

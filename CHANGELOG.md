@@ -6,6 +6,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 
 ## [Unreleased]
 
+### Fixed
+
+- `shaka reload` completes the setup. It installed the providers again but left out the rest of what `shaka init` and `shaka update` do: add the user files a new version ships, create missing folders, link Shaka's files and library, and register the MCP server. It then recorded the setup as current, so nothing pointed at the gap. If you update with `git pull` and `shaka reload`, you may lack `user/standing-orders.md`, new in 0.17; the next reload adds it.
+- `shaka init` and `shaka update` keep your Codex settings for Shaka's MCP server, such as the tool approvals you saved. They replaced the whole entry. On Claude Code they no longer print `Failed to register MCP server` when the server is already registered.
+- New Claude Code and Codex MCP registrations use the Shaka home selected during setup. Previously, the server could load tools from another home if the provider omitted `SHAKA_HOME`. Existing registrations keep their settings.
+- A user file that `shaka update` adds has the names from `config.json`. It had the default names, `Chief` and `Shaka`.
+- When a provider's commands cannot be installed or its MCP server cannot be registered, `shaka init`, `shaka update` and `shaka reload` exit with an error. Previously they printed the failure and recorded the setup as current. Now `shaka doctor` and the session-start context ask for a reload even if the failed setup was for the same version. Setup also stops if it cannot save your provider selection.
+- `shaka init` stops at a `config.json` that Shaka cannot load, and says what is wrong with it. It reported success, and `shaka reload` then asked for `shaka init` again.
+
 ## [0.18.2] - 2026-12-21
 
 From 0.18.1, run `shaka update`. From an earlier version, follow the 0.18.1 steps below; they bring you to this release. Before either, upgrade Bun if `bun --version` shows less than 1.2. The update to 0.18.2 runs the code of the version you have, which does not check.

@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join, parse } from "node:path";
 import { pathToFileURL } from "node:url";
-import { enableHooksFeature } from "../../../../src/providers/codex/cli";
+import { defaultRunCommand, enableHooksFeature } from "../../../../src/providers/codex/cli";
 
 async function runBunScriptWithTimeout(
   scriptPath: string,
@@ -58,6 +58,41 @@ describe("codex cli helpers", () => {
     } finally {
       console.log = originalLog;
       console.error = originalError;
+    }
+  });
+
+  test("a command given Codex's home uses it from outside every project, even if CODEX_HOME is relative", async () => {
+    const codexHome = await realpath(await mkdtemp(join(tmpdir(), "shaka-codex-home-")));
+    const original = process.env.CODEX_HOME;
+    try {
+      process.env.CODEX_HOME = "codex";
+      const report =
+        'console.error(JSON.stringify([process.cwd(), require("node:path").resolve(process.env.CODEX_HOME)]))';
+
+      const { stderr } = await defaultRunCommand([process.execPath, "-e", report], codexHome);
+
+      expect(JSON.parse(stderr)).toEqual([parse(codexHome).root, codexHome]);
+    } finally {
+      if (original === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = original;
+      await rm(codexHome, { recursive: true, force: true });
+    }
+  });
+
+  test("a command given Codex's home is found through a relative PATH entry", async () => {
+    const bunFolder = dirname(process.execPath);
+    const cwd = process.cwd();
+    const { PATH } = process.env;
+    try {
+      process.chdir(dirname(bunFolder));
+      process.env.PATH = basename(bunFolder);
+
+      const { exitCode } = await defaultRunCommand([basename(process.execPath), "-v"], tmpdir());
+
+      expect(exitCode).toBe(0);
+    } finally {
+      process.chdir(cwd);
+      process.env.PATH = PATH;
     }
   });
 

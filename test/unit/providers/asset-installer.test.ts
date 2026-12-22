@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
 import { lstat, mkdir, readdir, readlink, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -107,6 +108,33 @@ describe("asset-installer", () => {
       // Should now point to correct target
       const newTarget = await readlink(linkPath);
       expect(newTarget).toBe(testSourceDir);
+    });
+
+    test("keeps the previous assets when publishing the new link fails", async () => {
+      const previous = join(testTargetDir, "previous");
+      await mkdir(previous, { recursive: true });
+      await Bun.write(join(previous, "agent.md"), "old agent");
+      const path = join(testTargetDir, "shaka");
+      await symlink(previous, path, "junction");
+      const before = await readdir(testTargetDir);
+      const rename = fs.renameSync;
+      let failed = false;
+      const publish = spyOn(fs, "renameSync").mockImplementation((from, to) => {
+        if (to === path && !failed) {
+          failed = true;
+          throw new Error("cannot publish link");
+        }
+        rename(from, to);
+      });
+      try {
+        await expect(installAssetSymlink(testSourceDir, testTargetDir)).rejects.toThrow(
+          "cannot publish link",
+        );
+        expect(await Bun.file(join(path, "agent.md")).text()).toBe("old agent");
+        expect((await readdir(testTargetDir)).sort()).toEqual(before.sort());
+      } finally {
+        publish.mockRestore();
+      }
     });
 
     test("leaves correct symlink unchanged", async () => {
