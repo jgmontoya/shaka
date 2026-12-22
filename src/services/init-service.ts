@@ -1,5 +1,5 @@
 /**
- * Init service for `shaka init` command.
+ * Init service for the `shaka init` and `shaka reload` commands.
  *
  * Creates user-owned directories, symlinks system/ to the repo's defaults,
  * copies user templates (per-file, never overwrites), links the shaka library,

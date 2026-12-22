@@ -69,7 +69,7 @@ describe("command-orchestrator", () => {
     expect(opencodeConfig.commands).toEqual(claudeConfig.commands);
   });
 
-  test("provider failure does not block other providers", async () => {
+  test("provider failure is returned, and does not block other providers", async () => {
     await Bun.write(
       join(testHome, "system", "commands", "deploy.md"),
       "---\ndescription: Deploy\n---\nBody",
@@ -80,7 +80,9 @@ describe("command-orchestrator", () => {
     });
     const healthy = mockProvider("opencode");
 
-    await installCommandsForProviders(testHome, [failing, healthy]);
+    const failed = await installCommandsForProviders(testHome, [failing, healthy]);
+
+    expect(failed).toEqual([failing]);
 
     // Healthy provider still got called
     expect(healthy.calls).toHaveLength(1);

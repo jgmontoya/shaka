@@ -8,16 +8,14 @@
 import { createInterface } from "node:readline";
 import { Command } from "commander";
 import { loadConfig, resolveShakaHome } from "../domain/config";
-import { recordSetupVersion } from "../domain/setup-version";
 import { findNewerLocalTag, getGitRef } from "../domain/version";
 import { resolveFromModule } from "../platform/paths";
-import { installCommandsForProviders } from "../providers/command-orchestrator";
-import { warnAboutProviderHealth } from "../providers/health";
 import { createProvider, getProviderNames } from "../providers/registry";
-import type { ProviderConfigurer, ProviderName } from "../providers/types";
+import type { ProviderName } from "../providers/types";
 import { type InitResult, InitService, type Personalization } from "../services/init-service";
 import { type DetectedProviders, detectInstalledProviders } from "../services/provider-detection";
 import { printOpencodeSummarizationHint } from "./hints";
+import { setUpProviders } from "./setup";
 
 function prompt(message: string): Promise<string> {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
@@ -188,63 +186,6 @@ function logProviderStatus(providers: InitResult["providers"]): void {
   }
 }
 
-async function installProviders(
-  providers: InitResult["providers"],
-  shakaHome: string,
-): Promise<string[]> {
-  const installedProviders: ProviderConfigurer[] = [];
-  const failedProviders: string[] = [];
-
-  for (const name of getProviderNames()) {
-    if (providers[name].installed) {
-      const provider = createProvider(name);
-      const result = await provider.install({ shakaHome });
-      if (!result.ok) {
-        console.error(`  ✗ Failed to install ${name} configuration: ${result.error.message}`);
-        failedProviders.push(name);
-      } else {
-        console.log(`  ✓ Installed ${name} configuration`);
-        installedProviders.push(provider);
-      }
-    }
-  }
-
-  // Install commands via orchestrator (discovery + manifest written once)
-  if (installedProviders.length > 0) {
-    await installCommandsForProviders(shakaHome, installedProviders);
-  }
-
-  // Register MCP server for providers that support it
-  for (const provider of installedProviders) {
-    const mcpResult = await provider.registerMcpServer?.({ shakaHome });
-    if (mcpResult && !mcpResult.ok) {
-      console.error(
-        `  ✗ Failed to register MCP server for ${provider.label}: ${mcpResult.error.message}`,
-      );
-    } else if (mcpResult?.ok) {
-      console.log(`  ✓ Registered Shaka MCP server with ${provider.label}`);
-    }
-  }
-  await warnAboutProviderHealth(installedProviders, { shakaHome });
-
-  return failedProviders;
-}
-
-function logCreatedItems(result: InitResult): void {
-  if (result.symlinks.length > 0) {
-    console.log("\nLinked:");
-    for (const link of result.symlinks) {
-      console.log(`  ${link}`);
-    }
-  }
-  if (result.files.length > 0) {
-    console.log("\nCreated files:");
-    for (const file of result.files) {
-      console.log(`  ${file}`);
-    }
-  }
-}
-
 async function logVersionInfo(result: InitResult): Promise<void> {
   const repoRoot = resolveFromModule(import.meta.url, "../..");
   const ref = await getGitRef(repoRoot);
@@ -307,19 +248,13 @@ export function createInitCommand(): Command {
         process.exit(1);
       }
 
-      logProviderStatus(result.value.providers);
-      const failedProviders = await installProviders(result.value.providers, shakaHome);
-      logCreatedItems(result.value);
-
-      // Fail loudly on partial installs — a half-wired provider is worse
-      // than an aborted run that says exactly what to fix.
-      if (failedProviders.length > 0) {
-        console.error(`\n❌ Init incomplete — install failed for: ${failedProviders.join(", ")}.`);
-        console.error("   Fix the error above, then re-run `shaka init` or `shaka reload`.");
-        process.exit(1);
-      }
-
-      await recordSetupVersion(shakaHome);
+      const { providers } = result.value;
+      logProviderStatus(providers);
+      await setUpProviders(
+        shakaHome,
+        result.value,
+        getProviderNames().filter((name) => providers[name].installed),
+      );
       await logVersionInfo(result.value);
       await printOpencodeSummarizationHint(shakaHome);
     });

@@ -11,7 +11,7 @@ import { readManifest, writeManifest } from "./command-manifest";
 import type { ProviderConfigurer } from "./types";
 
 /**
- * Install commands across all given providers.
+ * Install commands across all given providers. Returns the providers where that failed.
  *
  * 1. Read manifest (once)
  * 2. Discover commands (once)
@@ -21,7 +21,7 @@ import type { ProviderConfigurer } from "./types";
 export async function installCommandsForProviders(
   shakaHome: string,
   providers: ProviderConfigurer[],
-): Promise<void> {
+): Promise<ProviderConfigurer[]> {
   const shakaConfig = await loadConfig(shakaHome);
   const disabled = shakaConfig?.commands?.disabled;
 
@@ -32,10 +32,12 @@ export async function installCommandsForProviders(
     console.error(`  ⚠ Skipped command "${e.name}" — ${e.error}\n    → ${e.sourcePath}`);
   }
 
+  const failed: ProviderConfigurer[] = [];
   for (const provider of providers) {
     try {
       await provider.commands.install({ commands, manifest });
     } catch (e) {
+      failed.push(provider);
       console.error(
         `  ⚠ Command installation failed for ${provider.name}: ${e instanceof Error ? e.message : String(e)}`,
       );
@@ -54,4 +56,5 @@ export async function installCommandsForProviders(
   }
 
   await writeManifest(shakaHome, { global, scoped });
+  return failed;
 }
