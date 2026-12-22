@@ -7,6 +7,7 @@
 
 import { homedir } from "node:os";
 import { getCurrentVersion } from "../../domain/version";
+import { codexInvocation } from "./cli";
 
 const CODEX_APP_SERVER = ["codex", "app-server"];
 // `hooks/list` answered in 0.6 s in experiment 101; the margin covers a cold start.
@@ -132,10 +133,11 @@ function parseHookError(error: unknown): CodexHookError {
 export async function requestCodexAppServer(
   method: string,
   params: unknown,
-  options: { command: string[]; timeoutMs: number },
+  options: { command: string[]; timeoutMs: number; codexHome?: string },
 ): Promise<unknown> {
   const deadline = AbortSignal.timeout(options.timeoutMs);
-  const proc = Bun.spawn(options.command, {
+  const proc = Bun.spawn({
+    ...codexInvocation(options.command, options.codexHome),
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",

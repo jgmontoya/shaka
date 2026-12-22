@@ -11,13 +11,16 @@ import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /**
- * Resolve an executable using the process's current PATH.
+ * Return an absolute path to an executable on the process's current PATH.
  *
  * Bun.which may use the startup environment when PATH is implicit, so pass
  * the current value explicitly when callers have changed process.env.PATH.
  */
 export function whichOnCurrentPath(executable: string): string | null {
-  return Bun.which(executable, { PATH: process.env.PATH ?? "" });
+  const match = Bun.which(executable, { PATH: process.env.PATH ?? "" });
+  // On Windows a relative PATH entry can yield a relative match. Resolve it
+  // here so a child with a different working directory runs the same file.
+  return match && !isAbsolute(match) ? resolve(match) : match;
 }
 
 /**
