@@ -152,13 +152,13 @@ The MCP server (`shaka mcp serve`) implements:
 - `tools/list` — enumerate the resolved tool set (`system/tools/` plus `customizations/tools/` overrides)
 - `tools/call` — execute and return results
 
-Claude Code registration (run once per machine):
+For each enabled provider, `shaka init` and `shaka update` add a missing user-level `shaka` server. A new entry sets `SHAKA_HOME` to the absolute path used at setup so the server finds the same tools even if its parent omits that variable. Existing entries keep their settings and tool approvals. If you move your Shaka home or have an older registration, check the server's environment in the provider and update `SHAKA_HOME` there if needed.
 
-```bash
-claude mcp add shaka -s user -- shaka mcp serve
-```
+Shaka accepts Claude Code's duplicate-server message for the user scope. Shaka reports other registration errors.
 
-Codex registration is handled automatically by `shaka init --codex`; the entry lives in `~/.codex/config.toml` under `[mcp_servers.shaka]`.
+For Codex, Shaka reads the base user layer through `codex app-server` and supplies that layer's version when writing `mcp_servers.shaka`. If Codex saves the entry but a higher-priority setting overrides it, setup warns and continues. If Codex reports a conflicting edit, Shaka reports the error and leaves the registration alone.
+
+When adding a missing server, avoid editing Codex's `config.toml` until setup finishes. Codex 0.179.0 [checks the version](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/app-server/src/config_manager_service.rs#L336-L355) before a [separate file update](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/core/src/config/edit.rs#L818-L860). A simultaneous edit after that check can be lost. Reverting the Shaka checkout leaves provider settings in place.
 
 ### Native bridges (opencode + Pi)
 

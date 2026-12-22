@@ -1102,7 +1102,7 @@ console.log("custom");
         runCommand: mockRunCommand,
       });
 
-      const result = await configurer.registerMcpServer();
+      const result = await configurer.registerMcpServer({ shakaHome: testShakaHome });
 
       expect(result.ok).toBe(true);
       expect(calls).toHaveLength(1);
@@ -1113,6 +1113,8 @@ console.log("custom");
         "shaka",
         "-s",
         "user",
+        "--env",
+        `SHAKA_HOME=${testShakaHome}`,
         "--",
         "shaka",
         "mcp",
@@ -1120,21 +1122,38 @@ console.log("custom");
       ]);
     });
 
-    test("returns error when claude mcp add fails", async () => {
+    test("succeeds when the server is already registered", async () => {
+      const configurer = new ClaudeProviderConfigurer({
+        claudeHome: testClaudeHome,
+        runCommand: async () => ({
+          exitCode: 1,
+          stderr: "MCP server shaka already exists in user config",
+        }),
+      });
+
+      expect((await configurer.registerMcpServer({ shakaHome: testShakaHome })).ok).toBe(true);
+    });
+
+    test.each([
+      "command not found",
+      'MCP server "shaka" may not have been saved: /dir already exists here/.claude.json could not be read',
+      "MCP server shaka already exists in project config",
+    ])("reports a failed registration: %s", async (stderr) => {
       const mockRunCommand = async () => ({
         exitCode: 1,
-        stderr: "command not found",
+        stderr,
       });
       const configurer = new ClaudeProviderConfigurer({
         claudeHome: testClaudeHome,
         runCommand: mockRunCommand,
       });
 
-      const result = await configurer.registerMcpServer();
+      const result = await configurer.registerMcpServer({ shakaHome: testShakaHome });
 
       expect(result.ok).toBe(false);
       if (!result.ok) {
         expect(result.error.message).toContain("claude mcp add failed");
+        expect(result.error.message).toContain(stderr);
       }
     });
   });
@@ -1158,19 +1177,25 @@ console.log("custom");
       expect(calls[0]).toEqual(["claude", "mcp", "remove", "shaka", "-s", "user"]);
     });
 
-    test("succeeds even if server not found", async () => {
-      const mockRunCommand = async () => ({
-        exitCode: 1,
-        stderr: "Server shaka not found",
-      });
+    test.each(["Server shaka not found", 'No MCP server named "shaka" in user scope\n'])(
+      "accepts a missing registration: %s",
+      async (stderr) => {
+        const configurer = new ClaudeProviderConfigurer({
+          claudeHome: testClaudeHome,
+          runCommand: async () => ({ exitCode: 1, stderr }),
+        });
+
+        expect((await configurer.unregisterMcpServer()).ok).toBe(true);
+      },
+    );
+
+    test("reports a missing command during removal", async () => {
       const configurer = new ClaudeProviderConfigurer({
         claudeHome: testClaudeHome,
-        runCommand: mockRunCommand,
+        runCommand: async () => ({ exitCode: 1, stderr: "command not found" }),
       });
 
-      const result = await configurer.unregisterMcpServer();
-
-      expect(result.ok).toBe(true);
+      expect((await configurer.unregisterMcpServer()).ok).toBe(false);
     });
   });
 });

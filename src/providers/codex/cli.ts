@@ -53,31 +53,6 @@ export async function enableHooksFeature(runCommand: CodexCommandRunner): Promis
   }
 }
 
-export async function registerCodexMcpServer(
-  runCommand: CodexCommandRunner,
-): Promise<Result<void, Error>> {
-  try {
-    const { exitCode, stderr } = await runCommand([
-      "codex",
-      "mcp",
-      "add",
-      "shaka",
-      "--",
-      "shaka",
-      "mcp",
-      "serve",
-    ]);
-    if (exitCode !== 0) {
-      return err(new Error(`codex mcp add failed (exit ${exitCode}): ${stderr}`));
-    }
-    return ok(undefined);
-  } catch (e) {
-    return err(
-      new Error(`Failed to register MCP server: ${e instanceof Error ? e.message : String(e)}`),
-    );
-  }
-}
-
 export async function unregisterCodexMcpServer(
   runCommand: CodexCommandRunner,
 ): Promise<Result<void, Error>> {

@@ -1,8 +1,5 @@
 /**
- * Ask the installed Codex questions through `codex app-server`, which speaks JSON-RPC over stdio.
- *
- * Shaka uses it to learn which hooks Codex will run: Codex skips a hook the user has not approved,
- * and only its terminal UI tells the user so.
+ * Use `codex app-server` over stdio for hook status and version-checked MCP registration.
  */
 
 import { homedir } from "node:os";
@@ -11,7 +8,7 @@ import { codexInvocation } from "./cli";
 
 const CODEX_APP_SERVER = ["codex", "app-server"];
 // `hooks/list` answered in 0.6 s in experiment 101; the margin covers a cold start.
-const HOOKS_LIST_TIMEOUT_MS = 10_000;
+const REQUEST_TIMEOUT_MS = 10_000;
 const INITIALIZE_ID = 1;
 const REQUEST_ID = 2;
 
@@ -66,7 +63,7 @@ export async function listCodexHooks(command = CODEX_APP_SERVER): Promise<CodexH
   const result = await requestCodexAppServer(
     "hooks/list",
     { cwds: [homedir()] },
-    { command, timeoutMs: HOOKS_LIST_TIMEOUT_MS },
+    { command, timeoutMs: REQUEST_TIMEOUT_MS },
   );
   if (!isRecord(result) || !Array.isArray(result.data)) {
     throw new Error("codex app-server sent an unexpected hooks/list result");
@@ -123,6 +120,59 @@ function parseHookError(error: unknown): CodexHookError {
     );
   }
   return { path: error.path, message: error.message };
+}
+
+/**
+ * `codex mcp add` replaces an existing server, including saved tool approvals.
+ * Skip an existing entry. Ask Codex to reject a stale version when adding one.
+ * Codex 0.179.0 checks the version before writing, without locking out other writers.
+ */
+export async function registerCodexMcpServer(
+  codexHome: string,
+  shakaHome: string,
+  request = requestCodexAppServer,
+): Promise<"existing" | "ok" | "okOverridden"> {
+  const options = { command: CODEX_APP_SERVER, codexHome, timeoutMs: REQUEST_TIMEOUT_MS };
+  const result = await request("config/read", { includeLayers: true }, options);
+  if (!isRecord(result) || !Array.isArray(result.layers)) {
+    throw new Error("Codex did not return configuration layers");
+  }
+  // A project or named profile can have its own server. Only the base user layer counts.
+  const user = result.layers.find(
+    (layer: unknown) =>
+      isRecord(layer) &&
+      isRecord(layer.name) &&
+      layer.name.type === "user" &&
+      layer.name.profile == null,
+  );
+  if (
+    !isRecord(user) ||
+    !isRecord(user.config) ||
+    typeof user.version !== "string" ||
+    !user.version
+  ) {
+    throw new Error("Codex did not return a versioned user configuration");
+  }
+  const servers = user.config.mcp_servers;
+  if (servers !== undefined) {
+    if (!isRecord(servers)) throw new Error("Codex returned invalid MCP server settings");
+    if (Object.hasOwn(servers, "shaka")) return "existing";
+  }
+
+  const written = await request(
+    "config/value/write",
+    {
+      keyPath: "mcp_servers.shaka",
+      value: { command: "shaka", args: ["mcp", "serve"], env: { SHAKA_HOME: shakaHome } },
+      expectedVersion: user.version,
+      mergeStrategy: "replace",
+    },
+    options,
+  );
+  if (!isRecord(written) || (written.status !== "ok" && written.status !== "okOverridden")) {
+    throw new Error("Codex did not confirm the Shaka MCP registration");
+  }
+  return written.status;
 }
 
 /**

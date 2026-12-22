@@ -282,9 +282,9 @@ export class ClaudeProviderConfigurer implements ProviderConfigurer {
   /**
    * Register the Shaka MCP server with Claude Code.
    * Uses `claude mcp add` for correct config format and scope handling.
-   * Idempotent — re-adding the same name overwrites the existing entry.
+   * It refuses a name it already has, which leaves the existing entry as it is.
    */
-  async registerMcpServer(): Promise<Result<void, Error>> {
+  async registerMcpServer({ shakaHome }: InstallConfig): Promise<Result<void, Error>> {
     try {
       const { exitCode, stderr } = await this.runCommand([
         "claude",
@@ -293,12 +293,16 @@ export class ClaudeProviderConfigurer implements ProviderConfigurer {
         "shaka",
         "-s",
         "user",
+        "--env",
+        `SHAKA_HOME=${shakaHome}`,
         "--",
         "shaka",
         "mcp",
         "serve",
       ]);
-      if (exitCode !== 0) {
+      const duplicate =
+        exitCode === 1 && stderr.trim() === "MCP server shaka already exists in user config";
+      if (exitCode !== 0 && !duplicate) {
         return err(new Error(`claude mcp add failed (exit ${exitCode}): ${stderr}`));
       }
       return ok(undefined);
@@ -322,8 +326,12 @@ export class ClaudeProviderConfigurer implements ProviderConfigurer {
         "-s",
         "user",
       ]);
-      // Exit code non-zero is OK if server doesn't exist
-      if (exitCode !== 0 && !stderr.includes("not found")) {
+      const message = stderr.trim();
+      const missing =
+        exitCode === 1 &&
+        (message === 'No MCP server named "shaka" in user scope' ||
+          message === "Server shaka not found");
+      if (exitCode !== 0 && !missing) {
         return err(new Error(`claude mcp remove failed (exit ${exitCode}): ${stderr}`));
       }
       return ok(undefined);

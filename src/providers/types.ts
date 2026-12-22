@@ -106,8 +106,8 @@ export interface ProviderConfigurer {
   /** Provider-specific health checks that are not install-file checks. */
   checkHealth?(config: InstallConfig): Promise<ProviderHealthItem[]>;
 
-  /** Register MCP server with this provider (e.g., `claude mcp add`, `codex mcp add`) */
-  registerMcpServer?(): Promise<Result<void, Error>>;
+  /** Register the MCP server for this home, leaving an existing entry intact. */
+  registerMcpServer?(config: InstallConfig): Promise<Result<void, Error>>;
 
   /** Unregister MCP server from this provider */
   unregisterMcpServer?(): Promise<Result<void, Error>>;

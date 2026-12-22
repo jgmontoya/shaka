@@ -216,7 +216,7 @@ async function installProviders(
 
   // Register MCP server for providers that support it
   for (const provider of installedProviders) {
-    const mcpResult = await provider.registerMcpServer?.();
+    const mcpResult = await provider.registerMcpServer?.({ shakaHome });
     if (mcpResult && !mcpResult.ok) {
       console.error(
         `  ✗ Failed to register MCP server for ${provider.label}: ${mcpResult.error.message}`,

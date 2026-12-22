@@ -66,6 +66,14 @@ fi
 section "Init"
 shaka init --all --defaults
 
+SHAKA_HOME="${XDG_CONFIG_HOME:-$HOME/.config}/shaka"
+if codex mcp get shaka --json | jq -e --arg home "$SHAKA_HOME" '.transport.env.SHAKA_HOME == $home' >/dev/null; then
+  pass "Codex registered the MCP server with the selected Shaka home"
+else
+  fail "Codex's MCP registration lacks the selected SHAKA_HOME"
+  exit 1
+fi
+
 # ── Hook registration ─────────────────────────────────────────────────
 
 section "Hook registration"
@@ -314,7 +322,6 @@ fi
 
 section "Commands"
 
-SHAKA_HOME="${XDG_CONFIG_HOME:-$HOME/.config}/shaka"
 MANIFEST="$SHAKA_HOME/commands-manifest.json"
 
 # Bundled code-review skill installed as Codex skill

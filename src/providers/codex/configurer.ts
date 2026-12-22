@@ -33,12 +33,17 @@ import type {
   ProviderHealthItem,
 } from "../types";
 import { checkAgentTomls, generateAgentTomls, removeAgentTomls } from "./agents";
-import { type CodexHookList, type CodexHookLister, listCodexHooks } from "./app-server";
+import {
+  type CodexHookList,
+  type CodexHookLister,
+  listCodexHooks,
+  registerCodexMcpServer,
+  requestCodexAppServer,
+} from "./app-server";
 import {
   type CodexCommandRunner,
   defaultRunCommand,
   enableHooksFeature,
-  registerCodexMcpServer,
   unregisterCodexMcpServer,
 } from "./cli";
 import { checkCodexCommands, installCodexCommands, uninstallCodexCommands } from "./commands";
@@ -251,18 +256,21 @@ export class CodexProviderConfigurer implements ProviderConfigurer {
   private readonly codexHome: string;
   private readonly runCommand: CodexCommandRunner;
   private readonly listHooks: CodexHookLister;
+  private readonly requestAppServer: typeof requestCodexAppServer;
 
   constructor(options?: {
     codexHome?: string;
     skillsDir?: string;
     runCommand?: CodexCommandRunner;
     listHooks?: CodexHookLister;
+    requestAppServer?: typeof requestCodexAppServer;
   }) {
     this.codexHome = options?.codexHome ?? findCodexHome();
     // Codex uses ~/.agents/skills/ for user-level skills
     this.skillsDir = options?.skillsDir ?? join(homedir(), ".agents", "skills");
     this.runCommand = options?.runCommand ?? defaultRunCommand;
     this.listHooks = options?.listHooks ?? listCodexHooks;
+    this.requestAppServer = options?.requestAppServer ?? requestCodexAppServer;
   }
 
   isInstalled(): boolean {
@@ -546,13 +554,18 @@ export class CodexProviderConfigurer implements ProviderConfigurer {
     return { ok: true };
   }
 
-  /**
-   * Register the Shaka MCP server with Codex.
-   * Uses `codex mcp add` for correct config format.
-   * Idempotent — re-adding the same name overwrites the existing entry.
-   */
-  async registerMcpServer(): Promise<Result<void, Error>> {
-    return registerCodexMcpServer(this.runCommand);
+  async registerMcpServer({ shakaHome }: InstallConfig): Promise<Result<void, Error>> {
+    try {
+      const status = await registerCodexMcpServer(this.codexHome, shakaHome, this.requestAppServer);
+      if (status === "okOverridden") {
+        console.error(
+          "  ⚠ Codex saved Shaka's MCP server in the user config, but a higher-priority setting overrides it.",
+        );
+      }
+      return ok(undefined);
+    } catch (e) {
+      return err(e instanceof Error ? e : new Error(String(e)));
+    }
   }
 
   /**

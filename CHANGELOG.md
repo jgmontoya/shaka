@@ -6,6 +6,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 
 ## [Unreleased]
 
+### Fixed
+
+- `shaka init` and `shaka update` keep your Codex settings for Shaka's MCP server, such as the tool approvals you saved. They replaced the whole entry. On Claude Code they no longer print `Failed to register MCP server` when the server is already registered.
+- New Claude Code and Codex MCP registrations use the Shaka home selected during setup. Previously, the server could load tools from another home if the provider omitted `SHAKA_HOME`. Existing registrations keep their settings.
+
 ## [0.18.2] - 2026-12-21
 
 From 0.18.1, run `shaka update`. From an earlier version, follow the 0.18.1 steps below; they bring you to this release. Before either, upgrade Bun if `bun --version` shows less than 1.2. The update to 0.18.2 runs the code of the version you have, which does not check.

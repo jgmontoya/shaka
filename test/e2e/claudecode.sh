@@ -50,6 +50,13 @@ fi
 section "Init"
 shaka init --all --defaults
 
+if claude mcp get shaka | sed 's/^[[:space:]]*//' | grep -Fxq "SHAKA_HOME=$SHAKA_HOME"; then
+  pass "Claude Code registered the MCP server with the selected Shaka home"
+else
+  fail "Claude Code's MCP registration lacks the selected SHAKA_HOME"
+  exit 1
+fi
+
 # ── Hook registration ─────────────────────────────────────────────────
 
 section "Hook registration"
