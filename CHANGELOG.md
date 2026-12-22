@@ -10,6 +10,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 
 - `shaka init` and `shaka update` keep your Codex settings for Shaka's MCP server, such as the tool approvals you saved. They replaced the whole entry. On Claude Code they no longer print `Failed to register MCP server` when the server is already registered.
 - New Claude Code and Codex MCP registrations use the Shaka home selected during setup. Previously, the server could load tools from another home if the provider omitted `SHAKA_HOME`. Existing registrations keep their settings.
+- A user file that `shaka update` adds has the names from `config.json`. It had the default names, `Chief` and `Shaka`.
+- `shaka init` stops at a `config.json` that Shaka cannot load, and says what is wrong with it. It reported success, and `shaka reload` then asked for `shaka init` again.
 
 ## [0.18.2] - 2026-12-21
 

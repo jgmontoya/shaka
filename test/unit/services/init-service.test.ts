@@ -509,6 +509,21 @@ describe("InitService", () => {
   });
 
   describe("init", () => {
+    test("stops if config.json disappears before it can save the provider selection", async () => {
+      const service = createService();
+      const setUpHome = service.setUpHome.bind(service);
+      spyOn(service, "setUpHome").mockImplementation(async () => {
+        const home = await setUpHome();
+        await rm(join(testHome, "config.json"));
+        return home;
+      });
+
+      const result = await service.init({ providers: ["claude"] });
+
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error.message).toContain("Failed to update config providers");
+    });
+
     test("returns error when no providers detected", async () => {
       const service = createService({
         detectProviders: async () => ({ claude: false, opencode: false, codex: false, pi: false }),
@@ -543,6 +558,35 @@ describe("InitService", () => {
       expect(content.permissions).toEqual({ managed: true });
       expect(content.memory.recency_window_days).toBe(90);
       expect(content.assistant.name).toBe("Alfred");
+    });
+
+    test("stops at a config.json that Shaka cannot load, and names what is wrong", async () => {
+      const service = createService();
+      const { reasoning: _, ...config } = await Bun.file(join(defaultsPath, "config.json")).json();
+      await Bun.write(join(testHome, "config.json"), JSON.stringify(config));
+
+      const result = await service.init({
+        personalization: { principalName: "Master Bruce", assistantName: "Alfred" },
+      });
+
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.error.message).toContain(join(testHome, "config.json"));
+        expect(result.error.message).toContain("reasoning");
+      }
+      expect(await Bun.file(join(testHome, "user", "user.md")).exists()).toBe(false);
+    });
+
+    test.each([
+      ["saved", undefined],
+      ["new", { principalName: "Master Bruce", assistantName: "Alfred" }],
+    ])("stops at a config.json that is not JSON, with %s names", async (_, personalization) => {
+      await Bun.write(join(testHome, "config.json"), '{"version": ');
+
+      const result = await createService().init({ personalization });
+
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error.message).toContain(join(testHome, "config.json"));
     });
 
     test("succeeds with full flow on fresh install", async () => {
@@ -683,7 +727,11 @@ describe("InitService", () => {
 
       // User customizes a file
       await Bun.write(join(testHome, "user", "user.md"), "# Custom content");
-      await Bun.write(join(testHome, "config.json"), '{"version":"0.3.0","custom":true}');
+      const customConfig = await Bun.file(join(testHome, "config.json")).json();
+      await Bun.write(
+        join(testHome, "config.json"),
+        JSON.stringify({ ...customConfig, custom: true }),
+      );
 
       // Re-init
       const result = await service.init();

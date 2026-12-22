@@ -9,7 +9,7 @@
 import { mkdir, readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { Eta } from "eta";
-import { ensureConfigComplete } from "../domain/config";
+import { ensureConfigComplete, validateConfig } from "../domain/config";
 import { err, ok, type Result } from "../domain/result";
 import { getCurrentVersion } from "../domain/version";
 import { createFileAtomically } from "../memory/learning-file";
@@ -48,11 +48,15 @@ export interface InitOptions {
   personalization?: Personalization;
 }
 
-export interface InitResult {
-  providers: Record<ProviderName, { detected: boolean; installed: boolean }>;
+/** What setting up Shaka's home put in place. */
+export interface HomeSetup {
   directories: string[];
   files: string[];
   symlinks: string[];
+}
+
+export interface InitResult extends HomeSetup {
+  providers: Record<ProviderName, { detected: boolean; installed: boolean }>;
   currentVersion: string;
 }
 
@@ -270,21 +274,18 @@ export class InitService {
    */
   async updateConfigProviders(providers: ProviderName[]): Promise<Result<void, Error>> {
     const configPath = join(this.shakaHome, "config.json");
-    const file = Bun.file(configPath);
-
-    if (!(await file.exists())) return ok(undefined);
 
     try {
-      const config = await file.json();
-      if (config.providers) {
-        for (const name of getProviderNames()) {
-          config.providers[name] = {
-            ...config.providers[name],
-            enabled: providers.includes(name),
-          };
-        }
-        await Bun.write(configPath, `${JSON.stringify(config, null, 2)}\n`);
+      const config = await Bun.file(configPath).json();
+      const validated = validateConfig(config);
+      if (!validated.ok) throw validated.error;
+      for (const name of getProviderNames()) {
+        config.providers[name] = {
+          ...config.providers[name],
+          enabled: providers.includes(name),
+        };
       }
+      await Bun.write(configPath, `${JSON.stringify(config, null, 2)}\n`);
       return ok(undefined);
     } catch (e) {
       return err(
@@ -332,21 +333,35 @@ export class InitService {
     return getProviderNames().filter((name) => detected[name]);
   }
 
-  /**
-   * Run full initialization.
-   */
-  async init(options: InitOptions = {}): Promise<Result<InitResult, Error>> {
-    const detected = await this.detectProviders();
-    const currentVersion = getCurrentVersion();
+  /** Put a complete config.json in place, and return the names in it. */
+  private async setUpConfig(
+    personalization: Personalization | undefined,
+  ): Promise<Result<{ files: string[]; names: Personalization }, Error>> {
+    const configPath = join(this.shakaHome, "config.json");
+    try {
+      const files = await this.copyDefaultConfig(personalization);
+      if (!files.ok) return files;
+      await ensureConfigComplete(this.shakaHome);
 
-    const toInstall = this.resolveProviders(options.providers, detected);
-
-    if (toInstall.length === 0) {
+      const config = validateConfig(await Bun.file(configPath).json());
+      if (!config.ok) throw config.error;
+      const { principal, assistant } = config.value;
+      const names = { principalName: principal.name, assistantName: assistant.name };
+      return ok({ files: files.value, names });
+    } catch (e) {
       return err(
-        new Error("No AI providers detected. Install Claude Code, opencode, Codex, or Pi first."),
+        new Error(
+          `Cannot use ${configPath}: ${e instanceof Error ? e.message : String(e)}. Fix the file, or delete it to start from the defaults.`,
+        ),
       );
     }
+  }
 
+  /**
+   * Bring Shaka's home up to this version: its folders, links, user files and config.json.
+   * Existing user files are kept, and config.json only gains the fields it lacks.
+   */
+  async setUpHome(personalization?: Personalization): Promise<Result<HomeSetup, Error>> {
     // 1. Create user-owned directories
     const directories = await this.createDirectories();
     if (!directories.ok) return directories;
@@ -361,35 +376,48 @@ export class InitService {
       return err(new Error(`Library link failed: ${linkResult.error.message}`));
     }
 
-    // 4. Copy user templates (per-file, no overwrite, render .eta with names)
-    const userFiles = await this.copyUserTemplates(options.personalization);
+    // 4. Copy config.json (no overwrite, inject names if provided), and complete an existing one
+    const config = await this.setUpConfig(personalization);
+    if (!config.ok) return config;
+
+    // 5. Copy user templates (per-file, no overwrite, render .eta with the names in config.json)
+    const userFiles = await this.copyUserTemplates(config.value.names);
     if (!userFiles.ok) return userFiles;
 
-    // 5. Copy config.json (no overwrite, inject names if provided), and give an
-    // existing one the fields this version added
-    const configFiles = await this.copyDefaultConfig(options.personalization);
-    if (!configFiles.ok) return configFiles;
-    await ensureConfigComplete(this.shakaHome);
+    return ok({
+      directories: directories.value,
+      files: [...userFiles.value, ...config.value.files],
+      symlinks: symlinks.value,
+    });
+  }
 
-    // 6. Persist provider selection to config.json
-    await this.updateConfigProviders(toInstall);
+  /**
+   * Run full initialization: set up the home, then persist the provider selection.
+   */
+  async init(options: InitOptions = {}): Promise<Result<InitResult, Error>> {
+    const detected = await this.detectProviders();
+    const toInstall = this.resolveProviders(options.providers, detected);
 
-    const providerResult = {} as InitResult["providers"];
+    if (toInstall.length === 0) {
+      return err(
+        new Error("No AI providers detected. Install Claude Code, opencode, Codex, or Pi first."),
+      );
+    }
+
+    const home = await this.setUpHome(options.personalization);
+    if (!home.ok) return home;
+
+    const saved = await this.updateConfigProviders(toInstall);
+    if (!saved.ok) return saved;
+
+    const providers = {} as InitResult["providers"];
     for (const name of getProviderNames()) {
-      providerResult[name] = {
+      providers[name] = {
         detected: detected[name],
         installed: toInstall.includes(name),
       };
     }
 
-    const result: InitResult = {
-      providers: providerResult,
-      directories: directories.value,
-      files: [...userFiles.value, ...configFiles.value],
-      symlinks: symlinks.value,
-      currentVersion,
-    };
-
-    return ok(result);
+    return ok({ ...home.value, providers, currentVersion: getCurrentVersion() });
   }
 }
