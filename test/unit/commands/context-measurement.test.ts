@@ -8,6 +8,7 @@ import { writeLearnings } from "../../../src/memory/learning-store";
 import type { LearningEntry } from "../../../src/memory/learnings";
 import { SESSION_CONTEXT_BUDGET_BYTES } from "../../../src/memory/session-context";
 import { testCwd, testCwds } from "../../helpers/memory-path";
+import { makeRunShaka } from "../../helpers/run-shaka";
 
 const testDir = join(tmpdir(), `shaka-test-context-${process.pid}`);
 const cwd = testCwd("/projects/myapp");
@@ -117,6 +118,21 @@ describe("collectMeasurements", () => {
   });
 
   describe("format reminder measurement", () => {
+    test("doctor reports the startup total alone after a CLI opt-out", async () => {
+      await setupMinimalHome(testDir);
+      const runShaka = makeRunShaka(testDir);
+      expect(runShaka(["config", "set", "reasoning.enabled=false"]).status).toBe(0);
+
+      const { status, stdout } = runShaka(["doctor", "--context"]);
+
+      expect(status).toBe(0);
+      expect(stdout).toContain("Format reminders are disabled");
+      expect(stdout).not.toContain("Format Reminder (FULL)");
+      const startup = stdout.match(/SESSION START TOTAL: ([\d,]+)/)?.[1];
+      expect(startup).toBeDefined();
+      expect(stdout.match(/│ TOTAL\s+│\s+([\d,]+)/)?.[1]).toBe(startup);
+    });
+
     test("does not charge for classification or reminders when reasoning is disabled", async () => {
       const config = makeConfig({ reasoning: { enabled: false } });
       await Bun.write(join(testDir, "config.json"), JSON.stringify(config));

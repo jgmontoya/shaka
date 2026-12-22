@@ -166,35 +166,23 @@ function printSessionStart(sessionStart: SessionContext): void {
   console.log();
 }
 
-function printMeasurement(m: ContextMeasurement): void {
-  console.log("╔══════════════════════════════════════════════════════════════════╗");
-  console.log("║          SHAKA CONTEXT INJECTION MEASUREMENT                     ║");
-  console.log("╚══════════════════════════════════════════════════════════════════╝");
-  console.log();
-  console.log(`📍 SHAKA_HOME: ${m.shakaHome}`);
-  console.log(`📍 CWD: ${m.cwd}`);
-  console.log(`📅 Measured at: ${new Date().toLocaleString()}`);
-  console.log();
-
-  printSessionStart(m.sessionStart);
-
-  // ─── USER PROMPT SUBMIT BREAKDOWN ────────────────────────────────────────
-
+function printFormatReminder(reminder: FormatReminderComponents | null): void {
   console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
   console.log("  📝 USER PROMPT SUBMIT HOOK (prompt.submit → UserPromptSubmit)");
-  if (!m.formatReminder) {
-    console.log("  Format reminders are disabled. Only session start contributes to the total.");
-    return;
-  }
-  console.log("  Classifies user prompts, skipping subagents, task notifications and T3 relays.");
+  console.log(
+    reminder
+      ? "  Classifies user prompts, skipping subagents, task notifications and T3 relays."
+      : "  Format reminders are disabled in the default hook.",
+  );
   console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
   console.log();
+  if (!reminder) return;
 
   for (const c of [
-    m.formatReminder.full,
-    m.formatReminder.iteration,
-    m.formatReminder.minimal,
-    m.formatReminder.classificationPrompt,
+    reminder.full,
+    reminder.iteration,
+    reminder.minimal,
+    reminder.classificationPrompt,
   ]) {
     const tokens = estimateTokens(c.chars);
     const isInternal = c.hook.includes("internal");
@@ -207,6 +195,20 @@ function printMeasurement(m: ContextMeasurement): void {
 
   console.log("  Each classified prompt gets one reminder. The estimate below assumes FULL.");
   console.log();
+}
+
+function printMeasurement(m: ContextMeasurement): void {
+  console.log("╔══════════════════════════════════════════════════════════════════╗");
+  console.log("║          SHAKA CONTEXT INJECTION MEASUREMENT                     ║");
+  console.log("╚══════════════════════════════════════════════════════════════════╝");
+  console.log();
+  console.log(`📍 SHAKA_HOME: ${m.shakaHome}`);
+  console.log(`📍 CWD: ${m.cwd}`);
+  console.log(`📅 Measured at: ${new Date().toLocaleString()}`);
+  console.log();
+
+  printSessionStart(m.sessionStart);
+  printFormatReminder(m.formatReminder);
 
   // ─── TOTAL COST PER SESSION ──────────────────────────────────────────────
 
@@ -215,23 +217,27 @@ function printMeasurement(m: ContextMeasurement): void {
   console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
   console.log();
 
-  const fullReminderChars = m.formatReminder.full.chars;
   const typicalMessages = 20;
+  const reminderChars = (m.formatReminder?.full.chars ?? 0) * typicalMessages;
 
-  console.log(`  Scenario: ${typicalMessages} classified prompts at FULL depth`);
-  console.log();
+  if (m.formatReminder) {
+    console.log(`  Scenario: ${typicalMessages} classified prompts at FULL depth`);
+    console.log();
+  }
   console.log("  ┌────────────────────────────┬──────────────┬──────────────────┐");
   console.log("  │ Component                  │ Bytes/Chars  │ ~Tokens          │");
   console.log("  ├────────────────────────────┼──────────────┼──────────────────┤");
   console.log(
     `  │ Session Start (once)       │ ${fmt(m.sessionStart.bytes).padStart(12)} │ ${fmt(estimateTokens(m.sessionStart.bytes)).padStart(16)} │`,
   );
-  console.log(
-    `  │ Format Reminder (×${typicalMessages})      │ ${fmt(fullReminderChars * typicalMessages).padStart(12)} │ ${fmt(estimateTokens(fullReminderChars * typicalMessages)).padStart(16)} │`,
-  );
+  if (m.formatReminder) {
+    console.log(
+      `  │ Format Reminder (×${typicalMessages})      │ ${fmt(reminderChars).padStart(12)} │ ${fmt(estimateTokens(reminderChars)).padStart(16)} │`,
+    );
+  }
   console.log("  ├────────────────────────────┼──────────────┼──────────────────┤");
 
-  const totalSession = m.sessionStart.bytes + fullReminderChars * typicalMessages;
+  const totalSession = m.sessionStart.bytes + reminderChars;
   console.log(
     `  │ TOTAL                      │ ${fmt(totalSession).padStart(12)} │ ${fmt(estimateTokens(totalSession)).padStart(16)} │`,
   );

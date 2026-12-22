@@ -155,12 +155,12 @@ Files in `~/.config/shaka/user/` are loaded at session start:
 Override any system file by copying it to `customizations/`:
 
 ```bash
-# Customize the reasoning framework
-cp ~/.config/shaka/system/base-reasoning-framework.md \
-   ~/.config/shaka/customizations/base-reasoning-framework.md
+# Customize the reasoning core loaded at session start
+cp ~/.config/shaka/system/reasoning-core.md \
+   ~/.config/shaka/customizations/reasoning-core.md
 
 # Edit your version
-$EDITOR ~/.config/shaka/customizations/base-reasoning-framework.md
+$EDITOR ~/.config/shaka/customizations/reasoning-core.md
 ```
 
 Files in `customizations/` take precedence over `system/`.

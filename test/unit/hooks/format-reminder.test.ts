@@ -298,6 +298,18 @@ describe("format-reminder classification outcomes", () => {
     expect(await classifyEvents()).toEqual([]);
   });
 
+  test("a string value cannot disable reasoning", async () => {
+    const path = join(home, "config.json");
+    const config = await Bun.file(path).json();
+    config.reasoning.enabled = "false";
+    await Bun.write(path, JSON.stringify(config));
+
+    const result = await runHook(promptInput("review this design"), home);
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("DEPTH: FULL");
+  });
+
   test.skipIf(process.platform === "win32")(
     "classifies a user quoting a machine prompt",
     async () => {
@@ -306,16 +318,23 @@ describe("format-reminder classification outcomes", () => {
       });
 
       expect(result.stdout).toContain("DEPTH: ITERATION");
-      expect(await Bun.file(join(home, "claude-calls")).text()).toBe("call\n");
-      expect(await classifyEvents()).toEqual([
-        expect.objectContaining({
-          operation: "classify",
-          outcome: "ok",
-          attempts: [expect.objectContaining({ provider: "claude", ok: true })],
-        }),
-      ]);
     },
   );
+
+  test.skipIf(process.platform === "win32")("records a classification the model made", async () => {
+    await runHook(promptInput("tweak the padding"), home, {
+      classification: JSON.stringify({ depth: "ITERATION", capabilities: [], thinking: [] }),
+    });
+
+    expect(await Bun.file(join(home, "claude-calls")).text()).toBe("call\n");
+    expect(await classifyEvents()).toEqual([
+      expect.objectContaining({
+        operation: "classify",
+        outcome: "ok",
+        attempts: [expect.objectContaining({ provider: "claude", ok: true })],
+      }),
+    ]);
+  });
 
   test("records which session the classification belongs to", async () => {
     await runHook(

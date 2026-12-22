@@ -68,6 +68,9 @@ hook skips classification, so it makes no model call, writes no classification
 event and sends no format reminder. Memory, standing orders and other hooks
 keep working.
 
+Only a boolean `false` in a valid configuration disables the framework. If
+Shaka cannot load the configuration, it uses the default behavior.
+
 Run `shaka config set reasoning.enabled=true` to restore both. Start a new
 session after either change. A running conversation can still contain
 instructions from earlier turns. If you replaced either hook, your copy

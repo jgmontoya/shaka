@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { Eta } from "eta";
 import {
   appendMemoryEvent,
+  getAssistantName,
   type InferenceResult,
   inference,
   isMachinePrompt,
@@ -362,8 +363,7 @@ async function main(): Promise<void> {
   const input = await readStdin();
   if (!input) return;
 
-  const config = await loadConfig(shakaHome);
-  if (!isReasoningEnabled(config)) return;
+  if (!isReasoningEnabled(await loadConfig(shakaHome))) return;
 
   let classification = FALLBACK_CLASSIFICATION;
   let origin: PromptOrigin = {};
@@ -373,7 +373,7 @@ async function main(): Promise<void> {
     if (!prompt || isMachinePrompt(prompt)) return;
     origin = promptOrigin(data);
 
-    const assistantName = config?.assistant?.name ?? "Shaka";
+    const assistantName = await getAssistantName(shakaHome);
     classification = await classifyPrompt(shakaHome, prompt);
     console.log(await buildReminder(shakaHome, classification.result, assistantName));
   } catch {
