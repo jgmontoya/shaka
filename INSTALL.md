@@ -57,7 +57,7 @@ shaka doctor
 
 6. **Detects providers** (Claude Code, opencode, Codex, Pi) and installs hooks, tools, commands, skills, and agents for each one present.
 
-7. **Records the setup version** — Writes `.shaka-version` in the shaka home directory once every provider installs. `shaka reload` updates it, and `shaka doctor` and the session-start context ask for a reload when it differs from the installed files.
+7. **Records the setup version** — Writes `.shaka-version` in the Shaka home once every provider installs. Setup clears a matching record before it starts and keeps an older version for diagnostics. If setup fails or stops halfway, fix the reported problem and run `shaka reload`. It repeats these steps for the providers in `config.json`.
 
 ## Verifying Installation
 

@@ -11,9 +11,11 @@ import { Command } from "commander";
 import { ensureConfigComplete, loadConfig, resolveShakaHome } from "../domain/config";
 import { getEnabledProviderNames } from "../providers/registry";
 import { InitService } from "../services/init-service";
-import { setUpProviders } from "./setup";
+import { beginSetup, setUpProviders } from "./setup";
 
 async function reload(shakaHome: string): Promise<void> {
+  await beginSetup(shakaHome);
+
   // Backfill missing config fields (e.g., permissions added in v0.4.0)
   await ensureConfigComplete(shakaHome);
 

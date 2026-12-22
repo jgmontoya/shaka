@@ -4,12 +4,24 @@
  * reads config.json.
  */
 
-import { recordSetupVersion } from "../domain/setup-version";
+import { clearCurrentSetupVersion, recordSetupVersion } from "../domain/setup-version";
 import { installCommandsForProviders } from "../providers/command-orchestrator";
 import { warnAboutProviderHealth } from "../providers/health";
 import { createProvider } from "../providers/registry";
 import type { ProviderConfigurer, ProviderName } from "../providers/types";
 import type { HomeSetup } from "../services/init-service";
+
+/** Invalidate an earlier success before the command can change any setup files. */
+export async function beginSetup(shakaHome: string): Promise<void> {
+  try {
+    await clearCurrentSetupVersion(shakaHome);
+  } catch (error) {
+    console.error(
+      `ERROR: Cannot clear the setup version: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    process.exit(1);
+  }
+}
 
 /** Install each provider, with its commands and MCP server. Returns the labels of those not fully set up. */
 async function installProviders(names: ProviderName[], shakaHome: string): Promise<string[]> {

@@ -29,6 +29,7 @@ import { resolveFromModule } from "../platform/paths";
 import { type ProcessResult, runProcess } from "../platform/process-runner";
 import { getEnabledProviderNames } from "../providers/registry";
 import { printOpencodeSummarizationHint } from "./hints";
+import { beginSetup } from "./setup";
 
 /** A plain install can rewrite bun.lock, and git then refuses to fast-forward the next update. */
 const INSTALL = ["install", "--frozen-lockfile"];
@@ -208,6 +209,8 @@ async function installPackages(repoRoot: string, tag: string, shakaHome: string)
 async function checkoutAndInit(repoRoot: string, tag: string, shakaHome: string): Promise<boolean> {
   console.log(`Updating to ${tag}...`);
   await fastForward(repoRoot, tag);
+  // Compare with the release now on disk, preserving the version we're upgrading from.
+  await beginSetup(shakaHome);
 
   console.log("Installing dependencies...");
   await installPackages(repoRoot, tag, shakaHome);

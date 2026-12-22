@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmod, mkdir, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { findStaleSetup, recordSetupVersion } from "../../../src/domain/setup-version";
 import { getCurrentVersion } from "../../../src/domain/version";
 import { makeRunShaka } from "../../helpers/run-shaka";
 
@@ -48,6 +49,35 @@ async function reloadWithClis(scripts: Record<string, string>) {
 }
 
 describe("shaka reload", () => {
+  test.each([getCurrentVersion(), "0.1.0"])(
+    "on invalid config, keeps the record for %s only if it is stale",
+    async (version) => {
+      await Bun.write(SETUP_VERSION, `${version}\n`);
+      await Bun.write(join(TEST_HOME, "config.json"), "{");
+
+      expect(runShaka(["reload"]).status).toBe(1);
+      const stale = await findStaleSetup(TEST_HOME);
+      expect(stale?.recorded).toBe(version === getCurrentVersion() ? null : version);
+    },
+  );
+
+  test("clears a matching record when config migration finds no enabled providers", async () => {
+    await recordSetupVersion(TEST_HOME);
+    const file = Bun.file(join(TEST_HOME, "config.json"));
+    const config = await file.json();
+    delete config.permissions;
+    config.providers.claude.enabled = false;
+    await Bun.write(file, JSON.stringify(config));
+
+    const result = runShaka(["reload"]);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("No providers enabled");
+    expect((await file.json()).permissions).toEqual({ managed: true });
+    expect(await findStaleSetup(TEST_HOME)).not.toBeNull();
+    expect(await Bun.file(join(TEST_HOME, "user", "user.md")).exists()).toBe(false);
+  });
+
   test("adds the user files this version ships, and keeps the ones already there", async () => {
     await Bun.write(join(TEST_HOME, "user", "goals.md"), "# My goals\n");
 
@@ -91,6 +121,30 @@ describe("shaka reload", () => {
       expect((await Bun.file(SETUP_VERSION).text()).trim()).toBe("0.1.0");
     },
   );
+
+  test.skipIf(process.platform === "win32")(
+    "flags a failed MCP registration even if this version previously completed setup",
+    async () => {
+      await recordSetupVersion(TEST_HOME);
+
+      const result = await reloadWithClis({ claude: 'echo "disk full" >&2; exit 1' });
+
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("disk full");
+      expect(await findStaleSetup(TEST_HOME)).not.toBeNull();
+    },
+  );
+
+  test("flags a same-version failure before provider installation starts", async () => {
+    await recordSetupVersion(TEST_HOME);
+    await mkdir(join(TEST_HOME, "system"));
+
+    const result = runShaka(["reload"]);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("exists as a real directory");
+    expect(await findStaleSetup(TEST_HOME)).not.toBeNull();
+  });
 
   test.skipIf(process.platform === "win32")(
     "keeps the previous record when a command cannot be installed",

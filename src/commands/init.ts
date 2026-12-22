@@ -15,7 +15,7 @@ import type { ProviderName } from "../providers/types";
 import { type InitResult, InitService, type Personalization } from "../services/init-service";
 import { type DetectedProviders, detectInstalledProviders } from "../services/provider-detection";
 import { printOpencodeSummarizationHint } from "./hints";
-import { setUpProviders } from "./setup";
+import { beginSetup, setUpProviders } from "./setup";
 
 function prompt(message: string): Promise<string> {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
@@ -236,6 +236,7 @@ export function createInitCommand(): Command {
 
       console.log();
 
+      await beginSetup(shakaHome);
       const initService = new InitService({ shakaHome });
       const result = await initService.init({
         providers: selectedProviders,

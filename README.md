@@ -231,7 +231,7 @@ shaka memory check            # Check knowledge and learning storage integrity
 5. Fast-forwards to the new tag and runs `bun install --frozen-lockfile`, which leaves `bun.lock` as released
 6. Runs the new version's init in a new process, so the new code sets up the providers
 
-When `.shaka-version` differs from the installed files, as after an update by Shaka 0.17 or earlier, `shaka doctor` and the session-start context ask you to run `shaka reload`.
+When `.shaka-version` is missing or differs from the installed version, `shaka doctor` and the session-start context ask you to run `shaka reload`. This can happen after a `git pull` or an incomplete setup, even if you are reinstalling the same version.
 
 ## Base Reasoning Framework
 
