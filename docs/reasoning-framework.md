@@ -57,8 +57,17 @@ Depth is determined automatically based on the request.
 
 ## Configuration
 
-`reasoning.enabled` remains in `config.json` for compatibility. The default
-startup and prompt-submit hooks ignore this setting.
+The framework is on by default. Run `shaka config set reasoning.enabled=false`
+to turn it off. The default session-start hook omits the core and the reference
+to the full framework, including customized copies. The default prompt-submit
+hook skips classification, so it makes no model call, writes no classification
+event and sends no format reminder. Memory, standing orders and other hooks
+keep working.
+
+Run `shaka config set reasoning.enabled=true` to restore both. Start a new
+session after either change. A running conversation can still contain
+instructions from earlier turns. If you replaced either hook, your copy
+controls its behavior.
 
 ## Customization
 

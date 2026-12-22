@@ -237,6 +237,8 @@ When `.shaka-version` is missing or differs from the installed version, `shaka d
 
 Shaka uses a structured reasoning framework inspired by [PAI's Algorithm](https://github.com/danielmiessler/TheAlgorithm). The default framework asks the AI to work through 7 phases — OBSERVE, THINK, PLAN, BUILD, EXECUTE, VERIFY, LEARN — and define testable success criteria (ISC) before acting. Session start loads `reasoning-core.md`, a summary of about 2.3 KB, with a pointer to the full framework.
 
+To keep memory and standing orders without the reasoning framework or per-prompt classification, run `shaka config set reasoning.enabled=false` and start a new session. Set it back to `true` to restore both.
+
 To customize what loads at session start, copy `system/reasoning-core.md` to `customizations/` and edit. For details, see [Reasoning Framework](docs/reasoning-framework.md).
 
 ## Core Concepts

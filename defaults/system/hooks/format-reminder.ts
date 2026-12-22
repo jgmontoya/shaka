@@ -16,10 +16,11 @@ import { join } from "node:path";
 import { Eta } from "eta";
 import {
   appendMemoryEvent,
-  getAssistantName,
   type InferenceResult,
   inference,
+  isReasoningEnabled,
   isSubagent,
+  loadConfig,
   resolveShakaHome,
 } from "shaka";
 import { parse as parseYaml } from "yaml";
@@ -360,6 +361,9 @@ async function main(): Promise<void> {
   const input = await readStdin();
   if (!input) return;
 
+  const config = await loadConfig(shakaHome);
+  if (!isReasoningEnabled(config)) return;
+
   let classification = FALLBACK_CLASSIFICATION;
   let origin: PromptOrigin = {};
   try {
@@ -368,7 +372,7 @@ async function main(): Promise<void> {
     if (!prompt) return;
     origin = promptOrigin(data);
 
-    const assistantName = await getAssistantName(shakaHome);
+    const assistantName = config?.assistant?.name ?? "Shaka";
     classification = await classifyPrompt(shakaHome, prompt);
     console.log(await buildReminder(shakaHome, classification.result, assistantName));
   } catch {

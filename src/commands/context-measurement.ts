@@ -9,7 +9,7 @@
  */
 
 import { join } from "node:path";
-import { resolveShakaHome } from "../domain/config";
+import { isReasoningEnabled, loadConfig, resolveShakaHome } from "../domain/config";
 import {
   assembleSessionContext,
   SESSION_CONTEXT_BUDGET_BYTES,
@@ -36,7 +36,7 @@ export interface ContextMeasurement {
   shakaHome: string;
   cwd: string;
   sessionStart: SessionContext;
-  formatReminder: FormatReminderComponents;
+  formatReminder: FormatReminderComponents | null;
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -72,7 +72,9 @@ async function fileText(path: string): Promise<string> {
 
 // ─── Measurement functions ───────────────────────────────────────────────────
 
-async function measureFormatReminder(shakaHome: string): Promise<FormatReminderComponents> {
+async function measureFormatReminder(shakaHome: string): Promise<FormatReminderComponents | null> {
+  if (!isReasoningEnabled(await loadConfig(shakaHome))) return null;
+
   const templatesDir = join(shakaHome, "system", "templates");
 
   const fullRaw = await fileText(join(templatesDir, "reminder-full.eta"));
@@ -180,6 +182,10 @@ function printMeasurement(m: ContextMeasurement): void {
 
   console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
   console.log("  📝 USER PROMPT SUBMIT HOOK (prompt.submit → UserPromptSubmit)");
+  if (!m.formatReminder) {
+    console.log("  Format reminders are disabled. Only session start contributes to the total.");
+    return;
+  }
   console.log("  Fires on EVERY user message. Classifies depth, injects reminder.");
   console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
   console.log();

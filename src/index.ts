@@ -18,6 +18,7 @@ export {
   getAssistantName,
   getPrincipalName,
   getSummarizationModel,
+  isReasoningEnabled,
   isSubagent,
   isUnmodifiedTemplate,
   loadConfig,

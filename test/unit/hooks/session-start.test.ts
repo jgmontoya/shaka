@@ -22,12 +22,12 @@ describe("emitted session context", () => {
   let projectDir: string;
   const workers: Bun.Subprocess[] = [];
 
-  async function writeConfig(): Promise<void> {
+  async function writeConfig(reasoning = { enabled: true }): Promise<void> {
     await Bun.write(
       join(shakaHome, "config.json"),
       JSON.stringify({
         version: "0.15.0",
-        reasoning: { enabled: true },
+        reasoning,
         permissions: { managed: true },
         providers: { claude: { enabled: false }, opencode: { enabled: false } },
         assistant: { name: "TestBot" },
@@ -401,6 +401,19 @@ if (import.meta.main) {
       expect(context).toContain(await protocolText());
       expect(context).toContain("- NEW-ORDER");
     }, 15_000);
+  });
+
+  test("disabling reasoning keeps identity and memory instructions without the core or reference", async () => {
+    await writeConfig({ enabled: false });
+    await Bun.write(join(shakaHome, "customizations/reasoning-core.md"), "CUSTOM_CORE_CONTEXT");
+
+    const context = await runHook();
+
+    expect(context).toContain("TestBot");
+    expect(context).toContain("## Using memory");
+    expect(context).not.toContain("CUSTOM_CORE_CONTEXT");
+    expect(context).not.toContain("Shaka Reasoning Core");
+    expect(context).not.toContain("base-reasoning-framework.md");
   });
 
   test("a customized reasoning core replaces the shipped core", async () => {

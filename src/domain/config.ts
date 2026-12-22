@@ -192,6 +192,11 @@ export async function getPrincipalName(shakaHome?: string): Promise<string> {
   return config?.principal?.name ?? "User";
 }
 
+/** A missing or unreadable config keeps the default framework active. */
+export function isReasoningEnabled(config: ShakaConfig | null): boolean {
+  return config?.reasoning.enabled !== false;
+}
+
 /**
  * Check if Shaka is managing provider permissions.
  * Defaults to true when config is null (pre-init state).

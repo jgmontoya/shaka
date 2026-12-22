@@ -11,6 +11,7 @@ import { join } from "node:path";
 import {
   getAssistantName,
   getPrincipalName,
+  isReasoningEnabled,
   isUnmodifiedTemplate,
   loadConfig,
   loadShakaFileWithSource,
@@ -246,7 +247,10 @@ async function setupSection({ shakaHome }: SectionSource): Promise<ContextSectio
   return { id: "setup", heading: "## Setup", entries: notice ? [notice] : [], maxBytes: 400 };
 }
 
-async function reasoningSection({ shakaHome }: SectionSource): Promise<ContextSection> {
+async function reasoningSection({ shakaHome, config }: SectionSource): Promise<ContextSection> {
+  const section = { id: "reasoning", maxBytes: 2_700 };
+  if (!isReasoningEnabled(config)) return { ...section, entries: [] };
+
   const [core, framework] = await Promise.all([
     loadShakaFileWithSource("system/reasoning-core.md", shakaHome),
     loadShakaFileWithSource("system/base-reasoning-framework.md", shakaHome),
@@ -263,7 +267,7 @@ async function reasoningSection({ shakaHome }: SectionSource): Promise<ContextSe
       `Full reasoning framework, for detail on any phase: ${join(shakaHome, framework.relativePath)}`,
     );
   }
-  return { id: "reasoning", entries, maxBytes: 2_700 };
+  return { ...section, entries };
 }
 
 /** Where an instruction too long to include lives. The standing orders keep their precedence. */

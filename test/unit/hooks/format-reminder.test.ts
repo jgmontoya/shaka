@@ -81,7 +81,14 @@ async function makeShakaHome(prefix: string): Promise<string> {
 beforeAll(async () => {
   shimDir = await mkdtemp(join(tmpdir(), "shaka-test-shim-"));
   const shim = join(shimDir, "claude");
-  await Bun.write(shim, `#!/bin/sh\ncat > /dev/null\nprintf '%s\\n' "$SHIM_CLASSIFICATION"\n`);
+  await Bun.write(
+    shim,
+    `#!/bin/sh
+cat > /dev/null
+echo call >> "$SHAKA_HOME/claude-calls"
+printf '%s\\n' "$SHIM_CLASSIFICATION"
+`,
+  );
   await chmod(shim, 0o755);
 });
 
@@ -249,22 +256,37 @@ describe("format-reminder classification outcomes", () => {
   });
 
   async function classifyEvents(): Promise<unknown[]> {
-    const eventsDir = join(home, "memory", "events");
-    const ledgers = await Array.fromAsync(new Bun.Glob("*.jsonl").scan(eventsDir));
-    const text = (
-      await Promise.all(ledgers.map((name) => Bun.file(join(eventsDir, name)).text()))
-    ).join("");
-    return text
-      .trimEnd()
-      .split("\n")
-      .map((line) => JSON.parse(line));
+    const events: unknown[] = [];
+    for await (const path of new Bun.Glob("memory/events/*.jsonl").scan(home)) {
+      const text = await Bun.file(join(home, path)).text();
+      for (const line of text.trimEnd().split("\n")) events.push(JSON.parse(line));
+    }
+    return events;
   }
+
+  test("disabling reasoning suppresses the reminder and classification record, even on malformed input", async () => {
+    const path = join(home, "config.json");
+    const config = await Bun.file(path).json();
+    config.reasoning.enabled = false;
+    await Bun.write(path, JSON.stringify(config));
+
+    for (const input of [promptInput("review this design"), "{"]) {
+      const result = await runHook(input, home, {
+        classification: JSON.stringify({ depth: "FULL", capabilities: [], thinking: [] }),
+      });
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toBe("");
+    }
+    expect(await Bun.file(join(home, "claude-calls")).exists()).toBe(false);
+    expect(await classifyEvents()).toEqual([]);
+  });
 
   test.skipIf(process.platform === "win32")("records a classification the model made", async () => {
     await runHook(promptInput("tweak the padding"), home, {
       classification: JSON.stringify({ depth: "ITERATION", capabilities: [], thinking: [] }),
     });
 
+    expect(await Bun.file(join(home, "claude-calls")).text()).toBe("call\n");
     expect(await classifyEvents()).toEqual([
       expect.objectContaining({
         operation: "classify",

@@ -117,6 +117,16 @@ describe("collectMeasurements", () => {
   });
 
   describe("format reminder measurement", () => {
+    test("does not charge for classification or reminders when reasoning is disabled", async () => {
+      const config = makeConfig({ reasoning: { enabled: false } });
+      await Bun.write(join(testDir, "config.json"), JSON.stringify(config));
+      await Bun.write(join(testDir, "system/templates/reminder-full.eta"), "Full reminder");
+
+      const measurement = await collectMeasurements(testDir, cwd, now);
+
+      expect(measurement.formatReminder).toBeNull();
+    });
+
     test("measures template files when they exist", async () => {
       await setupMinimalHome(testDir);
       const templatesDir = join(testDir, "system", "templates");
@@ -132,10 +142,10 @@ describe("collectMeasurements", () => {
 
       const m = await collectMeasurements(testDir, cwd, now);
 
-      expect(m.formatReminder.full.chars).toBeGreaterThan(0);
-      expect(m.formatReminder.iteration.chars).toBeGreaterThan(0);
-      expect(m.formatReminder.minimal.chars).toBeGreaterThan(0);
-      expect(m.formatReminder.classificationPrompt.chars).toBe("Classify this prompt".length);
+      expect(m.formatReminder?.full.chars).toBeGreaterThan(0);
+      expect(m.formatReminder?.iteration.chars).toBeGreaterThan(0);
+      expect(m.formatReminder?.minimal.chars).toBeGreaterThan(0);
+      expect(m.formatReminder?.classificationPrompt.chars).toBe("Classify this prompt".length);
     });
 
     test("returns zero when templates are missing", async () => {
@@ -143,9 +153,9 @@ describe("collectMeasurements", () => {
 
       const m = await collectMeasurements(testDir, cwd, now);
 
-      expect(m.formatReminder.full.chars).toBeGreaterThan(0); // still has typical line padding
-      expect(m.formatReminder.minimal.chars).toBe(0);
-      expect(m.formatReminder.classificationPrompt.chars).toBe(0);
+      expect(m.formatReminder?.full.chars).toBeGreaterThan(0); // still has typical line padding
+      expect(m.formatReminder?.minimal.chars).toBe(0);
+      expect(m.formatReminder?.classificationPrompt.chars).toBe(0);
     });
   });
 });

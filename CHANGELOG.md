@@ -6,6 +6,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 
 ## [Unreleased]
 
+### Fixed
+
+- The default hooks now honor `reasoning.enabled=false`. If you already set it, your next session will omit the reasoning core and format reminders. Memory and standing orders stay active. Run `shaka config set reasoning.enabled=true` to restore the previous behavior.
+
 ## [0.18.3] - 2026-12-22
 
 From 0.18.2, run `shaka update`. From 0.18.1 or earlier, follow the upgrade steps under 0.18.2 below. They take you straight to 0.18.3. If you update with `git pull`, run `shaka reload` afterward.
