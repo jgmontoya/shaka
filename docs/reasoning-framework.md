@@ -59,6 +59,11 @@ It skips subagents and messages that start with `<task-notification>` or
 message starting with either marker also skips the reminder. The agent
 still receives the message and can act on it.
 
+T3 also sends notices when one or more delegated tasks finish. The hook
+skips a standalone completion notice. Adding a question after the task IDs
+makes it a user prompt again. A completion notice does not mark the session
+as delegated for memory capture.
+
 ## Configuration
 
 The framework is on by default. Run `shaka config set reasoning.enabled=false`

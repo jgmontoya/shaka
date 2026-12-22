@@ -266,6 +266,15 @@ describe("format-reminder classification outcomes", () => {
 
   test.each([
     ["task notification", promptInput("  \n<task-notification>done</task-notification>")],
+    // T3 Code 0.1.17, delegatedCompletionText
+    [
+      "T3 completion",
+      promptInput('Delegated task finished. Read the result with task_status {"taskId":"one"}'),
+    ],
+    [
+      "T3 batch completion",
+      promptInput('Delegated tasks finished. Call task_status once per taskId in ["one","two"]'),
+    ],
     [
       "T3 relay",
       JSON.stringify({ user_prompt: "[T3 Code: the agent in T3 thread demo] review this" }),
@@ -310,16 +319,18 @@ describe("format-reminder classification outcomes", () => {
     expect(result.stdout).toContain("DEPTH: FULL");
   });
 
-  test.skipIf(process.platform === "win32")(
-    "classifies a user quoting a machine prompt",
-    async () => {
-      const result = await runHook(promptInput("Explain <task-notification> in this log"), home, {
-        classification: JSON.stringify({ depth: "ITERATION", capabilities: [], thinking: [] }),
-      });
+  test
+    .skipIf(process.platform === "win32")
+    .each([
+      "Explain <task-notification> in this log",
+      'Delegated task finished. Read the result with task_status {"taskId":"one"}\nWhat does this mean?',
+    ])("classifies a user quoting a machine prompt: %s", async (prompt) => {
+    const result = await runHook(promptInput(prompt), home, {
+      classification: JSON.stringify({ depth: "ITERATION", capabilities: [], thinking: [] }),
+    });
 
-      expect(result.stdout).toContain("DEPTH: ITERATION");
-    },
-  );
+    expect(result.stdout).toContain("DEPTH: ITERATION");
+  });
 
   test.skipIf(process.platform === "win32")("records a classification the model made", async () => {
     await runHook(promptInput("tweak the padding"), home, {

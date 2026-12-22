@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { isMachinePrompt } from "../../../src/domain/prompt-origin";
+import { isDelegatedCompletionNotice, isMachinePrompt } from "../../../src/domain/prompt-origin";
 
 describe("isMachinePrompt", () => {
   test.each([
@@ -12,5 +12,20 @@ describe("isMachinePrompt", () => {
 
   test("treats a human message that quotes a harness opener as human", () => {
     expect(isMachinePrompt("Why did I get a <task-notification> twice?")).toBe(false);
+  });
+});
+
+describe("isDelegatedCompletionNotice", () => {
+  const single = "Delegated task finished. Read the result with task_status ";
+  const batch = "Delegated tasks finished. Call task_status once per taskId in ";
+
+  test.each([
+    `${single}{"taskId":""}`,
+    `${single}{"taskId":"one","question":"Why?"}`,
+    `${batch}["only-one"]`,
+    `${batch}["one",null]`,
+    `${batch}["one","two"] What happened?`,
+  ])("keeps messages outside the T3 completion format: %s", (message) => {
+    expect(isDelegatedCompletionNotice(message)).toBe(false);
   });
 });

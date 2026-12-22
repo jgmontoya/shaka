@@ -19,6 +19,7 @@ import {
   getAssistantName,
   type InferenceResult,
   inference,
+  isDelegatedCompletionNotice,
   isMachinePrompt,
   isReasoningEnabled,
   isSubagent,
@@ -370,7 +371,7 @@ async function main(): Promise<void> {
   try {
     const data = JSON.parse(input);
     const prompt = data.prompt || data.user_prompt || "";
-    if (!prompt || isMachinePrompt(prompt)) return;
+    if (!prompt || isMachinePrompt(prompt) || isDelegatedCompletionNotice(prompt)) return;
     origin = promptOrigin(data);
 
     const assistantName = await getAssistantName(shakaHome);

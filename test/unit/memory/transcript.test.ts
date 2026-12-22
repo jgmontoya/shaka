@@ -548,6 +548,20 @@ describe("Transcript", () => {
       expect(transcript.delegated).toBe(true);
     });
 
+    test("a T3 completion notice cannot turn the parent session into a delegated session", () => {
+      const lines = [
+        'Delegated task finished. Read the result with task_status {"taskId":"one"}',
+        "Please continue.",
+      ].map((message) =>
+        JSON.stringify({ type: "event_msg", payload: { type: "user_message", message } }),
+      );
+
+      const transcript = readCodexTranscript(lines.join("\n"));
+
+      expect(transcript.delegated).toBe(false);
+      expect(transcript.messages).toContainEqual({ role: "user", content: "Please continue." });
+    });
+
     test("keeps agent messages relayed into a parent session out of its user turns", () => {
       const userMessage = (text: string) =>
         JSON.stringify({
