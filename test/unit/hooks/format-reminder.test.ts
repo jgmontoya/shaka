@@ -264,6 +264,23 @@ describe("format-reminder classification outcomes", () => {
     return events;
   }
 
+  test.each([
+    ["task notification", promptInput("  \n<task-notification>done</task-notification>")],
+    [
+      "T3 relay",
+      JSON.stringify({ user_prompt: "[T3 Code: the agent in T3 thread demo] review this" }),
+    ],
+  ])("skips classification for a %s", async (_, input) => {
+    const result = await runHook(input, home, {
+      classification: JSON.stringify({ depth: "FULL", capabilities: [], thinking: [] }),
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toBe("");
+    expect(await Bun.file(join(home, "claude-calls")).exists()).toBe(false);
+    expect(await classifyEvents()).toEqual([]);
+  });
+
   test("disabling reasoning suppresses the reminder and classification record, even on malformed input", async () => {
     const path = join(home, "config.json");
     const config = await Bun.file(path).json();
@@ -281,20 +298,24 @@ describe("format-reminder classification outcomes", () => {
     expect(await classifyEvents()).toEqual([]);
   });
 
-  test.skipIf(process.platform === "win32")("records a classification the model made", async () => {
-    await runHook(promptInput("tweak the padding"), home, {
-      classification: JSON.stringify({ depth: "ITERATION", capabilities: [], thinking: [] }),
-    });
+  test.skipIf(process.platform === "win32")(
+    "classifies a user quoting a machine prompt",
+    async () => {
+      const result = await runHook(promptInput("Explain <task-notification> in this log"), home, {
+        classification: JSON.stringify({ depth: "ITERATION", capabilities: [], thinking: [] }),
+      });
 
-    expect(await Bun.file(join(home, "claude-calls")).text()).toBe("call\n");
-    expect(await classifyEvents()).toEqual([
-      expect.objectContaining({
-        operation: "classify",
-        outcome: "ok",
-        attempts: [expect.objectContaining({ provider: "claude", ok: true })],
-      }),
-    ]);
-  });
+      expect(result.stdout).toContain("DEPTH: ITERATION");
+      expect(await Bun.file(join(home, "claude-calls")).text()).toBe("call\n");
+      expect(await classifyEvents()).toEqual([
+        expect.objectContaining({
+          operation: "classify",
+          outcome: "ok",
+          attempts: [expect.objectContaining({ provider: "claude", ok: true })],
+        }),
+      ]);
+    },
+  );
 
   test("records which session the classification belongs to", async () => {
     await runHook(

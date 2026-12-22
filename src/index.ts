@@ -29,6 +29,7 @@ export {
   validateConfig,
 } from "./domain/config";
 export { expandTilde, normalizeCwd } from "./domain/paths";
+export { isMachinePrompt } from "./domain/prompt-origin";
 export {
   type Err,
   err,

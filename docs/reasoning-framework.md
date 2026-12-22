@@ -53,7 +53,11 @@ Not every interaction needs the full 7-phase treatment. The framework supports t
 | ITERATION | Continuing/adjusting existing work        | Condensed: Change + Verify |
 | MINIMAL   | Pure social: greetings, acknowledgments   | Header + Summary           |
 
-Depth is determined automatically based on the request.
+By default the format reminder classifies user prompts to choose a depth.
+It skips subagents and messages that start with `<task-notification>` or
+`[T3 Code: the agent in T3 thread`, ignoring leading whitespace. A pasted
+message starting with either marker also skips the reminder. The agent
+still receives the message and can act on it.
 
 ## Configuration
 

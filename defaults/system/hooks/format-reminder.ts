@@ -18,6 +18,7 @@ import {
   appendMemoryEvent,
   type InferenceResult,
   inference,
+  isMachinePrompt,
   isReasoningEnabled,
   isSubagent,
   loadConfig,
@@ -369,7 +370,7 @@ async function main(): Promise<void> {
   try {
     const data = JSON.parse(input);
     const prompt = data.prompt || data.user_prompt || "";
-    if (!prompt) return;
+    if (!prompt || isMachinePrompt(prompt)) return;
     origin = promptOrigin(data);
 
     const assistantName = config?.assistant?.name ?? "Shaka";

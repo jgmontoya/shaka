@@ -6,6 +6,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 
 ## [Unreleased]
 
+### Changed
+
+- The default format reminder skips Claude task notifications and T3 agent relays, including relays that carry work. They no longer trigger a classification call.
+
 ### Fixed
 
 - The default hooks now honor `reasoning.enabled=false`. If you already set it, your next session will omit the reasoning core and format reminders. Memory and standing orders stay active. Run `shaka config set reasoning.enabled=true` to restore the previous behavior.

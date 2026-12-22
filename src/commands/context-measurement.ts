@@ -186,7 +186,7 @@ function printMeasurement(m: ContextMeasurement): void {
     console.log("  Format reminders are disabled. Only session start contributes to the total.");
     return;
   }
-  console.log("  Fires on EVERY user message. Classifies depth, injects reminder.");
+  console.log("  Classifies user prompts, skipping subagents, task notifications and T3 relays.");
   console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
   console.log();
 
@@ -205,8 +205,7 @@ function printMeasurement(m: ContextMeasurement): void {
     console.log();
   }
 
-  console.log("  Note: Only ONE reminder variant is injected per message (based on");
-  console.log("  AI classification). FULL is the most common.");
+  console.log("  Each classified prompt gets one reminder. The estimate below assumes FULL.");
   console.log();
 
   // ─── TOTAL COST PER SESSION ──────────────────────────────────────────────
@@ -219,7 +218,7 @@ function printMeasurement(m: ContextMeasurement): void {
   const fullReminderChars = m.formatReminder.full.chars;
   const typicalMessages = 20;
 
-  console.log("  Scenario: Typical session (~20 messages, mostly FULL depth)");
+  console.log(`  Scenario: ${typicalMessages} classified prompts at FULL depth`);
   console.log();
   console.log("  ┌────────────────────────────┬──────────────┬──────────────────┐");
   console.log("  │ Component                  │ Bytes/Chars  │ ~Tokens          │");
