@@ -10,8 +10,9 @@
  */
 
 import type { Dirent } from "node:fs";
-import { access, lstat, mkdir, readdir, symlink } from "node:fs/promises";
+import { access, lstat, mkdir, readdir } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { ensureDirectoryLink } from "../platform/directory-link";
 import { isLinkTo, readSymlinkTarget, removeLink } from "../platform/paths";
 import type { ComponentStatus } from "./types";
 
@@ -40,27 +41,7 @@ async function installAssetSymlink(
   }
 
   await mkdir(targetDir, { recursive: true });
-
-  try {
-    await lstat(linkPath);
-
-    // readlink works for both symlinks and Windows junctions
-    const currentTarget = await readSymlinkTarget(linkPath);
-    if (currentTarget === null) {
-      // Real directory exists — user has custom content, preserve it
-      return;
-    }
-    if (isLinkTo(currentTarget, sourceDir)) {
-      return;
-    }
-    // Wrong target — remove and re-create
-    await removeLink(linkPath);
-  } catch {
-    // Doesn't exist — will create
-  }
-
-  // "junction" requires no elevated privileges on Windows; ignored on Unix
-  await symlink(sourceDir, linkPath, "junction");
+  await ensureDirectoryLink(sourceDir, linkPath);
 }
 
 /**

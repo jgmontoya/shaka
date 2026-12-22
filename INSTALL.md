@@ -47,7 +47,9 @@ shaka doctor
 
 2. **Symlinks `system/`** — Points `~/.config/shaka/system/` to `<repo>/defaults/system/`. This means `git pull` or `shaka update` instantly updates the framework without copying files.
 
-3. **Links the shaka library** — Runs `bun link` so that hooks can `import { ... } from "shaka"` to access shared utilities (config, inference, etc.).
+   When switching checkouts, Shaka prepares the new link alongside the old one. On macOS and Linux a single rename replaces the old link. On Windows, Shaka moves the old junction aside and restores it if the second rename fails. If the process stops between those two renames, run `shaka init` again to recreate the link.
+
+3. **Links the shaka library** — Hooks import shared utilities from `"shaka"`. If `node_modules/shaka` in the Shaka home already points to this checkout, setup leaves it and Bun's global registration alone. Otherwise it runs `bun link` in the checkout and `bun link shaka` in the Shaka home.
 
 4. **Copies user templates** — Deploys starter files from `defaults/user/` to `~/.config/shaka/user/` (per-file, never overwrites existing files). New templates added in future versions are deployed automatically.
 

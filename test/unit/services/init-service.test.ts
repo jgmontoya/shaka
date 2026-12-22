@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import * as fs from "node:fs/promises";
 import { lstat, mkdir, readlink, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +14,8 @@ describe("InitService", () => {
   const defaultsPath = resolveFromModule(import.meta.url, "../../../defaults");
 
   // Mock bun link — always succeeds, never runs real bun link
-  const mockBunLink = async (): Promise<Result<void, Error>> => ok(undefined);
+  const mockBunLink = async (_cwd: string, _args: string[]): Promise<Result<void, Error>> =>
+    ok(undefined);
 
   function createService(overrides: Record<string, unknown> = {}) {
     return new InitService({
@@ -96,6 +98,40 @@ describe("InitService", () => {
         // No symlinks created on second run
         expect(result.value.length).toBe(0);
       }
+    });
+
+    test("keeps the previous hooks available when the replacement link cannot be created", async () => {
+      const service = createService();
+      await service.createDirectories();
+      const previous = join(testHome, "previous");
+      await Bun.write(join(previous, "hooks", "session-start.ts"), "old hook");
+      await symlink(previous, join(testHome, "system"), "junction");
+      const before = await fs.readdir(testHome);
+      const create = spyOn(fs, "symlink").mockRejectedValue(new Error("link creation denied"));
+      try {
+        const result = await service.linkSystem();
+        expect(result.ok).toBe(false);
+        if (!result.ok) expect(result.error.message).toContain("link creation denied");
+        expect(await Bun.file(join(testHome, "system", "hooks", "session-start.ts")).text()).toBe(
+          "old hook",
+        );
+        expect(await fs.readdir(testHome)).toEqual(before);
+      } finally {
+        create.mockRestore();
+      }
+    });
+
+    test("keeps the working system link when the new checkout lacks defaults/system", async () => {
+      const service = createService({ defaultsPath: join(testHome, "missing") });
+      await service.createDirectories();
+      const path = join(testHome, "system");
+      const previous = join(defaultsPath, "system");
+      await symlink(previous, path, "junction");
+      const before = await fs.readdir(testHome);
+
+      expect((await service.linkSystem()).ok).toBe(false);
+      expect(await readlink(path)).toBe(previous);
+      expect(await fs.readdir(testHome)).toEqual(before);
     });
 
     test("replaces symlink with wrong target", async () => {
@@ -339,26 +375,41 @@ describe("InitService", () => {
   });
 
   describe("linkLibrary", () => {
-    test("calls bun link twice — register then link shaka", async () => {
-      const calls: Array<{ cwd: string; args: string[] }> = [];
-      const trackingBunLink = async (cwd: string, args: string[]): Promise<Result<void, Error>> => {
-        calls.push({ cwd, args });
-        return ok(undefined);
-      };
+    test("reuses a link to this checkout without writing to Bun's global registry", async () => {
+      const repoRoot = join(testHome, "checkout");
+      const modules = join(testHome, "node_modules");
+      await mkdir(repoRoot, { recursive: true });
+      await mkdir(modules);
+      // Bun can create a relative link on Unix and a junction on Windows.
+      const target = process.platform === "win32" ? repoRoot : "../checkout";
+      await symlink(target, join(modules, "shaka"), "junction");
+      const runBunLink = mock(mockBunLink);
+      const service = createService({ repoRoot, runBunLink });
 
-      const service = createService({ runBunLink: trackingBunLink });
-      const result = await service.linkLibrary();
-
-      expect(result.ok).toBe(true);
-      expect(calls.length).toBe(2);
-
-      // First call: bun link (register globally) — from repo root
-      expect(calls[0]?.args).toEqual([]);
-
-      // Second call: bun link shaka (link at shakaHome)
-      expect(calls[1]?.cwd).toBe(testHome);
-      expect(calls[1]?.args).toEqual(["shaka"]);
+      expect((await service.linkLibrary()).ok).toBe(true);
+      expect(runBunLink).not.toHaveBeenCalled();
     });
+
+    test.each(["missing", "wrong", "dangling"])(
+      "registers the checkout and links the library when the link is %s",
+      async (state) => {
+        const repoRoot = resolveFromModule(import.meta.url, "../../..");
+        if (state !== "missing") {
+          const modules = join(testHome, "node_modules");
+          await mkdir(modules, { recursive: true });
+          const target = state === "wrong" ? defaultsPath : join(testHome, "gone");
+          await symlink(target, join(modules, "shaka"), "junction");
+        }
+        const runBunLink = mock(mockBunLink);
+        const service = createService({ repoRoot, runBunLink });
+
+        expect((await service.linkLibrary()).ok).toBe(true);
+        expect(runBunLink.mock.calls).toEqual([
+          [repoRoot, []],
+          [testHome, ["shaka"]],
+        ]);
+      },
+    );
   });
 
   describe("init", () => {

@@ -6,13 +6,14 @@
  * and tracks the installed version.
  */
 
-import { lstat, mkdir, readdir, symlink } from "node:fs/promises";
+import { mkdir, readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { Eta } from "eta";
 import { ensureConfigComplete } from "../domain/config";
 import { err, ok, type Result } from "../domain/result";
 import { getCurrentVersion } from "../domain/version";
-import { isLinkTo, readSymlinkTarget, removeLink, resolveFromModule } from "../platform/paths";
+import { ensureDirectoryLink } from "../platform/directory-link";
+import { resolveFromModule } from "../platform/paths";
 import { getProviderNames } from "../providers/registry";
 import type { ProviderName } from "../providers/types";
 import { type DetectedProviders, detectInstalledProviders } from "./provider-detection";
@@ -142,42 +143,17 @@ export class InitService {
   async linkSystem(): Promise<Result<string[], Error>> {
     const linkPath = join(this.shakaHome, "system");
     const target = join(this.defaultsPath, "system");
-    const symlinks: string[] = [];
 
     try {
-      let exists = false;
-
-      try {
-        await lstat(linkPath);
-        exists = true;
-      } catch {
-        // Does not exist — will create
+      const result = await ensureDirectoryLink(target, linkPath);
+      if (result === "occupied") {
+        return err(
+          new Error(
+            `${linkPath} exists as a real directory. Move any custom files to customizations/ and remove system/, then try again.`,
+          ),
+        );
       }
-
-      if (exists) {
-        // readlink works for both symlinks and Windows junctions
-        const currentTarget = await readSymlinkTarget(linkPath);
-        if (currentTarget === null) {
-          // Real directory — not a symlink/junction
-          return err(
-            new Error(
-              `${linkPath} exists as a real directory. Move any custom files to customizations/ and remove system/, then re-run init.`,
-            ),
-          );
-        }
-        if (isLinkTo(currentTarget, target)) {
-          // Already correct
-          return ok(symlinks);
-        }
-        // Wrong target — remove and re-create
-        await removeLink(linkPath);
-      }
-
-      // "junction" requires no elevated privileges on Windows; ignored on Unix
-      await symlink(target, linkPath, "junction");
-      symlinks.push(`${linkPath} → ${target}`);
-
-      return ok(symlinks);
+      return ok(result === "linked" ? [`${linkPath} → ${target}`] : []);
     } catch (e) {
       return err(
         new Error(`Failed to link system/: ${e instanceof Error ? e.message : String(e)}`),
@@ -324,6 +300,12 @@ export class InitService {
    * Step 2: `bun link shaka` from shakaHome — creates node_modules/shaka symlink
    */
   async linkLibrary(): Promise<Result<void, Error>> {
+    // Bun can make a relative link. Leave its global registry alone when
+    // imports in this home already resolve to the running checkout.
+    const library = join(this.shakaHome, "node_modules", "shaka");
+    const linked = await realpath(library).catch(() => null);
+    if (linked && linked === (await realpath(this.repoRoot))) return ok(undefined);
+
     // Step 1: Register globally
     const registerResult = await this.runBunLink(this.repoRoot, []);
     if (!registerResult.ok) return registerResult;

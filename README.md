@@ -214,7 +214,7 @@ shaka memory check            # Check knowledge and learning storage integrity
 3. Creates `user/`, `memory/`, `customizations/` directories
 4. Symlinks `system/` to the repo's `defaults/system/`
 5. Copies user file templates (`user.md`, `assistant.md`, `missions.md`, `goals.md`, `projects.md`, `tech-stack.md`, `standing-orders.md`)
-6. Registers the `shaka` package globally via `bun link`
+6. Links the `shaka` library into the Shaka home with `bun link` if it doesn't already point to this checkout
 7. Installs hooks for selected providers
 8. Records in `.shaka-version` the version that set up the providers, once every provider installs. `shaka reload` records it too
 
