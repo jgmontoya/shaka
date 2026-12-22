@@ -12,6 +12,7 @@ import { Eta } from "eta";
 import { ensureConfigComplete } from "../domain/config";
 import { err, ok, type Result } from "../domain/result";
 import { getCurrentVersion } from "../domain/version";
+import { createFileAtomically } from "../memory/learning-file";
 import { ensureDirectoryLink } from "../platform/directory-link";
 import { resolveFromModule } from "../platform/paths";
 import { getProviderNames } from "../providers/registry";
@@ -163,7 +164,7 @@ export class InitService {
 
   /**
    * Copy user templates from defaults/user/ to shakaHome/user/.
-   * Copies each file individually. Never overwrites existing files.
+   * Copies each file individually, whole or not at all. Never overwrites existing files.
    * Files ending in .eta are rendered with Eta before writing (extension stripped).
    * This means new templates added in future versions get deployed
    * to existing installations.
@@ -172,14 +173,8 @@ export class InitService {
     const sourceDir = join(this.defaultsPath, "user");
     const targetDir = join(this.shakaHome, "user");
 
-    let entries: string[];
     try {
-      entries = await readdir(sourceDir);
-    } catch {
-      return ok([]);
-    }
-
-    try {
+      const entries = await readdir(sourceDir);
       const files = await this.renderAndCopyTemplates(
         entries,
         sourceDir,
@@ -188,6 +183,13 @@ export class InitService {
       );
       return ok(files);
     } catch (e) {
+      if (e instanceof Error && "syscall" in e && e.syscall === "link") {
+        return err(
+          new Error(
+            `Cannot add a template in ${targetDir}. Shaka needs hard links there to create complete files without overwriting yours. ${e.message}`,
+          ),
+        );
+      }
       return err(
         new Error(`Failed to copy user templates: ${e instanceof Error ? e.message : String(e)}`),
       );
@@ -215,8 +217,8 @@ export class InitService {
       if (await sourceFile.exists()) {
         const raw = await sourceFile.text();
         const content = isTemplate ? renderUserTemplate(raw, personalization) : raw;
-        await Bun.write(targetPath, content);
-        files.push(targetPath);
+        const outcome = await createFileAtomically(targetPath, content);
+        if (outcome === "created") files.push(targetPath);
       }
     }
 

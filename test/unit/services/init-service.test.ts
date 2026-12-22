@@ -1,13 +1,14 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { existsSync, writeFileSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import { lstat, mkdir, readlink, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { Result } from "../../../src/domain/result";
 import { ok } from "../../../src/domain/result";
 import { resolveFromModule } from "../../../src/platform/paths";
 import { getProviderNames } from "../../../src/providers/registry";
-import { InitService } from "../../../src/services/init-service";
+import { InitService, renderUserTemplate } from "../../../src/services/init-service";
 
 describe("InitService", () => {
   const testHome = join(tmpdir(), "shaka-test-init");
@@ -188,6 +189,15 @@ describe("InitService", () => {
   });
 
   describe("copyUserTemplates", () => {
+    test("fails when the shipped templates cannot be read", async () => {
+      const service = new InitService({
+        shakaHome: testHome,
+        defaultsPath: join(testHome, "no-defaults"),
+      });
+
+      expect((await service.copyUserTemplates()).ok).toBe(false);
+    });
+
     test("copies all user templates on fresh install", async () => {
       const service = createService();
       await service.createDirectories();
@@ -272,6 +282,92 @@ describe("InitService", () => {
       const content = await Bun.file(join(testHome, "user", "user.md")).text();
       expect(content).toBe(customContent);
     });
+
+    test("explains the hard-link requirement without leaving a partial template", async () => {
+      const service = createService();
+      await service.createDirectories();
+      const userDir = join(testHome, "user");
+      const link = spyOn(fs, "link").mockRejectedValue(
+        Object.assign(new Error("operation not supported"), { code: "ENOTSUP", syscall: "link" }),
+      );
+      try {
+        const result = await service.copyUserTemplates();
+        expect(result.ok).toBe(false);
+        if (!result.ok) {
+          expect(result.error.message).toContain(userDir);
+          expect(result.error.message).toContain("hard links");
+          expect(result.error.message).toContain("operation not supported");
+        }
+        expect(await fs.readdir(userDir)).toEqual([]);
+      } finally {
+        link.mockRestore();
+      }
+    });
+
+    test("does not overwrite a user file that appears during the copy", async () => {
+      const service = createService();
+      await service.createDirectories();
+      const assistant = join(testHome, "user", "assistant.md");
+
+      // The names are read while a template is rendered, after Shaka saw that the file is missing.
+      const result = await service.copyUserTemplates({
+        principalName: "Javier",
+        get assistantName() {
+          if (!existsSync(assistant)) writeFileSync(assistant, "mine");
+          return "Shaka";
+        },
+      });
+
+      expect(await Bun.file(assistant).text()).toBe("mine");
+      expect(result.ok && result.value.includes(assistant)).toBe(false);
+    });
+
+    test.skipIf(process.platform === "win32")(
+      "leaves a user's link alone while the file it leads to is missing",
+      async () => {
+        const service = createService();
+        await service.createDirectories();
+        const missions = join(testHome, "user", "missions.md");
+        const unmounted = join(testHome, "not-mounted", "missions.md");
+        await symlink(unmounted, missions);
+
+        const result = await service.copyUserTemplates();
+
+        expect(await readlink(missions)).toBe(unmounted);
+        expect(result.ok && result.value.map((file) => basename(file))).toEqual(
+          expect.arrayContaining(["goals.md", "standing-orders.md", "user.md"]),
+        );
+        expect(result.ok && result.value.includes(missions)).toBe(false);
+      },
+    );
+
+    test.skipIf(process.platform === "win32")(
+      "writes a file again when the last attempt was cut short",
+      async () => {
+        const service = createService();
+        await service.createDirectories();
+        const copy = `
+          import { InitService } from ${JSON.stringify(join(import.meta.dir, "../../../src/services/init-service"))};
+          const service = new InitService(${JSON.stringify({ shakaHome: testHome, defaultsPath })});
+          process.exit((await service.copyUserTemplates()).ok ? 0 : 1);
+        `;
+        // assistant.md is larger than the 1024 bytes this shell lets a file have.
+        const cutShort = Bun.spawn([
+          "sh",
+          "-c",
+          'ulimit -f 2; exec "$0" -e "$1"',
+          process.execPath,
+          copy,
+        ]);
+        expect(await cutShort.exited).not.toBe(0);
+
+        expect((await service.copyUserTemplates()).ok).toBe(true);
+
+        const assistant = await Bun.file(join(testHome, "user", "assistant.md")).text();
+        const template = await Bun.file(join(defaultsPath, "user", "assistant.md.eta")).text();
+        expect(assistant).toBe(renderUserTemplate(template));
+      },
+    );
 
     test("copies new templates added in future versions", async () => {
       const service = createService();

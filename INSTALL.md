@@ -51,7 +51,7 @@ shaka doctor
 
 3. **Links the shaka library** — Hooks import shared utilities from `"shaka"`. If `node_modules/shaka` in the Shaka home already points to this checkout, setup leaves it and Bun's global registration alone. Otherwise it runs `bun link` in the checkout and `bun link shaka` in the Shaka home.
 
-4. **Copies user templates** — Deploys starter files from `defaults/user/` to `~/.config/shaka/user/` (per-file, never overwrites existing files). New templates added in future versions are deployed automatically.
+4. **Copies user templates** — Adds missing files from `defaults/user/` to `~/.config/shaka/user/`. Shaka uses a hard link to put each complete file in place without overwriting an existing file. If you keep `user/` on a separate volume, it must allow hard links within that directory for setup to add new templates.
 
 5. **Copies default config** — Creates `~/.config/shaka/config.json` if it doesn't exist.
 
