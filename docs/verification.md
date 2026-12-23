@@ -107,6 +107,39 @@ An accurate suggestion can help when only `include_when` identifies
 which skill applies. The last test shows that benefit under a strict
 lookup limit. It does not measure the benefit of the current classifier.
 
+### Checking native skill discovery
+
+Check what the provider sends in its first request. A skill can appear in
+the provider's catalog with more detail than the model receives. Keep the
+skill bodies fixed, swap which skill applies, and score the resulting work
+separately from the first skill opened.
+
+On 2026-12-23, experiment 136 repeated the two-handbook test in direct
+mode with full skill directories linked into Claude Code 2.1.357. The first
+request included each `description` and omitted `include_when`. With identical
+descriptions, Opus 5.6 always opened the same handbook, resolved six of
+12 reviews and deferred six. When each description named the partner it
+covered, the model resolved all 12. Every trial allowed one skill lookup.
+
+Experiments 139 and 141 let the same model review a migration and an
+archive reader without mentioning skills or limiting lookups. We compared
+the shipped descriptions of `validate-plan` and `red-team` with shorter
+ones that named the desired outcome. The model opened the intended skill
+in 18 of 24 reviews with the rewrite and none with the originals. Only
+`validate-plan` gained on both problems. Both versions got all 24 verdicts
+right and matched the expected supporting values in 21. In the other three,
+the prompt left it unclear whether to report keys before or after a fix.
+More skill use alone gave us no reason to ship the rewrite.
+
+In experiment 137, Codex CLI 0.180.0 listed names and paths in
+`codex debug prompt-input` with 18, 90 and 360 installed skills. With 18
+skills, experiment 138 found the description and both short-description
+fields in `skills/list` when supplied. The rendered prompt omitted all three.
+Experiment 140 checked the first request from `codex exec` against a local test
+endpoint. An explicit `$handbook-iris` included the skill body. A plain
+mention of `handbook-iris` left it out. The Codex checks measured delivery
+only. They did not test a live model's choices.
+
 ## When to use provider E2E tests
 
 For changes to provider dispatch or installation behavior, also run the affected

@@ -483,11 +483,14 @@ Domain containers for complex workflows. A skill is a **folder** with a `SKILL.m
 | first-principles   | Deconstruct, challenge, and reconstruct reasoning         |
 | red-team           | Evidence-backed adversarial analysis and steelmanning     |
 | science            | Scientific method workflows                               |
+| steal-adapt-reject | Decide which ideas to borrow from an external source      |
 | tdd                | Test-driven development (default for implementation work) |
 | validate-plan      | Multi-pass pressure test before implementation            |
 | writing-rules      | Anti-slop prose constraints plus `shaka scan`             |
 
-Skills are invoked by context ("review this PR") or explicitly ("use the code-review skill").
+The assistant can choose a skill from context. If you want a particular workflow, invoke it explicitly. For example, in Codex CLI, ask “Use `$validate-plan` to review this design.”
+
+When writing a skill, choose a name that makes sense on its own, such as `atlas-export`. Use the `description` in `SKILL.md` to say when it applies and how it differs from similar skills. Shaka uses `include_when` for suggestions in structured mode. Keep the deciding detail in the name or description too, since [providers show different information](docs/verification.md#checking-native-skill-discovery) before a skill is opened.
 
 **Installing skills:**
 
