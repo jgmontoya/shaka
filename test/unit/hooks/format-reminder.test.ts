@@ -245,6 +245,8 @@ describe("format-reminder hook", () => {
 });
 
 describe("format-reminder classification outcomes", () => {
+  const relay =
+    '[T3 Code: the agent in T3 thread "worker" sent this message, not the user.]\n\nReview this change.';
   let home: string;
 
   beforeEach(async () => {
@@ -275,9 +277,10 @@ describe("format-reminder classification outcomes", () => {
       "T3 batch completion",
       promptInput('Delegated tasks finished. Call task_status once per taskId in ["one","two"]'),
     ],
+    ["T3 relay", JSON.stringify({ user_prompt: relay })],
     [
-      "T3 relay",
-      JSON.stringify({ user_prompt: "[T3 Code: the agent in T3 thread demo] review this" }),
+      "T3 relay quoting the label inline",
+      promptInput(`${relay} Look for the "User message:" label.`),
     ],
   ])("skips classification for a %s", async (_, input) => {
     const result = await runHook(input, home, {
@@ -352,11 +355,19 @@ describe("format-reminder classification outcomes", () => {
     expect(result.stdout).toContain("DEPTH: ITERATION");
   });
 
-  test.skipIf(process.platform === "win32")("records a classification the model made", async () => {
-    await runHook(promptInput("tweak the padding"), home, {
+  test.skipIf(process.platform === "win32").each([
+    ["an ordinary request", "tweak the padding"],
+    [
+      "a T3 relay followed by a user message",
+      `${relay}\n\nUser message:\nPlease redesign the storage layer.`,
+    ],
+  ])("classifies %s exactly once", async (_, prompt) => {
+    const result = await runHook(promptInput(prompt), home, {
       classification: JSON.stringify({ depth: "ITERATION", capabilities: [], thinking: [] }),
     });
 
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("DEPTH: ITERATION");
     expect(await Bun.file(join(home, "claude-calls")).text()).toBe("call\n");
     expect(await classifyEvents()).toEqual([
       expect.objectContaining({

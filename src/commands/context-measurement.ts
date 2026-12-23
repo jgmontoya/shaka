@@ -173,7 +173,7 @@ function printFormatReminder(reminder: FormatReminderComponents | null): void {
   console.log("  📝 USER PROMPT SUBMIT HOOK (prompt.submit → UserPromptSubmit)");
   console.log(
     reminder
-      ? "  Skips subagents, task notifications, T3 relays and delegated task completions."
+      ? "  Skips subagents, task notifications, agent-only T3 relays and task completions."
       : "  Format reminders are disabled in the default hook.",
   );
   console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");

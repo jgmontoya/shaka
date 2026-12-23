@@ -1,19 +1,23 @@
-/**
- * Recognizes prompts that a harness or another agent wrote, not the user.
- *
- * Transcripts and hook input carry no origin field, so the fixed opener each
- * harness writes is the only signal. Keep every such wire format here.
- */
-const MACHINE_PROMPT_OPENERS = [
-  // T3 Code relays another agent's message into a thread.
-  "[T3 Code: the agent in T3 thread",
-  // Claude Code reports that a background task finished.
-  "<task-notification>",
-] as const;
+const T3_RELAY = "[T3 Code: the agent in T3 thread";
+const T3_USER_SECTION = "\n\nUser message:\n";
+const MACHINE_PROMPT_OPENERS = [T3_RELAY, "<task-notification>"];
 
+// Transcripts and hook input carry no origin field. Keep harness markers here.
+function machinePromptOpener(prompt: string): string | undefined {
+  const text = prompt.trimStart();
+  return MACHINE_PROMPT_OPENERS.find((opener) => text.startsWith(opener));
+}
+
+/** A relay can contain a user follow-up without being authored by the user. */
 export function isMachinePrompt(prompt: string): boolean {
-  const opening = prompt.trimStart();
-  return MACHINE_PROMPT_OPENERS.some((opener) => opening.startsWith(opener));
+  return machinePromptOpener(prompt) !== undefined;
+}
+
+export function shouldSkipFormatReminder(prompt: string): boolean {
+  const opener = machinePromptOpener(prompt);
+  // T3 joins pending turns on a steering restart, labeling each user section.
+  if (opener === T3_RELAY) return !prompt.includes(T3_USER_SECTION);
+  return opener !== undefined || isDelegatedCompletionNotice(prompt);
 }
 
 const T3_COMPLETION = "Delegated task finished. Read the result with task_status ";

@@ -31,7 +31,7 @@ export {
   validateConfig,
 } from "./domain/config";
 export { expandTilde, normalizeCwd } from "./domain/paths";
-export { isDelegatedCompletionNotice, isMachinePrompt } from "./domain/prompt-origin";
+export { shouldSkipFormatReminder } from "./domain/prompt-origin";
 export {
   type Err,
   err,

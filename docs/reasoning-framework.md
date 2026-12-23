@@ -69,10 +69,16 @@ The default presentation has three depth levels.
 | MINIMAL   | Pure social: greetings, acknowledgments   | Header + Summary           |
 
 By default the format reminder classifies user prompts to choose a depth.
-It skips subagents and messages that start with `<task-notification>` or
-`[T3 Code: the agent in T3 thread`, ignoring leading whitespace. A pasted
-message starting with either marker also skips the reminder. The agent
-still receives the message and can act on it.
+It skips subagents, Claude task notifications and agent-only T3 relays,
+even when a relay asks the agent to do work. The agent still receives
+the message. The hook recognizes `<task-notification>` and
+`[T3 Code: the agent in T3 thread` at the start of the text, including
+pasted text, after leading whitespace.
+
+T3 can combine a relay and a human follow-up when restarting a turn.
+If a new paragraph in the relay starts with `User message:` on its own
+line, the hook classifies the combined prompt once. Quoting that exact
+separator has the same effect.
 
 T3 also sends notices when one or more delegated tasks finish. The hook
 skips a standalone completion notice. Adding a question after the task IDs

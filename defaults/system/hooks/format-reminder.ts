@@ -19,12 +19,11 @@ import {
   getAssistantName,
   type InferenceResult,
   inference,
-  isDelegatedCompletionNotice,
-  isMachinePrompt,
   isSubagent,
   loadConfig,
   reasoningMode,
   resolveShakaHome,
+  shouldSkipFormatReminder,
 } from "shaka";
 import { parse as parseYaml } from "yaml";
 
@@ -371,7 +370,7 @@ async function main(): Promise<void> {
   try {
     const data = JSON.parse(input);
     const prompt = data.prompt || data.user_prompt || "";
-    if (!prompt || isMachinePrompt(prompt) || isDelegatedCompletionNotice(prompt)) return;
+    if (!prompt || shouldSkipFormatReminder(prompt)) return;
     origin = promptOrigin(data);
 
     const assistantName = await getAssistantName(shakaHome);

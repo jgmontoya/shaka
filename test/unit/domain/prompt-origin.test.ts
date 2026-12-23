@@ -13,6 +13,12 @@ describe("isMachinePrompt", () => {
   test("treats a human message that quotes a harness opener as human", () => {
     expect(isMachinePrompt("Why did I get a <task-notification> twice?")).toBe(false);
   });
+
+  test("recognizes the relay opener even when T3 appends a user message", () => {
+    const relay =
+      '[T3 Code: the agent in T3 thread "worker" sent this message, not the user.]\n\nDone.';
+    expect(isMachinePrompt(`${relay}\n\nUser message:\nWhat changed?`)).toBe(true);
+  });
 });
 
 describe("isDelegatedCompletionNotice", () => {
