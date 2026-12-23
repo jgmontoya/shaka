@@ -266,26 +266,14 @@ describe("format-reminder classification outcomes", () => {
     return events;
   }
 
-  test.each([
-    ["task notification", promptInput("  \n<task-notification>done</task-notification>")],
-    // T3 Code 0.1.17, delegatedCompletionText
-    [
-      "T3 completion",
-      promptInput('Delegated task finished. Read the result with task_status {"taskId":"one"}'),
-    ],
-    [
-      "T3 batch completion",
-      promptInput('Delegated tasks finished. Call task_status once per taskId in ["one","two"]'),
-    ],
-    ["T3 relay", JSON.stringify({ user_prompt: relay })],
-    [
-      "T3 relay quoting the label inline",
-      promptInput(`${relay} Look for the "User message:" label.`),
-    ],
-  ])("skips classification for a %s", async (_, input) => {
-    const result = await runHook(input, home, {
-      classification: JSON.stringify({ depth: "FULL", capabilities: [], thinking: [] }),
-    });
+  test("skips classification for a Claude task notification", async () => {
+    const result = await runHook(
+      promptInput("  \n<task-notification>done</task-notification>"),
+      home,
+      {
+        classification: JSON.stringify({ depth: "FULL", capabilities: [], thinking: [] }),
+      },
+    );
 
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toBe("");
@@ -342,27 +330,20 @@ describe("format-reminder classification outcomes", () => {
     expect(result.stdout).toContain("DEPTH: FULL");
   });
 
-  test
-    .skipIf(process.platform === "win32")
-    .each([
-      "Explain <task-notification> in this log",
-      'Delegated task finished. Read the result with task_status {"taskId":"one"}\nWhat does this mean?',
-    ])("classifies a user quoting a machine prompt: %s", async (prompt) => {
-    const result = await runHook(promptInput(prompt), home, {
-      classification: JSON.stringify({ depth: "ITERATION", capabilities: [], thinking: [] }),
-    });
-
-    expect(result.stdout).toContain("DEPTH: ITERATION");
-  });
-
   test.skipIf(process.platform === "win32").each([
-    ["an ordinary request", "tweak the padding"],
+    ["an ordinary request", promptInput("tweak the padding")],
+    ["a question about a notification", promptInput("Explain <task-notification> in this log")],
+    ["a relayed request", JSON.stringify({ user_prompt: relay })],
     [
-      "a T3 relay followed by a user message",
-      `${relay}\n\nUser message:\nPlease redesign the storage layer.`,
+      "a relay with a follow-up",
+      promptInput(`${relay}\n\nUser message:\nPlease redesign the storage layer.`),
     ],
-  ])("classifies %s exactly once", async (_, prompt) => {
-    const result = await runHook(promptInput(prompt), home, {
+    [
+      "a completion notice",
+      promptInput('Delegated task finished. Read the result with task_status {"taskId":"one"}'),
+    ],
+  ])("classifies %s exactly once", async (_, input) => {
+    const result = await runHook(input, home, {
       classification: JSON.stringify({ depth: "ITERATION", capabilities: [], thinking: [] }),
     });
 

@@ -12,7 +12,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 
 ### Changed
 
-- The default format reminder skips Claude task notifications, standalone T3 task completion notices and agent-only T3 relays, including work requests. It still classifies a relay that T3 combines with a labeled user message.
+- The default format reminder skips Claude task notifications. Relayed requests and completion text still receive normal classification in structured mode.
 
 ### Fixed
 

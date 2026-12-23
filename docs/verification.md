@@ -22,8 +22,8 @@ suites unless a change, failure, or unresolved concern calls for it.
 
 | Changed surface | Focused command | What it proves and where it stops |
 | --- | --- | --- |
-| Reasoning framework and prompt classification | `bun test test/unit/hooks/session-start.test.ts test/unit/hooks/format-reminder.test.ts test/unit/commands/context-measurement.test.ts` | Runs the shipped hooks in temporary homes. Checks shared criteria and evidence, override priority, the framework pointer, mode and core path in the context report, reminder output and classification events. A stand-in Claude executable on POSIX checks whether inference ran. See [Checking T3 relays](#checking-t3-relays) and [Checking direct replies](#checking-direct-replies). |
-| T3 relays and completion notices | `bun test test/unit/domain/prompt-origin.test.ts test/unit/hooks/format-reminder.test.ts test/unit/memory/transcript.test.ts` | Replays T3 Code 0.1.17 text formats. A relay alone skips classification. A relay followed by a labeled user section triggers one classification without changing transcript attribution. The tests also cover single and batched completion notices, quoted text and capture of a subsequent user turn. Experiment 125 (2026-12-22) showed why completion notices cannot identify who started a session. Live steering restarts are unverified. |
+| Reasoning framework and prompt classification | `bun test test/unit/hooks/session-start.test.ts test/unit/hooks/format-reminder.test.ts test/unit/commands/context-measurement.test.ts` | Runs the shipped hooks in temporary homes. Checks shared criteria and evidence, override priority, the framework pointer, mode and core path in the context report, reminder output and classification events. A stand-in Claude executable on POSIX checks whether inference ran. See [Checking direct replies](#checking-direct-replies). |
+| Prompt classification and transcript attribution | `bun test test/unit/domain/prompt-origin.test.ts test/unit/hooks/format-reminder.test.ts test/unit/memory/transcript.test.ts` | Checks that structured mode classifies relayed requests and completion text once. Transcript capture decides separately which messages are user-authored. These fixtures replay text locally. |
 | Session-start context and `doctor --context` | `bun test test/unit/hooks/session-start.test.ts test/unit/memory/session-context.test.ts test/unit/commands/context-measurement.test.ts` | Runs the deployed hook against isolated fixtures and checks the emitted context: the 9,000-byte ceiling on all of stdout, complete-entry packing in which whatever doesn't fit leaves a pointer and every section keeps room for its own, learnings ranking, knowledge rows, exact-directory recent work, and user files. Diagnostic tests check `doctor --context`'s per-section report; it calls the same assembler as the hook. Real provider truncation is not exercised. |
 | Standing instructions: Claude's rule file | `bun test test/unit/domain/instructions.test.ts test/unit/providers/claude/configurer.test.ts test/unit/hooks/session-start.test.ts` | Checks the rendered memory protocol and standing orders, the rule kept in `memory/claude-rules/` behind the `~/.claude/rules/shaka/` link (install, staleness, a wrong link, a directory in the link's place, an unreadable source, uninstall), and that the hook omits the instructions only for a provider whose copy is current. That Claude loads the rule through the link into sessions and subagents, including after compaction, rests on experiments 94, 96 and 97 (Claude Code 2.1.336, macOS), not on this suite. Claude Code following a Windows junction there is untested. |
 | Session capture and Codex recovery | `bun test test/unit/hooks/session-start.test.ts test/unit/hooks/session-end.test.ts test/unit/providers/codex/configurer.test.ts` | Exercises the deployed hooks and generated Codex scripts with temporary markers, transcripts, and log files. Covers worker launch and log errors, compressed rollouts, original capture dates, removed worktrees, hook overrides, concurrent marker ownership, and Stop responses with a missing runtime. Native Windows CI is needed to verify Windows worker launch. |
@@ -41,25 +41,6 @@ suites unless a change, failure, or unresolved concern calls for it.
 
 The README and CLI help remain the full command inventory. Update the affected
 row here when a behavior contract or verification command changes.
-
-## Checking T3 relays
-
-Experiment 122 (2026-12-22) asked Claude Opus 5.6 for one word in a
-synthetic agent relay. All three trials with a reminder and all three
-without returned the requested word.
-
-Experiment 132 (2026-12-23) sent simulated T3 relays to Claude Code 2.1.357
-with Opus 5.6. Each asked for a review of a routing function against a
-contract available only in an installed skill. With and without the reminder,
-all three repeats caught the boundary error and all three approved the correct
-implementation. Every session loaded the skill, read the source and cited
-the correct rule and line.
-
-Skipping the reminder saved one classification per relay (1.9–4.0 seconds).
-All six control reminders recommended review agents, but the sessions had
-only `Read` and `Skill` and could not start agents. None of the reminders
-suggested the applicable skill. The comparison cannot tell us what happens
-when a useful suggestion is lost.
 
 ## Checking direct replies
 

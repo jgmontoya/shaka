@@ -19,11 +19,11 @@ import {
   getAssistantName,
   type InferenceResult,
   inference,
+  isClaudeTaskNotification,
   isSubagent,
   loadConfig,
   reasoningMode,
   resolveShakaHome,
-  shouldSkipFormatReminder,
 } from "shaka";
 import { parse as parseYaml } from "yaml";
 
@@ -370,7 +370,7 @@ async function main(): Promise<void> {
   try {
     const data = JSON.parse(input);
     const prompt = data.prompt || data.user_prompt || "";
-    if (!prompt || shouldSkipFormatReminder(prompt)) return;
+    if (!prompt || isClaudeTaskNotification(prompt)) return;
     origin = promptOrigin(data);
 
     const assistantName = await getAssistantName(shakaHome);
