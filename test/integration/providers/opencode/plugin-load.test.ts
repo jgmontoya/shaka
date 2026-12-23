@@ -426,6 +426,23 @@ describe.serial.skipIf(process.platform === "win32")("generated OpenCode 2 plugi
       ]);
     });
 
+    test("a silent prompt hook clears the previous reminder but keeps session context", async () => {
+      await writeSessionStart(join(ROOT, "session-start.log"));
+      await writeHook("format-reminder", "prompt.submit", [
+        "const input = JSON.parse(await Bun.stdin.text());",
+        'if (input.prompt === "first") console.log("First reminder");',
+      ]);
+      const { opencode } = await startPlugin();
+
+      await opencode.prompt("session-1", "first");
+      expect(await opencode.context("session-1")).toEqual([
+        "SHAKA CONTEXT for session-1",
+        "First reminder",
+      ]);
+      await opencode.prompt("session-1", "second");
+      expect(await opencode.context("session-1")).toEqual(["SHAKA CONTEXT for session-1"]);
+    });
+
     test("a hook that prints JSON adds only its additionalContext, and only when that is text", async () => {
       await writeHook("session-start", "session.start", [
         "console.log(JSON.stringify({ hookSpecificOutput: { additionalContext: 42 } }));",

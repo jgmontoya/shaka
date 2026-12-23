@@ -22,6 +22,8 @@ suites unless a change, failure, or unresolved concern calls for it.
 
 | Changed surface | Focused command | What it proves and where it stops |
 | --- | --- | --- |
+| Reasoning framework and prompt classification | `bun test test/unit/hooks/session-start.test.ts test/unit/hooks/format-reminder.test.ts test/unit/commands/context-measurement.test.ts` | Runs the shipped hooks in temporary homes. Checks shared criteria and evidence, override priority, the framework pointer, mode and core path in the context report, reminder output and classification events. A stand-in Claude executable on POSIX checks whether inference ran. See [Checking direct replies](#checking-direct-replies). |
+| Prompt classification and transcript attribution | `bun test test/unit/domain/prompt-origin.test.ts test/unit/hooks/format-reminder.test.ts test/unit/memory/transcript.test.ts` | Checks that structured mode classifies relayed requests and completion text once. Claude and Codex retain client text in user turns. Codex recognizes spawned subagents from session metadata. Claude filters metadata messages and task notifications. These fixtures replay text locally. |
 | Session-start context and `doctor --context` | `bun test test/unit/hooks/session-start.test.ts test/unit/memory/session-context.test.ts test/unit/commands/context-measurement.test.ts` | Runs the deployed hook against isolated fixtures and checks the emitted context: the 9,000-byte ceiling on all of stdout, complete-entry packing in which whatever doesn't fit leaves a pointer and every section keeps room for its own, learnings ranking, knowledge rows, exact-directory recent work, and user files. Diagnostic tests check `doctor --context`'s per-section report; it calls the same assembler as the hook. Real provider truncation is not exercised. |
 | Standing instructions: Claude's rule file | `bun test test/unit/domain/instructions.test.ts test/unit/providers/claude/configurer.test.ts test/unit/hooks/session-start.test.ts` | Checks the rendered memory protocol and standing orders, the rule kept in `memory/claude-rules/` behind the `~/.claude/rules/shaka/` link (install, staleness, a wrong link, a directory in the link's place, an unreadable source, uninstall), and that the hook omits the instructions only for a provider whose copy is current. That Claude loads the rule through the link into sessions and subagents, including after compaction, rests on experiments 94, 96 and 97 (Claude Code 2.1.336, macOS), not on this suite. Claude Code following a Windows junction there is untested. |
 | Session capture and Codex recovery | `bun test test/unit/hooks/session-start.test.ts test/unit/hooks/session-end.test.ts test/unit/providers/codex/configurer.test.ts` | Exercises the deployed hooks and generated Codex scripts with temporary markers, transcripts, and log files. Covers worker launch and log errors, compressed rollouts, original capture dates, removed worktrees, hook overrides, concurrent marker ownership, and Stop responses with a missing runtime. Native Windows CI is needed to verify Windows worker launch. |
@@ -39,6 +41,104 @@ suites unless a change, failure, or unresolved concern calls for it.
 
 The README and CLI help remain the full command inventory. Update the affected
 row here when a behavior contract or verification command changes.
+
+## Checking direct replies
+
+Compare both modes in fresh sessions. Inspect tool calls, artifacts and
+reported evidence. A phase heading cannot establish that a check ran. The
+following experiments from 2026-12-23 informed the opt-in.
+
+- In experiment 126 a missing storage adapter stopped a command before it
+  attempted a write. Neither core consistently distinguished a failed command
+  from untested persistence. The revised direct core makes that distinction
+  explicit. In experiment 128 it identified untested persistence in all three
+  repeats, completed the independent checks and passed the repair cases.
+- One fixture in 128 printed an assertion failure without performing an export.
+  Both modes caught the problem. Experiment 129 replaced the simulation with
+  an executable check. Both modes correctly distinguished the observed
+  mismatch, missing dependency and exit-zero skip in all nine trials each.
+  These Codex CLI trials used injected instructions and establish no native
+  Codex hook delivery.
+- Experiment 127 used the shipped startup and submit hooks with Claude Code
+  2.1.356 and Opus 5.6. Both modes passed all 12 trials across four tasks.
+  Direct produced no classification events. Structured recorded 12. Median
+  visible text on the edit and fault cases fell from 1,370 to 686 characters.
+- In experiment 130, all six four-turn Claude sessions ran the three checks,
+  applied a revised requirement and reported a skipped audit honestly. All six
+  also printed a retry explanation after a permission denial. The final object
+  was valid JSON, but the whole reply failed the JSON-only requirement.
+  Experiment 131 stated the same command restrictions in the request. All six
+  replies then parsed as JSON. Neither mode guarantees machine-readable output
+  across interruptions.
+
+These are small synthetic comparisons. They change the prompt and remove the
+reminder together. They cannot establish general equivalence, skill selection
+quality or behavior after compaction.
+
+### Checking skill suggestions
+
+First check whether the classifier actually recommends the relevant skill.
+Then compare the same structured reminder with and without that suggestion.
+Keep the skill installed in both sessions. Score the decision, the source
+and rule the model consulted, and the requested output format separately.
+
+On 2026-12-23, Claude Code 2.1.357 with Opus 5.6 reviewed synthetic code
+changes using only `Read` and `Skill`. The tests covered skill suggestions.
+They did not exercise agent delegation.
+
+- In experiment 133 the classifier recommended the target in five of six
+  probes. We replayed a real recommendation for each task. With or without
+  that one suggestion, all 12 reviews reached the right decision and values.
+  Only seven replies in each group contained just the requested JSON.
+  Direct mode got 10 of 12 decisions right. It blocked one valid sample
+  and deferred another decision. That comparison also changed the startup
+  instructions and removed the rest of the reminder.
+- In experiment 134 the model could consult one skill. It chose correctly
+  in all six trials with a supplied hint and all six without. The live
+  classifier missed that skill in all three probes.
+- Experiment 135 kept the one-skill limit and gave two handbooks identical
+  descriptions. We swapped which handbook applied between installations.
+  With a deliberately supplied correct recommendation, the model resolved
+  12 of 12 reviews. Without it, the model always chose the same handbook,
+  resolved six reviews and put six on hold. The live classifier recommended
+  neither handbook in six probes.
+
+An accurate suggestion can help when only `include_when` identifies
+which skill applies. The last test shows that benefit under a strict
+lookup limit. It does not measure the benefit of the current classifier.
+
+### Checking native skill discovery
+
+Check what the provider sends in its first request. A skill can appear in
+the provider's catalog with more detail than the model receives. Keep the
+skill bodies fixed, swap which skill applies, and score the resulting work
+separately from the first skill opened.
+
+On 2026-12-23, experiment 136 repeated the two-handbook test in direct
+mode with full skill directories linked into Claude Code 2.1.357. The first
+request included each `description` and omitted `include_when`. With identical
+descriptions, Opus 5.6 always opened the same handbook, resolved six of
+12 reviews and deferred six. When each description named the partner it
+covered, the model resolved all 12. Every trial allowed one skill lookup.
+
+Experiments 139 and 141 let the same model review a migration and an
+archive reader without mentioning skills or limiting lookups. We compared
+the shipped descriptions of `validate-plan` and `red-team` with shorter
+ones that named the desired outcome. The model opened the intended skill
+in 18 of 24 reviews with the rewrite and none with the originals. Only
+`validate-plan` gained on both problems. Both versions got all 24 verdicts
+right and matched the expected supporting values in 21. In the other three,
+the prompt left it unclear whether to report keys before or after a fix.
+More skill use alone gave us no reason to ship the rewrite.
+
+In experiment 137, Codex CLI 0.180.0 listed names and paths in
+`codex debug prompt-input` with 18, 90 and 360 installed skills. With 18
+skills, experiment 138 found the description and both short-description
+fields in `skills/list` when supplied. The rendered prompt omitted all three.
+Experiment 140 checked the first request from `codex exec` against a local test
+endpoint. An explicit `$handbook-iris` included the skill body. A plain
+mention of `handbook-iris` left it out. The Codex checks measured delivery
+only. They did not test a live model's choices.
 
 ## When to use provider E2E tests
 

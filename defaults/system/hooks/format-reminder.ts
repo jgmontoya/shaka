@@ -19,7 +19,10 @@ import {
   getAssistantName,
   type InferenceResult,
   inference,
+  isClaudeTaskNotification,
   isSubagent,
+  loadConfig,
+  reasoningMode,
   resolveShakaHome,
 } from "shaka";
 import { parse as parseYaml } from "yaml";
@@ -360,12 +363,14 @@ async function main(): Promise<void> {
   const input = await readStdin();
   if (!input) return;
 
+  if (reasoningMode(await loadConfig(shakaHome)) !== "structured") return;
+
   let classification = FALLBACK_CLASSIFICATION;
   let origin: PromptOrigin = {};
   try {
     const data = JSON.parse(input);
     const prompt = data.prompt || data.user_prompt || "";
-    if (!prompt) return;
+    if (!prompt || isClaudeTaskNotification(prompt)) return;
     origin = promptOrigin(data);
 
     const assistantName = await getAssistantName(shakaHome);

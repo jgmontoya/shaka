@@ -102,40 +102,23 @@ Doctor reports each detected provider on its own block. Pi gets an extra `Creden
 
 ## Configuration
 
-Edit `~/.config/shaka/config.json` to customize:
+`shaka init` creates `~/.config/shaka/config.json` from
+[defaults/config.json](defaults/config.json) and saves your provider choices.
+Use `shaka config set` to change one setting at a time and keep the rest.
 
-```json
-{
-  "version": "0.6.0",
-  "reasoning": {
-    "enabled": true
-  },
-  "providers": {
-    "claude": {
-      "enabled": true,
-      "summarization_model": "auto"
-    },
-    "opencode": {
-      "enabled": true,
-      "summarization_model": "auto"
-    },
-    "codex": {
-      "enabled": true,
-      "summarization_model": "auto"
-    },
-    "pi": {
-      "enabled": true,
-      "summarization_model": "auto"
-    }
-  },
-  "assistant": {
-    "name": "Shaka"
-  },
-  "principal": {
-    "name": "Your Name"
-  }
-}
-```
+| To | Run |
+| --- | --- |
+| Get direct replies with verification | `shaka config set reasoning.presentation=direct` |
+| Return to the default seven-phase format | `shaka config set reasoning.presentation=structured` |
+| Turn off the reasoning core and format reminders in either mode | `shaka config set reasoning.enabled=false` |
+| Resume the selected presentation | `shaka config set reasoning.enabled=true` |
+
+Changing the presentation while reasoning is off leaves it off.
+Run `shaka doctor --context` to check the mode, then start a new session.
+
+If you copied an older example without the required `permissions` section,
+restore that section from the defaults so Shaka can load your settings.
+Set `permissions.managed` to `false` if you manage provider rules yourself.
 
 ### User Context Files
 
@@ -155,15 +138,22 @@ Files in `~/.config/shaka/user/` are loaded at session start:
 Override any system file by copying it to `customizations/`:
 
 ```bash
-# Customize the reasoning framework
-cp ~/.config/shaka/system/base-reasoning-framework.md \
-   ~/.config/shaka/customizations/base-reasoning-framework.md
+# Customize the reasoning core loaded at session start
+cp ~/.config/shaka/system/reasoning-core.md \
+   ~/.config/shaka/customizations/reasoning-core.md
 
 # Edit your version
-$EDITOR ~/.config/shaka/customizations/base-reasoning-framework.md
+$EDITOR ~/.config/shaka/customizations/reasoning-core.md
 ```
 
-Files in `customizations/` take precedence over `system/`.
+The copy above replaces the shipped core in both presentations. Direct mode
+skips prompt classification, but the shared file can still require phase
+headings.
+
+For separate direct instructions, copy `system/reasoning-core-direct.md` to
+`customizations/reasoning-core-direct.md` and edit that copy. Direct mode
+prefers this file over the shared one. Run `shaka doctor --context` to see
+which file Shaka selected.
 
 ## Upgrading
 

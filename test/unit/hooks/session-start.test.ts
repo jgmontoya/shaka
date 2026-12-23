@@ -3,6 +3,7 @@ import { chmod, mkdir, mkdtemp, realpath, rm, rmdir, symlink, utimes } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { recoverStaleCodexMarker } from "../../../defaults/system/hooks/session-start";
+import type { ShakaConfig } from "../../../src/domain/config";
 import { writeSummary } from "../../../src/memory/storage";
 import { ClaudeProviderConfigurer } from "../../../src/providers/claude/configurer";
 import { renderUserTemplate } from "../../../src/services/init-service";
@@ -22,12 +23,14 @@ describe("emitted session context", () => {
   let projectDir: string;
   const workers: Bun.Subprocess[] = [];
 
-  async function writeConfig(): Promise<void> {
+  async function writeConfig(
+    reasoning: ShakaConfig["reasoning"] = { enabled: true },
+  ): Promise<void> {
     await Bun.write(
       join(shakaHome, "config.json"),
       JSON.stringify({
         version: "0.15.0",
-        reasoning: { enabled: true },
+        reasoning,
         permissions: { managed: true },
         providers: { claude: { enabled: false }, opencode: { enabled: false } },
         assistant: { name: "TestBot" },
@@ -401,6 +404,56 @@ if (import.meta.main) {
       expect(context).toContain(await protocolText());
       expect(context).toContain("- NEW-ORDER");
     }, 15_000);
+  });
+
+  test("direct replies keep the same criteria and evidence without prescribing phases", async () => {
+    const structured = await Bun.file(join(defaultsDir, "system/reasoning-core.md")).text();
+    const checks = structured.slice(structured.indexOf("## ISC")).trim();
+    expect(checks).toContain("## Evidence");
+    await writeConfig({ enabled: true, presentation: "direct" });
+
+    const context = await runHook();
+
+    expect(context).toContain(checks);
+    expect(context).not.toContain("## FULL format");
+    expect(context).not.toContain("base-reasoning-framework.md");
+    expect(context).toContain("## Using memory");
+    expect(Buffer.byteLength(context)).toBeLessThanOrEqual(9_000);
+  });
+
+  test("direct presentation preserves user rules unless a direct override replaces them", async () => {
+    await writeConfig({ enabled: true, presentation: "direct" });
+    await Bun.write(join(shakaHome, "customizations/reasoning-core.md"), "SHARED_RULES");
+    await Bun.write(join(shakaHome, "customizations/base-reasoning-framework.md"), "PHASES");
+
+    const shared = await runHook();
+    expect(shared).toContain("SHARED_RULES");
+    expect(shared).not.toContain("# Shaka Reasoning Core");
+    expect(shared).not.toContain("base-reasoning-framework.md");
+
+    const override = join(shakaHome, "customizations/reasoning-core-direct.md");
+    await Bun.write(override, "DIRECT_RULES");
+    const direct = await runHook();
+    expect(direct).toContain("DIRECT_RULES");
+    expect(direct).not.toContain("SHARED_RULES");
+
+    await Bun.write(override, "");
+    const empty = await runHook();
+    expect(empty).not.toContain("SHARED_RULES");
+    expect(empty).not.toContain("# Shaka Reasoning Core");
+  }, 15_000);
+
+  test("disabling reasoning keeps identity and memory instructions without the core or reference", async () => {
+    await writeConfig({ enabled: false, presentation: "direct" });
+    await Bun.write(join(shakaHome, "customizations/reasoning-core.md"), "CUSTOM_CORE_CONTEXT");
+
+    const context = await runHook();
+
+    expect(context).toContain("TestBot");
+    expect(context).toContain("## Using memory");
+    expect(context).not.toContain("CUSTOM_CORE_CONTEXT");
+    expect(context).not.toContain("Shaka Reasoning Core");
+    expect(context).not.toContain("base-reasoning-framework.md");
   });
 
   test("a customized reasoning core replaces the shipped core", async () => {

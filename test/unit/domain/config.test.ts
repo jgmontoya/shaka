@@ -11,6 +11,7 @@ import {
   isSubagent,
   loadConfig,
   loadShakaFile,
+  loadShakaFileWithSource,
   resolveShakaHome,
   type ShakaConfig,
   validateConfig,
@@ -116,6 +117,19 @@ describe("Config", () => {
       expect(() => resolveShakaHome({ SHAKA_HOME: "custom", HOME: "/home/user" })).toThrow(
         'SHAKA_HOME must be an absolute path (got "custom")',
       );
+    });
+
+    test("an invalid home rejects the file lookup promise", async () => {
+      const saved = process.env.SHAKA_HOME;
+      try {
+        process.env.SHAKA_HOME = "relative";
+        await expect(loadShakaFileWithSource("system/test.md")).rejects.toThrow(
+          "SHAKA_HOME must be an absolute path",
+        );
+      } finally {
+        if (saved === undefined) delete process.env.SHAKA_HOME;
+        else process.env.SHAKA_HOME = saved;
+      }
     });
 
     test("uses XDG_CONFIG_HOME if set", () => {

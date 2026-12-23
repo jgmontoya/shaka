@@ -9,7 +9,7 @@
  * Each parser normalizes its input to NormalizedMessage[] for downstream consumption.
  */
 
-import { isMachinePrompt } from "../domain/prompt-origin";
+import { isClaudeTaskNotification } from "../domain/prompt-origin";
 
 export interface NormalizedMessage {
   readonly role: "user" | "assistant";
@@ -19,7 +19,7 @@ export interface NormalizedMessage {
 /** A session's conversation, ready for summarization. */
 export interface SessionTranscript {
   readonly messages: NormalizedMessage[];
-  /** Started by another agent: a spawned subagent or a relayed T3 delegation. */
+  /** The provider identified the session as a spawned subagent. */
   readonly delegated: boolean;
 }
 
@@ -132,7 +132,7 @@ function normalizeClaudeUserMessage(
   message: NonNullable<ClaudeLine["message"]>,
 ): NormalizedMessage | null {
   const text = claudeUserText(message.content);
-  return text.trim() && !isMachinePrompt(text) ? { role: "user", content: text } : null;
+  return text.trim() && !isClaudeTaskNotification(text) ? { role: "user", content: text } : null;
 }
 
 /** A plain string, or text blocks sent alongside attachments. Tool results carry no user text. */
@@ -211,13 +211,11 @@ interface CodexContentBlock {
  * rollouts. `response_item/message` records only mirror that text, alongside
  * injected AGENTS.md, environment and developer context, so they are skipped.
  * Tool calls fold to `[Tool: <name>]`; their arguments and outputs are noise.
- * Prompts written by a harness or another agent are not user turns; when one
- * opens the rollout, the session is delegated. Malformed lines are skipped.
+ * Session metadata identifies spawned subagents. Malformed lines are skipped.
  */
 export function readCodexTranscript(jsonlContent: string): SessionTranscript {
   const messages: NormalizedMessage[] = [];
   let session: CodexSessionMeta | undefined;
-  let firstPrompt: string | undefined;
 
   for (const parsed of jsonLines<CodexRolloutLine>(jsonlContent)) {
     // A spawned child records its own session first, then its parent's.
@@ -227,16 +225,10 @@ export function readCodexTranscript(jsonlContent: string): SessionTranscript {
     }
 
     const message = normalizeCodexRolloutLine(parsed);
-    if (!message) continue;
-    if (message.role === "user") {
-      firstPrompt ??= message.content;
-      if (isMachinePrompt(message.content)) continue;
-    }
-    messages.push(message);
+    if (message) messages.push(message);
   }
 
-  const relayed = firstPrompt !== undefined && isMachinePrompt(firstPrompt);
-  return { messages, delegated: relayed || isSpawnedCodexSession(session) };
+  return { messages, delegated: isSpawnedCodexSession(session) };
 }
 
 export function parseCodexTranscript(jsonlContent: string): NormalizedMessage[] {

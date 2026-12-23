@@ -6,6 +6,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 
 ## [Unreleased]
 
+### Added
+
+- Run `shaka config set reasoning.presentation=direct` and start a new session to skip per-prompt classification. The shipped direct core keeps the criteria and evidence sections and drops required phase headings. A shared `customizations/reasoning-core.md` can still require headings. Use `customizations/reasoning-core-direct.md` for separate direct rules. Structured presentation remains the default. `shaka doctor --context` shows the mode and selected core.
+
+### Changed
+
+- The default format reminder skips Claude task notifications. Relayed requests and completion text still receive normal classification in structured mode.
+- Memory capture no longer guesses whether a message came from another agent by matching T3 Code text. Codex uses session metadata to identify spawned subagents. A relay recorded as an ordinary user turn can now enter a summary.
+
+### Fixed
+
+- The default hooks now honor `reasoning.enabled=false`. If you already set it, your next session will omit the reasoning core and format reminders. Memory and standing orders stay active. Run `shaka config set reasoning.enabled=true` to restore your selected presentation.
+
 ## [0.18.3] - 2026-12-22
 
 From 0.18.2, run `shaka update`. From 0.18.1 or earlier, follow the upgrade steps under 0.18.2 below. They take you straight to 0.18.3. If you update with `git pull`, run `shaka reload` afterward.

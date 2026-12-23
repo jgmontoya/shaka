@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, rm } from "node:fs/promises";
+import { chmod, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { collectMeasurements } from "../../../src/commands/context-measurement";
@@ -8,6 +8,7 @@ import { writeLearnings } from "../../../src/memory/learning-store";
 import type { LearningEntry } from "../../../src/memory/learnings";
 import { SESSION_CONTEXT_BUDGET_BYTES } from "../../../src/memory/session-context";
 import { testCwd, testCwds } from "../../helpers/memory-path";
+import { makeRunShaka } from "../../helpers/run-shaka";
 
 const testDir = join(tmpdir(), `shaka-test-context-${process.pid}`);
 const cwd = testCwd("/projects/myapp");
@@ -117,6 +118,102 @@ describe("collectMeasurements", () => {
   });
 
   describe("format reminder measurement", () => {
+    test("the shipped config restores direct presentation after a CLI opt-out", async () => {
+      const defaults = Bun.file(join(import.meta.dir, "../../../defaults/config.json"));
+      await Bun.write(join(testDir, "config.json"), defaults);
+      await recordSetupVersion(testDir);
+      const runShaka = makeRunShaka(testDir);
+
+      for (const [setting, mode] of [
+        ["reasoning.presentation=direct", "direct"],
+        ["reasoning.enabled=false", "off"],
+        ["reasoning.enabled=true", "direct"],
+      ] as const) {
+        expect(runShaka(["config", "set", setting]).status).toBe(0);
+        const { status, stdout } = runShaka(["doctor", "--context"]);
+        expect(status).toBe(0);
+        expect(stdout).toContain(`Reasoning: ${mode}`);
+      }
+    });
+
+    test.each(["system/reasoning-core-direct.md", "customizations/reasoning-core.md"])(
+      "doctor shows %s and skips reminder costs in direct mode",
+      async (core) => {
+        await setupMinimalHome(testDir);
+        await Bun.write(join(testDir, core), "Local rules");
+        const runShaka = makeRunShaka(testDir);
+        expect(runShaka(["config", "set", "reasoning.presentation=direct"]).status).toBe(0);
+
+        const { status, stdout } = runShaka(["doctor", "--context"]);
+
+        expect(status).toBe(0);
+        expect(stdout).toContain("Reasoning: direct");
+        expect(stdout).toContain(core);
+        expect(stdout).toContain("Format reminders are disabled");
+        expect(stdout).not.toContain("Classification Prompt");
+        expect(stdout).not.toContain("Format Reminder (×");
+      },
+    );
+
+    test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+      "an unreadable core is reported without losing the rest of startup",
+      async () => {
+        await setupMinimalHome(testDir);
+        const core = join(testDir, "system/reasoning-core-direct.md");
+        await Bun.write(core, "Direct rules");
+        await chmod(core, 0o000);
+        await Bun.write(join(testDir, "system/memory-protocol.md"), "Memory rules");
+        const runShaka = makeRunShaka(testDir);
+        expect(runShaka(["config", "set", "reasoning.presentation=direct"]).status).toBe(0);
+
+        const { status, stdout } = runShaka(["doctor", "--context"]);
+        const { sessionStart } = await collectMeasurements(testDir, cwd, now);
+
+        expect(status).toBe(0);
+        expect(stdout).toContain("Reasoning core: unavailable");
+        expect(sessionStart.text).toContain("Memory rules");
+        expect(sessionStart.text).not.toContain("Direct rules");
+      },
+    );
+
+    test("an unknown presentation keeps the structured core and classification", async () => {
+      await setupMinimalHome(testDir);
+      await Bun.write(join(testDir, "system/reasoning-core.md"), "Structured rules");
+      const config = makeConfig({ reasoning: { enabled: true, presentation: "driect" } });
+      await Bun.write(join(testDir, "config.json"), JSON.stringify(config));
+
+      const m = await collectMeasurements(testDir, cwd, now);
+
+      expect(m.sessionStart.text).toContain("Structured rules");
+      expect(m.formatReminder).not.toBeNull();
+    });
+
+    test("doctor reports the startup total alone after a CLI opt-out", async () => {
+      await setupMinimalHome(testDir);
+      const runShaka = makeRunShaka(testDir);
+      expect(runShaka(["config", "set", "reasoning.enabled=false"]).status).toBe(0);
+
+      const { status, stdout } = runShaka(["doctor", "--context"]);
+
+      expect(status).toBe(0);
+      expect(stdout).toContain("Reasoning: off");
+      expect(stdout).toContain("Format reminders are disabled");
+      expect(stdout).not.toContain("Format Reminder (FULL)");
+      const startup = stdout.match(/SESSION START TOTAL: ([\d,]+)/)?.[1];
+      expect(startup).toBeDefined();
+      expect(stdout.match(/│ TOTAL\s+│\s+([\d,]+)/)?.[1]).toBe(startup);
+    });
+
+    test("does not charge for classification or reminders when reasoning is disabled", async () => {
+      const config = makeConfig({ reasoning: { enabled: false } });
+      await Bun.write(join(testDir, "config.json"), JSON.stringify(config));
+      await Bun.write(join(testDir, "system/templates/reminder-full.eta"), "Full reminder");
+
+      const measurement = await collectMeasurements(testDir, cwd, now);
+
+      expect(measurement.formatReminder).toBeNull();
+    });
+
     test("measures template files when they exist", async () => {
       await setupMinimalHome(testDir);
       const templatesDir = join(testDir, "system", "templates");
@@ -132,10 +229,10 @@ describe("collectMeasurements", () => {
 
       const m = await collectMeasurements(testDir, cwd, now);
 
-      expect(m.formatReminder.full.chars).toBeGreaterThan(0);
-      expect(m.formatReminder.iteration.chars).toBeGreaterThan(0);
-      expect(m.formatReminder.minimal.chars).toBeGreaterThan(0);
-      expect(m.formatReminder.classificationPrompt.chars).toBe("Classify this prompt".length);
+      expect(m.formatReminder?.full.chars).toBeGreaterThan(0);
+      expect(m.formatReminder?.iteration.chars).toBeGreaterThan(0);
+      expect(m.formatReminder?.minimal.chars).toBeGreaterThan(0);
+      expect(m.formatReminder?.classificationPrompt.chars).toBe("Classify this prompt".length);
     });
 
     test("returns zero when templates are missing", async () => {
@@ -143,9 +240,9 @@ describe("collectMeasurements", () => {
 
       const m = await collectMeasurements(testDir, cwd, now);
 
-      expect(m.formatReminder.full.chars).toBeGreaterThan(0); // still has typical line padding
-      expect(m.formatReminder.minimal.chars).toBe(0);
-      expect(m.formatReminder.classificationPrompt.chars).toBe(0);
+      expect(m.formatReminder?.full.chars).toBeGreaterThan(0); // still has typical line padding
+      expect(m.formatReminder?.minimal.chars).toBe(0);
+      expect(m.formatReminder?.classificationPrompt.chars).toBe(0);
     });
   });
 });

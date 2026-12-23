@@ -22,12 +22,16 @@ export {
   isUnmodifiedTemplate,
   loadConfig,
   loadShakaFile,
+  type ReasoningMode,
+  type ReasoningPresentation,
+  reasoningMode,
   resolveDefaultsUserDir,
   resolveShakaHome,
   type ShakaConfig,
   validateConfig,
 } from "./domain/config";
 export { expandTilde, normalizeCwd } from "./domain/paths";
+export { isClaudeTaskNotification } from "./domain/prompt-origin";
 export {
   type Err,
   err,
@@ -141,6 +145,7 @@ export {
 } from "./memory/rollups";
 export { type SearchFilter, type SearchResult, searchMemory } from "./memory/search";
 export {
+  type AssembledSessionContext,
   assembleSessionContext,
   type ContextSection,
   SESSION_CONTEXT_BUDGET_BYTES,

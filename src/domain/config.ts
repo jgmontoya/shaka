@@ -10,10 +10,14 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { err, ok, type Result } from "./result";
 
+export type ReasoningPresentation = "structured" | "direct";
+export type ReasoningMode = "off" | ReasoningPresentation;
+
 export interface ShakaConfig {
   readonly version: string;
   readonly reasoning: {
     readonly enabled: boolean;
+    readonly presentation?: ReasoningPresentation;
   };
   readonly permissions: {
     readonly managed: boolean;
@@ -192,6 +196,12 @@ export async function getPrincipalName(shakaHome?: string): Promise<string> {
   return config?.principal?.name ?? "User";
 }
 
+/** Only an explicit opt-in changes the default presentation. */
+export function reasoningMode(config: ShakaConfig | null): ReasoningMode {
+  if (config?.reasoning.enabled === false) return "off";
+  return config?.reasoning.presentation === "direct" ? "direct" : "structured";
+}
+
 /**
  * Check if Shaka is managing provider permissions.
  * Defaults to true when config is null (pre-init state).
@@ -250,25 +260,21 @@ export async function loadShakaFileWithSource(
   relativePath: string,
   shakaHome?: string,
 ): Promise<{ content: string; relativePath: string } | null> {
-  const home = shakaHome ?? resolveShakaHome();
+  const paths = relativePath.startsWith("system/")
+    ? [`customizations/${relativePath.slice("system/".length)}`, relativePath]
+    : [relativePath];
+  return loadFirstShakaFile(shakaHome ?? resolveShakaHome(), paths);
+}
 
-  // For system files, check customization override first
-  // relativePath uses forward slashes by convention (not OS-native separators)
-  if (relativePath.startsWith("system/")) {
-    const customRelativePath = `customizations/${relativePath.slice("system/".length)}`;
-    const customFile = Bun.file(join(home, customRelativePath));
-    if (await customFile.exists()) {
-      return { content: await customFile.text(), relativePath: customRelativePath };
-    }
+/** Select by existence so an empty customization still replaces the shipped file. */
+export async function loadFirstShakaFile(
+  home: string,
+  paths: readonly string[],
+): Promise<{ content: string; relativePath: string } | null> {
+  for (const relativePath of paths) {
+    const file = Bun.file(join(home, relativePath));
+    if (await file.exists()) return { content: await file.text(), relativePath };
   }
-
-  // Load from path as-is
-  const fullPath = join(home, relativePath);
-  const file = Bun.file(fullPath);
-  if (await file.exists()) {
-    return { content: await file.text(), relativePath };
-  }
-
   return null;
 }
 
