@@ -290,21 +290,41 @@ describe("format-reminder classification outcomes", () => {
     expect(await classifyEvents()).toEqual([]);
   });
 
-  test("disabling reasoning suppresses the reminder and classification record, even on malformed input", async () => {
+  test.each([
+    ["disabled reasoning", { enabled: false }],
+    ["direct presentation", { enabled: true, presentation: "direct" }],
+  ] as const)(
+    "%s skips reminders and classification even on malformed input",
+    async (_, reasoning) => {
+      const path = join(home, "config.json");
+      const config = await Bun.file(path).json();
+      config.reasoning = reasoning;
+      await Bun.write(path, JSON.stringify(config));
+
+      for (const input of [promptInput("review this design"), "{"]) {
+        const result = await runHook(input, home, {
+          classification: JSON.stringify({ depth: "FULL", capabilities: [], thinking: [] }),
+        });
+        expect(result.exitCode).toBe(0);
+        expect(result.stdout).toBe("");
+      }
+      expect(await Bun.file(join(home, "claude-calls")).exists()).toBe(false);
+      expect(await classifyEvents()).toEqual([]);
+    },
+  );
+
+  test("explicit structured presentation classifies the prompt", async () => {
     const path = join(home, "config.json");
     const config = await Bun.file(path).json();
-    config.reasoning.enabled = false;
+    config.reasoning.presentation = "structured";
     await Bun.write(path, JSON.stringify(config));
 
-    for (const input of [promptInput("review this design"), "{"]) {
-      const result = await runHook(input, home, {
-        classification: JSON.stringify({ depth: "FULL", capabilities: [], thinking: [] }),
-      });
-      expect(result.exitCode).toBe(0);
-      expect(result.stdout).toBe("");
-    }
-    expect(await Bun.file(join(home, "claude-calls")).exists()).toBe(false);
-    expect(await classifyEvents()).toEqual([]);
+    const result = await runHook(promptInput("review this design"), home, {
+      classification: JSON.stringify({ depth: "FULL", capabilities: [], thinking: [] }),
+    });
+
+    expect(result.stdout).toContain("DEPTH: FULL");
+    expect(await classifyEvents()).toHaveLength(1);
   });
 
   test("a string value cannot disable reasoning", async () => {

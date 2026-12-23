@@ -21,9 +21,9 @@ import {
   inference,
   isDelegatedCompletionNotice,
   isMachinePrompt,
-  isReasoningEnabled,
   isSubagent,
   loadConfig,
+  reasoningMode,
   resolveShakaHome,
 } from "shaka";
 import { parse as parseYaml } from "yaml";
@@ -364,7 +364,7 @@ async function main(): Promise<void> {
   const input = await readStdin();
   if (!input) return;
 
-  if (!isReasoningEnabled(await loadConfig(shakaHome))) return;
+  if (reasoningMode(await loadConfig(shakaHome)) !== "structured") return;
 
   let classification = FALLBACK_CLASSIFICATION;
   let origin: PromptOrigin = {};

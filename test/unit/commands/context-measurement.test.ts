@@ -118,6 +118,35 @@ describe("collectMeasurements", () => {
   });
 
   describe("format reminder measurement", () => {
+    test("doctor shows the selected core and skips reminder costs in direct mode", async () => {
+      await setupMinimalHome(testDir);
+      const core = "customizations/reasoning-core.md";
+      await Bun.write(join(testDir, core), "Local rules");
+      const runShaka = makeRunShaka(testDir);
+      expect(runShaka(["config", "set", "reasoning.presentation=direct"]).status).toBe(0);
+
+      const { status, stdout } = runShaka(["doctor", "--context"]);
+
+      expect(status).toBe(0);
+      expect(stdout).toContain("Reasoning: direct");
+      expect(stdout).toContain(core);
+      expect(stdout).toContain("Format reminders are disabled");
+      expect(stdout).not.toContain("Classification Prompt");
+      expect(stdout).not.toContain("Format Reminder (×");
+    });
+
+    test("an unknown presentation keeps the structured core and classification", async () => {
+      await setupMinimalHome(testDir);
+      await Bun.write(join(testDir, "system/reasoning-core.md"), "Structured rules");
+      const config = makeConfig({ reasoning: { enabled: true, presentation: "driect" } });
+      await Bun.write(join(testDir, "config.json"), JSON.stringify(config));
+
+      const m = await collectMeasurements(testDir, cwd, now);
+
+      expect(m.sessionStart.text).toContain("Structured rules");
+      expect(m.formatReminder).not.toBeNull();
+    });
+
     test("doctor reports the startup total alone after a CLI opt-out", async () => {
       await setupMinimalHome(testDir);
       const runShaka = makeRunShaka(testDir);
@@ -126,6 +155,7 @@ describe("collectMeasurements", () => {
       const { status, stdout } = runShaka(["doctor", "--context"]);
 
       expect(status).toBe(0);
+      expect(stdout).toContain("Reasoning: off");
       expect(stdout).toContain("Format reminders are disabled");
       expect(stdout).not.toContain("Format Reminder (FULL)");
       const startup = stdout.match(/SESSION START TOTAL: ([\d,]+)/)?.[1];

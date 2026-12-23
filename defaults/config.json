@@ -1,7 +1,8 @@
 {
   "version": "0.18.3",
   "reasoning": {
-    "enabled": true
+    "enabled": true,
+    "presentation": "structured"
   },
   "permissions": {
     "managed": true

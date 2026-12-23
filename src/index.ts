@@ -18,11 +18,13 @@ export {
   getAssistantName,
   getPrincipalName,
   getSummarizationModel,
-  isReasoningEnabled,
   isSubagent,
   isUnmodifiedTemplate,
   loadConfig,
   loadShakaFile,
+  type ReasoningMode,
+  type ReasoningPresentation,
+  reasoningMode,
   resolveDefaultsUserDir,
   resolveShakaHome,
   type ShakaConfig,
@@ -143,6 +145,7 @@ export {
 } from "./memory/rollups";
 export { type SearchFilter, type SearchResult, searchMemory } from "./memory/search";
 export {
+  type AssembledSessionContext,
   assembleSessionContext,
   type ContextSection,
   SESSION_CONTEXT_BUDGET_BYTES,

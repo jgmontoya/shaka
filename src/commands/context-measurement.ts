@@ -9,11 +9,11 @@
  */
 
 import { join } from "node:path";
-import { isReasoningEnabled, loadConfig, resolveShakaHome } from "../domain/config";
+import { resolveShakaHome } from "../domain/config";
 import {
+  type AssembledSessionContext,
   assembleSessionContext,
   SESSION_CONTEXT_BUDGET_BYTES,
-  type SessionContext,
 } from "../memory/session-context";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -35,7 +35,7 @@ export interface FormatReminderComponents {
 export interface ContextMeasurement {
   shakaHome: string;
   cwd: string;
-  sessionStart: SessionContext;
+  sessionStart: AssembledSessionContext;
   formatReminder: FormatReminderComponents | null;
 }
 
@@ -72,9 +72,7 @@ async function fileText(path: string): Promise<string> {
 
 // ─── Measurement functions ───────────────────────────────────────────────────
 
-async function measureFormatReminder(shakaHome: string): Promise<FormatReminderComponents | null> {
-  if (!isReasoningEnabled(await loadConfig(shakaHome))) return null;
-
+async function measureFormatReminder(shakaHome: string): Promise<FormatReminderComponents> {
   const templatesDir = join(shakaHome, "system", "templates");
 
   const fullRaw = await fileText(join(templatesDir, "reminder-full.eta"));
@@ -128,16 +126,15 @@ export async function collectMeasurements(
   cwd = process.cwd(),
   now = new Date(),
 ): Promise<ContextMeasurement> {
-  const [sessionStart, formatReminder] = await Promise.all([
-    assembleSessionContext({ shakaHome, cwd, now }),
-    measureFormatReminder(shakaHome),
-  ]);
+  const sessionStart = await assembleSessionContext({ shakaHome, cwd, now });
+  const formatReminder =
+    sessionStart.reasoning.mode === "structured" ? await measureFormatReminder(shakaHome) : null;
   return { shakaHome, cwd, sessionStart, formatReminder };
 }
 
 // ─── Presentation ────────────────────────────────────────────────────────────
 
-function printSessionStart(sessionStart: SessionContext): void {
+function printSessionStart(sessionStart: AssembledSessionContext): void {
   console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
   console.log("  🚀 SESSION START HOOK (session.start → SessionStart)");
   console.log("  Fires at session start, resume and compaction. One budgeted payload.");
@@ -145,6 +142,11 @@ function printSessionStart(sessionStart: SessionContext): void {
     "  Shown with the standing instructions, which providers that load them natively omit.",
   );
   console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
+  console.log();
+
+  const { mode, corePath } = sessionStart.reasoning;
+  console.log(`  Reasoning: ${mode}`);
+  if (mode !== "off") console.log(`  Reasoning core: ${corePath ?? "unavailable"}`);
   console.log();
 
   for (const section of sessionStart.sections) {

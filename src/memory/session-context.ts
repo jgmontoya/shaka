@@ -11,10 +11,13 @@ import { join } from "node:path";
 import {
   getAssistantName,
   getPrincipalName,
-  isReasoningEnabled,
   isUnmodifiedTemplate,
   loadConfig,
+  loadFirstShakaFile,
   loadShakaFileWithSource,
+  type ReasoningMode,
+  type ReasoningPresentation,
+  reasoningMode,
   resolveDefaultsUserDir,
   type ShakaConfig,
 } from "../domain/config";
@@ -67,6 +70,13 @@ export interface SessionContext {
   readonly text: string;
   readonly bytes: number;
   readonly sections: readonly SectionReport[];
+}
+
+export interface AssembledSessionContext extends SessionContext {
+  readonly reasoning: {
+    readonly mode: ReasoningMode;
+    readonly corePath?: string;
+  };
 }
 
 const SECTION_SEPARATOR = "\n\n---\n\n";
@@ -247,13 +257,31 @@ async function setupSection({ shakaHome }: SectionSource): Promise<ContextSectio
   return { id: "setup", heading: "## Setup", entries: notice ? [notice] : [], maxBytes: 400 };
 }
 
-async function reasoningSection({ shakaHome, config }: SectionSource): Promise<ContextSection> {
+function loadReasoningCore(shakaHome: string, presentation: ReasoningPresentation) {
+  if (presentation === "structured") {
+    return loadShakaFileWithSource("system/reasoning-core.md", shakaHome);
+  }
+  return loadFirstShakaFile(shakaHome, [
+    "customizations/reasoning-core-direct.md",
+    "customizations/reasoning-core.md",
+    "system/reasoning-core-direct.md",
+  ]);
+}
+
+async function reasoningSection(
+  shakaHome: string,
+  mode: ReasoningMode,
+): Promise<ContextSection & { corePath?: string }> {
   const section = { id: "reasoning", maxBytes: 2_700 };
-  if (!isReasoningEnabled(config)) return { ...section, entries: [] };
+  if (mode === "off") return { ...section, entries: [] };
 
   const [core, framework] = await Promise.all([
-    loadShakaFileWithSource("system/reasoning-core.md", shakaHome),
-    loadShakaFileWithSource("system/base-reasoning-framework.md", shakaHome),
+    readOrNothing(() => loadReasoningCore(shakaHome, mode)),
+    mode === "structured"
+      ? readOrNothing(() =>
+          loadShakaFileWithSource("system/base-reasoning-framework.md", shakaHome),
+        )
+      : null,
   ]);
   const entries: ContextEntry[] = [];
   if (core?.content.trim()) {
@@ -267,7 +295,7 @@ async function reasoningSection({ shakaHome, config }: SectionSource): Promise<C
       `Full reasoning framework, for detail on any phase: ${join(shakaHome, framework.relativePath)}`,
     );
   }
-  return { ...section, entries };
+  return { ...section, entries, corePath: core?.relativePath };
 }
 
 /** Where an instruction too long to include lives. The standing orders keep their precedence. */
@@ -394,21 +422,25 @@ async function userFilesSection({ shakaHome }: SectionSource): Promise<ContextSe
 /** Assemble the session-start payload for `cwd`. Reads memory; writes nothing. */
 export async function assembleSessionContext(
   request: SessionContextRequest,
-): Promise<SessionContext> {
+): Promise<AssembledSessionContext> {
   const source: SectionSource = {
     ...request,
     memoryDir: join(request.shakaHome, "memory"),
     config: await loadConfig(request.shakaHome),
   };
-  const [frame, ...sections] = await Promise.all([
+  const mode = reasoningMode(source.config);
+  const [frame, setup, reasoning, ...sections] = await Promise.all([
     loadFrame(request),
     orEmpty("setup", setupSection(source)),
-    orEmpty("reasoning", reasoningSection(source)),
+    reasoningSection(request.shakaHome, mode),
     orEmpty("instructions", instructionsSection(source)),
     orEmpty("learnings", learningsSection(source)),
     orEmpty("knowledge", knowledgeSection(source)),
     orEmpty("recent", recentSection(source)),
     orEmpty("userFiles", userFilesSection(source)),
   ]);
-  return packSessionContext(frame, sections, SESSION_CONTEXT_BUDGET_BYTES);
+  return {
+    ...packSessionContext(frame, [setup, reasoning, ...sections], SESSION_CONTEXT_BUDGET_BYTES),
+    reasoning: { mode, corePath: reasoning.corePath },
+  };
 }
