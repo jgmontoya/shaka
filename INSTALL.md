@@ -157,13 +157,16 @@ which file Shaka selected.
 
 ## Upgrading
 
-Use the built-in update command:
+Run `shaka --version` and check that `bun --version` is 1.2 or later.
+For Shaka 0.18.1 or earlier, follow the [steps for older installations](#upgrading-from-0181-or-earlier).
+
+From Shaka 0.18.2 or later, use the built-in update command.
 
 ```bash
 shaka update
 ```
 
-This will:
+The current updater takes these steps.
 
 1. Fetch the latest release tags from the remote
 2. Compare your current version against the latest `vX.Y.Z` tag
@@ -171,13 +174,45 @@ This will:
 4. Stop, before anything changes, if the release needs a newer Bun
 5. Check out the new tag, run `bun install --frozen-lockfile`, and re-initialize
 
-Your `user/`, `customizations/`, and `memory/` directories are never touched during upgrades. The `system/` symlink ensures framework updates are instant.
+Setup adds missing user templates and preserves existing user files, customizations and memory.
+The `system/` symlink points to the updated framework.
 
 To skip the major-version confirmation prompt:
 
 ```bash
 shaka update --force
 ```
+
+### Upgrading from 0.18.1 or earlier
+
+Shaka 0.18.1 and earlier ran `bun install` without `--frozen-lockfile`.
+An edit to `bun.lock` can block an update that changes the same file.
+In your Shaka clone, check `git status --short` and `git diff -- bun.lock`.
+Save any work of your own. If the only change is the installer's unstaged
+lockfile edit, discard it with `git restore --source=HEAD -- bun.lock`.
+
+**From 0.18.0 or 0.18.1**, run `shaka update` once the checkout is clean.
+
+**From 0.17.0 or earlier**, the updater loads new hooks in the old process
+and can stop with `Hook file failed to load`. If you use opencode 1, upgrade
+it first with `opencode upgrade --major`.
+
+If the updater already stopped at that hook error and `shaka --version`
+prints `0.19.0`, skip straight to `shaka reload`. Otherwise, run these
+commands in your Shaka clone, stopping if any command fails.
+
+```bash
+git fetch --tags origin
+git merge --ff-only v0.19.0
+bun install --frozen-lockfile
+shaka reload
+```
+
+If `shaka update` or `shaka reload` reports `No providers enabled`, run
+`shaka init` and select your providers to finish setup.
+
+Check the result with `shaka doctor` and start a new session. Use
+`shaka update` for future releases.
 
 ## Troubleshooting
 

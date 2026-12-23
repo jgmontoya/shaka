@@ -223,6 +223,8 @@ shaka memory check            # Check knowledge and learning storage integrity
 
 ### Upgrade Flow
 
+On Shaka 0.18.1 or earlier, follow the [upgrade instructions for older installations](INSTALL.md#upgrading-from-0181-or-earlier) first.
+
 `shaka update` uses git tags for releases:
 
 1. Fetches latest tags from remote
