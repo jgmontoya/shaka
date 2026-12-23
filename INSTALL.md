@@ -108,7 +108,8 @@ Edit `~/.config/shaka/config.json` to customize:
 {
   "version": "0.6.0",
   "reasoning": {
-    "enabled": true
+    "enabled": true,
+    "presentation": "structured"
   },
   "providers": {
     "claude": {
@@ -137,6 +138,11 @@ Edit `~/.config/shaka/config.json` to customize:
 }
 ```
 
+For direct replies with verification, run `shaka config set reasoning.presentation=direct`
+and start a new session. Omit the setting or use `structured` for the default
+seven-phase format. Setting `reasoning.enabled=false` disables both the reasoning
+core and format reminders regardless of presentation.
+
 ### User Context Files
 
 Files in `~/.config/shaka/user/` are loaded at session start:
@@ -164,6 +170,9 @@ $EDITOR ~/.config/shaka/customizations/reasoning-core.md
 ```
 
 Files in `customizations/` take precedence over `system/`.
+The core above applies to both presentations. For a separate direct version,
+copy `system/reasoning-core-direct.md` to `customizations/reasoning-core-direct.md`
+and edit that copy. Run `shaka doctor --context` to check which file is selected.
 
 ## Upgrading
 

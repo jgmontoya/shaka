@@ -103,7 +103,7 @@ For the rationale behind key structural decisions, see [Architecture Decisions](
 │   └── ...                   # Summaries, learnings, rollups, rendered Claude rules
 │
 ├── customizations/           # Your OVERRIDES for system/
-│   ├── base-reasoning-framework.md  # (example) Your reasoning variant
+│   ├── reasoning-core.md     # (example) Your shared reasoning rules
 │   └── hooks/                      # Your hooks
 │
 ├── skills/                   # Installed third-party skills (via `shaka skill install`)
@@ -111,7 +111,8 @@ For the rationale behind key structural decisions, see [Architecture Decisions](
 ├── skills.json               # Tracks installed skills (source, provider, version)
 │
 ├── system/ → <repo>/defaults/system  # Symlink to framework (replaced on upgrade)
-│   ├── reasoning-core.md     # Reasoning summary loaded at session start
+│   ├── reasoning-core.md     # Structured replies (default)
+│   ├── reasoning-core-direct.md # Direct replies with verification
 │   ├── base-reasoning-framework.md   # Full reasoning framework (reference)
 │   ├── memory-protocol.md    # When and how the agent consults memory
 │   ├── hooks/                # Event-driven automation
@@ -158,7 +159,7 @@ When Shaka upgrades, `system/` is re-symlinked to the new version. Everything el
 Files in `customizations/` override their `system/` counterparts:
 
 ```text
-customizations/base-reasoning-framework.md  →  overrides  →  system/base-reasoning-framework.md
+customizations/reasoning-core.md  →  overrides  →  system/reasoning-core.md
 customizations/hooks/session-start.ts       →  overrides  →  system/hooks/session-start.ts
 customizations/tools/foo.ts                 →  overrides  →  system/tools/foo.ts
 ```
@@ -237,9 +238,11 @@ When `.shaka-version` is missing or differs from the installed version, `shaka d
 
 Shaka uses a structured reasoning framework inspired by [PAI's Algorithm](https://github.com/danielmiessler/TheAlgorithm). The default framework asks the AI to work through 7 phases — OBSERVE, THINK, PLAN, BUILD, EXECUTE, VERIFY, LEARN — and define testable success criteria (ISC) before acting. Session start loads `reasoning-core.md`, a summary of about 2.3 KB, with a pointer to the full framework.
 
-To keep memory and standing orders without the reasoning framework or per-prompt classification, run `shaka config set reasoning.enabled=false` and start a new session. Set it back to `true` to restore both.
+For **direct replies**, run `shaka config set reasoning.presentation=direct` and start a new session. The shipped core keeps testable criteria and evidence requirements. The assistant can lead with the result and show criteria only when useful. Shaka skips per-prompt classification, including its agent and skill suggestions. Run `shaka config set reasoning.presentation=structured` to switch back.
 
-To customize what loads at session start, copy `system/reasoning-core.md` to `customizations/` and edit. For details, see [Reasoning Framework](docs/reasoning-framework.md).
+To turn off both the reasoning core and format reminders, run `shaka config set reasoning.enabled=false`. Memory and standing orders stay active. Set it back to `true` to restore your chosen presentation. Start a fresh session after changing either setting.
+
+An existing `customizations/reasoning-core.md` overrides both shipped cores. Run `shaka doctor --context` to see which file applies. See [Reasoning Framework](docs/reasoning-framework.md) for examples and customization.
 
 ## Core Concepts
 
@@ -550,7 +553,7 @@ Event-driven automation. TypeScript scripts that run on specific events.
 | -------------------- | --------------- | ----------------------------------------------------------------- |
 | `session-start.ts`   | `session.start` | Loads reasoning framework, user context, recent session summaries |
 | `session-end.ts`     | `session.end`   | Parses transcript and generates session summary for memory        |
-| `format-reminder.ts` | `prompt.submit` | Reminds the AI to follow the reasoning framework format           |
+| `format-reminder.ts` | `prompt.submit` | Classifies prompts and suggests a format in structured mode       |
 
 **Supported events:**
 

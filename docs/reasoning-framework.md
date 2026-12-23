@@ -1,6 +1,6 @@
 # Base Reasoning Framework
 
-Shaka uses a structured reasoning framework inspired by [PAI's Algorithm](https://github.com/danielmiessler/TheAlgorithm). The default startup hook includes it in main-session context. The separate prompt-submit hook reminds the agent which response depth to use.
+Shaka's default presentation follows seven phases inspired by [PAI's Algorithm](https://github.com/danielmiessler/TheAlgorithm). To keep verification and let the assistant choose the layout, run `shaka config set reasoning.presentation=direct` and start a new session.
 
 ## The 7 Phases
 
@@ -37,15 +37,30 @@ Anti-criterion: "No credentials exposed in git commit history"
 
 ## Verification
 
-In FULL and ITERATION, the agent looks for the project's existing checks and
-reports each material claim as PASS or FAIL with the observed result, or
+Both shipped cores use the same criteria and evidence sections. The agent
+uses the project's existing checks and reports each material claim as
+PASS or FAIL with the observed result, or
 UNVERIFIED with the missing prerequisite. A failed assertion is FAIL. Checks
 that can run independently still go ahead. For runtime claims, the agent
 checks the result and side effects through the public interface.
 
-## Response Depth
+The direct core explicitly separates a command's outcome from the behavior
+it tested. For example, a unit suite can pass while an export command fails
+before reaching storage.
 
-Not every interaction needs the full 7-phase treatment. The framework supports three depth levels:
+> **PASS** — All 12 encoder tests passed. **FAIL** — The export command exited
+> with code 1 because the storage adapter was missing. **UNVERIFIED** — No
+> write was attempted, so persistence remains untested.
+
+An exit code of zero can also hide a skipped test. The agent should complete
+independent checks and follow any caller-specified output format. The prompts
+guide the assistant. Shaka does not run the checks on its behalf or validate
+its answers. If software consumes the reply, validate it before use. A tool
+retry can add prose even when the caller requested JSON only.
+
+## Response depth in structured mode
+
+The default presentation has three depth levels.
 
 | Depth     | When                                      | Format                     |
 | --------- | ----------------------------------------- | -------------------------- |
@@ -66,28 +81,34 @@ as delegated for memory capture.
 
 ## Configuration
 
-The framework is on by default. Run `shaka config set reasoning.enabled=false`
-to turn it off. The default session-start hook omits the core and the reference
-to the full framework, including customized copies. The default prompt-submit
-hook skips classification, so it makes no model call, writes no classification
-event and sends no format reminder. Memory, standing orders and other hooks
-keep working.
+| Command | What the shipped hooks do |
+| --- | --- |
+| `shaka config set reasoning.presentation=structured` | Load the default core, point to the phase guide and classify eligible prompts. |
+| `shaka config set reasoning.presentation=direct` | Load the direct core. Lead with the result and show criteria when useful. Omit the phase guide and skip classification. |
+| `shaka config set reasoning.enabled=false` | Omit both the core and guide, including overrides. Skip classification. |
+| `shaka config set reasoning.enabled=true` | Resume the selected presentation. |
 
-Only a boolean `false` in a valid configuration disables the framework. If
-Shaka cannot load the configuration, it uses the default behavior.
+Only the exact value `direct` selects direct replies. A missing or unknown
+value means structured. Only boolean `false` in a valid config turns reasoning
+off, and it takes precedence over presentation. An unreadable configuration
+uses the structured default. Existing installations need no migration.
 
-Run `shaka config set reasoning.enabled=true` to restore both. Start a new
-session after either change. A running conversation can still contain
-instructions from earlier turns. If you replaced either hook, your copy
-controls its behavior.
+Skipping classification removes the model call, event, reminder and suggested
+agents and skills for that prompt. The skills themselves remain available.
+Memory and standing orders work in every mode. Custom hooks control their own
+behavior.
+
+Start a new session after changing either setting. Existing conversations can
+still contain previous instructions. Run `shaka doctor --context` to check the
+effective mode, core path and estimated context cost for the default hooks.
 
 ## Customization
 
-Session start loads `system/reasoning-core.md`, a summary of the framework,
+Structured mode loads `system/reasoning-core.md`, a summary of the framework,
 and points the agent to the full `base-reasoning-framework.md`. Providers
 truncate large hook output, so the full framework stays on disk as reference.
 
-To customize what the agent sees at session start:
+To customize what the agent sees at session start, follow these steps.
 
 1. Copy `system/reasoning-core.md` to `customizations/reasoning-core.md`
 2. Edit your copy. Session start gives it and the framework pointer 2,700
@@ -96,11 +117,16 @@ To customize what the agent sees at session start:
    framework pointer. Keep it near the shipped size (about 2.3 KB). An empty
    file loads no core.
 
-A customized `base-reasoning-framework.md` is no longer loaded at session
-start. The startup pointer still leads to your copy, so move the guidance the
-agent needs up front into `customizations/reasoning-core.md`.
+Direct mode selects the first file that exists, even if empty.
+
+1. `customizations/reasoning-core-direct.md`
+2. `customizations/reasoning-core.md`
+3. `system/reasoning-core-direct.md`
+
+A custom core replaces the entire shipped prompt and can still require phase
+headings. To keep different rules for direct replies, copy the shipped direct
+file into `customizations/` and edit that copy. It has the same 2,700-byte
+limit. Only structured mode adds a pointer to the phase guide, including
+when you have customized `base-reasoning-framework.md`.
 
 Upgrades replace the shipped versions and leave your custom files intact.
-
-Run `shaka doctor --context` to see how many bytes each startup section uses
-and what was left out.

@@ -22,7 +22,7 @@ suites unless a change, failure, or unresolved concern calls for it.
 
 | Changed surface | Focused command | What it proves and where it stops |
 | --- | --- | --- |
-| Reasoning framework and prompt classification | `bun test test/unit/hooks/session-start.test.ts test/unit/hooks/format-reminder.test.ts test/unit/commands/context-measurement.test.ts` | Runs the shipped hooks in temporary homes. Checks startup content, reminder output, classification events and the disabled state in the context report. A stand-in Claude executable on POSIX checks whether inference ran. Experiment 122 (2026-12-22) tested one synthetic T3 relay with Claude Opus 5.6. It returned the requested one-word answer in all three trials with a reminder and all three without. Classification took 1.9–2.3 seconds per relay. The experiment does not establish how other tasks or providers respond. |
+| Reasoning framework and prompt classification | `bun test test/unit/hooks/session-start.test.ts test/unit/hooks/format-reminder.test.ts test/unit/commands/context-measurement.test.ts` | Runs the shipped hooks in temporary homes. Checks shared criteria and evidence, override priority, the framework pointer, mode and core path in the context report, reminder output and classification events. A stand-in Claude executable on POSIX checks whether inference ran. See [Checking direct replies](#checking-direct-replies). Experiment 122 (2026-12-22) tested one synthetic T3 relay with Claude Opus 5.6. It returned the requested one-word answer in all three trials with a reminder and all three without. Classification took 1.9–2.3 seconds per relay. |
 | T3 completion notices | `bun test test/unit/domain/prompt-origin.test.ts test/unit/hooks/format-reminder.test.ts test/unit/memory/transcript.test.ts` | Checks single and batched notices, quoted text and capture of a subsequent user turn. Experiment 125 (2026-12-22) showed why the completion check belongs only in the reminder hook. Treating a notice as an agent relay at the start of a Codex rollout would mark the whole session as delegated. The formats come from T3 Code 0.1.17. |
 | Session-start context and `doctor --context` | `bun test test/unit/hooks/session-start.test.ts test/unit/memory/session-context.test.ts test/unit/commands/context-measurement.test.ts` | Runs the deployed hook against isolated fixtures and checks the emitted context: the 9,000-byte ceiling on all of stdout, complete-entry packing in which whatever doesn't fit leaves a pointer and every section keeps room for its own, learnings ranking, knowledge rows, exact-directory recent work, and user files. Diagnostic tests check `doctor --context`'s per-section report; it calls the same assembler as the hook. Real provider truncation is not exercised. |
 | Standing instructions: Claude's rule file | `bun test test/unit/domain/instructions.test.ts test/unit/providers/claude/configurer.test.ts test/unit/hooks/session-start.test.ts` | Checks the rendered memory protocol and standing orders, the rule kept in `memory/claude-rules/` behind the `~/.claude/rules/shaka/` link (install, staleness, a wrong link, a directory in the link's place, an unreadable source, uninstall), and that the hook omits the instructions only for a provider whose copy is current. That Claude loads the rule through the link into sessions and subagents, including after compaction, rests on experiments 94, 96 and 97 (Claude Code 2.1.336, macOS), not on this suite. Claude Code following a Windows junction there is untested. |
@@ -41,6 +41,39 @@ suites unless a change, failure, or unresolved concern calls for it.
 
 The README and CLI help remain the full command inventory. Update the affected
 row here when a behavior contract or verification command changes.
+
+## Checking direct replies
+
+Compare both modes in fresh sessions. Inspect tool calls, artifacts and
+reported evidence. A phase heading cannot establish that a check ran. The
+following experiments from 2026-12-23 informed the opt-in.
+
+- In experiment 126 a missing storage adapter stopped a command before it
+  attempted a write. Neither core consistently distinguished a failed command
+  from untested persistence. The revised direct core makes that distinction
+  explicit. In experiment 128 it identified untested persistence in all three
+  repeats, completed the independent checks and passed the repair cases.
+- One fixture in 128 printed an assertion failure without performing an export.
+  Both modes caught the problem. Experiment 129 replaced the simulation with
+  an executable check. Both modes correctly distinguished the observed
+  mismatch, missing dependency and exit-zero skip in all nine trials each.
+  These Codex CLI trials used injected instructions and establish no native
+  Codex hook delivery.
+- Experiment 127 used the shipped startup and submit hooks with Claude Code
+  2.1.356 and Opus 5.6. Both modes passed all 12 trials across four tasks.
+  Direct produced no classification events. Structured recorded 12. Median
+  visible text on the edit and fault cases fell from 1,370 to 686 characters.
+- In experiment 130, all six four-turn Claude sessions ran the three checks,
+  applied a revised requirement and reported a skipped audit honestly. All six
+  also printed a retry explanation after a permission denial. The final object
+  was valid JSON, but the whole reply failed the JSON-only requirement.
+  Experiment 131 stated the same command restrictions in the request. All six
+  replies then parsed as JSON. Neither mode guarantees machine-readable output
+  across interruptions.
+
+These are small synthetic comparisons. They change the prompt and remove the
+reminder together. They cannot establish general equivalence, skill selection
+quality or behavior after compaction.
 
 ## When to use provider E2E tests
 

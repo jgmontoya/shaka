@@ -6,13 +6,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 
 ## [Unreleased]
 
+### Added
+
+- Run `shaka config set reasoning.presentation=direct` and start a new session for replies without required phase headings or per-prompt classification. The shipped direct core keeps the criteria and evidence sections. Structured presentation remains the default. `shaka doctor --context` shows the mode and selected core.
+
 ### Changed
 
 - The default format reminder skips Claude task notifications, T3 task completion notices and T3 agent relays, including relays that carry work. They no longer trigger a classification call.
 
 ### Fixed
 
-- The default hooks now honor `reasoning.enabled=false`. If you already set it, your next session will omit the reasoning core and format reminders. Memory and standing orders stay active. Run `shaka config set reasoning.enabled=true` to restore the previous behavior.
+- The default hooks now honor `reasoning.enabled=false`. If you already set it, your next session will omit the reasoning core and format reminders. Memory and standing orders stay active. Run `shaka config set reasoning.enabled=true` to restore your selected presentation.
 
 ## [0.18.3] - 2026-12-22
 
