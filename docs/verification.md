@@ -75,6 +75,38 @@ These are small synthetic comparisons. They change the prompt and remove the
 reminder together. They cannot establish general equivalence, skill selection
 quality or behavior after compaction.
 
+### Checking skill suggestions
+
+First check whether the classifier actually recommends the relevant skill.
+Then compare the same structured reminder with and without that suggestion.
+Keep the skill installed in both sessions. Score the decision, the source
+and rule the model consulted, and the requested output format separately.
+
+On 2026-12-23, Claude Code 2.1.357 with Opus 5.6 reviewed synthetic code
+changes using only `Read` and `Skill`. The tests covered skill suggestions.
+They did not exercise agent delegation.
+
+- In experiment 133 the classifier recommended the target in five of six
+  probes. We replayed a real recommendation for each task. With or without
+  that one suggestion, all 12 reviews reached the right decision and values.
+  Only seven replies in each group contained just the requested JSON.
+  Direct mode got 10 of 12 decisions right. It blocked one valid sample
+  and deferred another decision. That comparison also changed the startup
+  instructions and removed the rest of the reminder.
+- In experiment 134 the model could consult one skill. It chose correctly
+  in all six trials with a supplied hint and all six without. The live
+  classifier missed that skill in all three probes.
+- Experiment 135 kept the one-skill limit and gave two handbooks identical
+  descriptions. We swapped which handbook applied between installations.
+  With a deliberately supplied correct recommendation, the model resolved
+  12 of 12 reviews. Without it, the model always chose the same handbook,
+  resolved six reviews and put six on hold. The live classifier recommended
+  neither handbook in six probes.
+
+An accurate suggestion can help when only `include_when` identifies
+which skill applies. The last test shows that benefit under a strict
+lookup limit. It does not measure the benefit of the current classifier.
+
 ## When to use provider E2E tests
 
 For changes to provider dispatch or installation behavior, also run the affected
