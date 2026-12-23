@@ -13,6 +13,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 ### Changed
 
 - The default format reminder skips Claude task notifications. Relayed requests and completion text still receive normal classification in structured mode.
+- Memory capture no longer guesses whether a message came from another agent by matching T3 Code text. Codex uses session metadata to identify spawned subagents. A relay recorded as an ordinary user turn can now enter a summary.
 
 ### Fixed
 

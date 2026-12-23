@@ -209,14 +209,13 @@ describe("Transcript", () => {
       ]);
     });
 
-    test("keeps relayed agent messages and task notifications out of user turns", () => {
+    test("preserves client text in Claude user turns and skips Claude task notifications", () => {
       const userString = (uuid: string, content: string) =>
         JSON.stringify({ type: "user", uuid, message: { role: "user", content } });
+      const relay =
+        '[T3 Code: the agent in T3 thread "worker" sent this message, not the user.]\n\nDone.';
       const lines = [
-        userString(
-          "relay",
-          '[T3 Code: the agent in T3 thread "worker" sent this message, not the user.]\n\nDone.',
-        ),
+        userString("relay", relay),
         userString(
           "notification",
           "<task-notification>\n<task-id>b1</task-id>\n</task-notification>",
@@ -225,6 +224,7 @@ describe("Transcript", () => {
       ];
 
       expect(parseClaudeCodeTranscript(lines.join("\n"))).toEqual([
+        { role: "user", content: relay },
         { role: "user", content: "What files are in the src/ directory?" },
       ]);
     });
@@ -542,46 +542,23 @@ describe("Transcript", () => {
       });
     });
 
-    test("marks a rollout opened by a T3 agent relay as delegated", async () => {
-      const transcript = readCodexTranscript(await fixture("t3-delegate-0.172.0.jsonl"));
+    test("a relay in a Codex user message cannot mark the session as delegated", async () => {
+      const rollout = await fixture("t3-delegate-0.172.0.jsonl");
+      const followUp = JSON.stringify({
+        type: "event_msg",
+        payload: { type: "user_message", message: "Please continue." },
+      });
 
-      expect(transcript.delegated).toBe(true);
-    });
-
-    test("a T3 completion notice cannot turn the parent session into a delegated session", () => {
-      const lines = [
-        'Delegated task finished. Read the result with task_status {"taskId":"one"}',
-        "Please continue.",
-      ].map((message) =>
-        JSON.stringify({ type: "event_msg", payload: { type: "user_message", message } }),
-      );
-
-      const transcript = readCodexTranscript(lines.join("\n"));
-
-      expect(transcript.delegated).toBe(false);
-      expect(transcript.messages).toContainEqual({ role: "user", content: "Please continue." });
-    });
-
-    test("keeps agent messages relayed into a parent session out of its user turns", () => {
-      const userMessage = (text: string) =>
-        JSON.stringify({
-          type: "event_msg",
-          payload: {
-            type: "item_completed",
-            item: { type: "UserMessage", content: [{ type: "text", text }] },
-          },
-        });
-      const lines = [
-        `{"type":"session_meta","payload":{"source":"vscode"}}`,
-        userMessage("Run the experiment."),
-        userMessage(
-          '[T3 Code: the agent in T3 thread "worker" sent this message, not the user.]\n\nDone.',
-        ),
-      ];
-
-      expect(readCodexTranscript(lines.join("\n"))).toEqual({
+      expect(readCodexTranscript([rollout, followUp].join("\n"))).toEqual({
         delegated: false,
-        messages: [{ role: "user", content: "Run the experiment." }],
+        messages: [
+          {
+            role: "user",
+            content:
+              '[T3 Code: the agent in T3 thread "example" sent this message, not the user.]\n\nReview the example.',
+          },
+          { role: "user", content: "Please continue." },
+        ],
       });
     });
 
