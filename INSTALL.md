@@ -102,46 +102,23 @@ Doctor reports each detected provider on its own block. Pi gets an extra `Creden
 
 ## Configuration
 
-Edit `~/.config/shaka/config.json` to customize:
+`shaka init` creates `~/.config/shaka/config.json` from
+[defaults/config.json](defaults/config.json) and saves your provider choices.
+Use `shaka config set` to change one setting at a time and keep the rest.
 
-```json
-{
-  "version": "0.6.0",
-  "reasoning": {
-    "enabled": true,
-    "presentation": "structured"
-  },
-  "providers": {
-    "claude": {
-      "enabled": true,
-      "summarization_model": "auto"
-    },
-    "opencode": {
-      "enabled": true,
-      "summarization_model": "auto"
-    },
-    "codex": {
-      "enabled": true,
-      "summarization_model": "auto"
-    },
-    "pi": {
-      "enabled": true,
-      "summarization_model": "auto"
-    }
-  },
-  "assistant": {
-    "name": "Shaka"
-  },
-  "principal": {
-    "name": "Your Name"
-  }
-}
-```
+| To | Run |
+| --- | --- |
+| Get direct replies with verification | `shaka config set reasoning.presentation=direct` |
+| Return to the default seven-phase format | `shaka config set reasoning.presentation=structured` |
+| Turn off the reasoning core and format reminders in either mode | `shaka config set reasoning.enabled=false` |
+| Resume the selected presentation | `shaka config set reasoning.enabled=true` |
 
-For direct replies with verification, run `shaka config set reasoning.presentation=direct`
-and start a new session. Omit the setting or use `structured` for the default
-seven-phase format. Setting `reasoning.enabled=false` disables both the reasoning
-core and format reminders regardless of presentation.
+Changing the presentation while reasoning is off leaves it off.
+Run `shaka doctor --context` to check the mode, then start a new session.
+
+If you copied an older example without the required `permissions` section,
+restore that section from the defaults so Shaka can load your settings.
+Set `permissions.managed` to `false` if you manage provider rules yourself.
 
 ### User Context Files
 
@@ -169,10 +146,14 @@ cp ~/.config/shaka/system/reasoning-core.md \
 $EDITOR ~/.config/shaka/customizations/reasoning-core.md
 ```
 
-Files in `customizations/` take precedence over `system/`.
-The core above applies to both presentations. For a separate direct version,
-copy `system/reasoning-core-direct.md` to `customizations/reasoning-core-direct.md`
-and edit that copy. Run `shaka doctor --context` to check which file is selected.
+The copy above replaces the shipped core in both presentations. Direct mode
+skips prompt classification, but the shared file can still require phase
+headings.
+
+For separate direct instructions, copy `system/reasoning-core-direct.md` to
+`customizations/reasoning-core-direct.md` and edit that copy. Direct mode
+prefers this file over the shared one. Run `shaka doctor --context` to see
+which file Shaka selected.
 
 ## Upgrading
 
