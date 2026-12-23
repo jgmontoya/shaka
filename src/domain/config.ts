@@ -256,7 +256,7 @@ export async function loadShakaFile(
 }
 
 /** Load the contents and selected path relative to SHAKA_HOME. */
-export function loadShakaFileWithSource(
+export async function loadShakaFileWithSource(
   relativePath: string,
   shakaHome?: string,
 ): Promise<{ content: string; relativePath: string } | null> {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, rm } from "node:fs/promises";
+import { chmod, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { collectMeasurements } from "../../../src/commands/context-measurement";
@@ -118,22 +118,45 @@ describe("collectMeasurements", () => {
   });
 
   describe("format reminder measurement", () => {
-    test("doctor shows the selected core and skips reminder costs in direct mode", async () => {
-      await setupMinimalHome(testDir);
-      const core = "customizations/reasoning-core.md";
-      await Bun.write(join(testDir, core), "Local rules");
-      const runShaka = makeRunShaka(testDir);
-      expect(runShaka(["config", "set", "reasoning.presentation=direct"]).status).toBe(0);
+    test.each(["system/reasoning-core-direct.md", "customizations/reasoning-core.md"])(
+      "doctor shows %s and skips reminder costs in direct mode",
+      async (core) => {
+        await setupMinimalHome(testDir);
+        await Bun.write(join(testDir, core), "Local rules");
+        const runShaka = makeRunShaka(testDir);
+        expect(runShaka(["config", "set", "reasoning.presentation=direct"]).status).toBe(0);
 
-      const { status, stdout } = runShaka(["doctor", "--context"]);
+        const { status, stdout } = runShaka(["doctor", "--context"]);
 
-      expect(status).toBe(0);
-      expect(stdout).toContain("Reasoning: direct");
-      expect(stdout).toContain(core);
-      expect(stdout).toContain("Format reminders are disabled");
-      expect(stdout).not.toContain("Classification Prompt");
-      expect(stdout).not.toContain("Format Reminder (×");
-    });
+        expect(status).toBe(0);
+        expect(stdout).toContain("Reasoning: direct");
+        expect(stdout).toContain(core);
+        expect(stdout).toContain("Format reminders are disabled");
+        expect(stdout).not.toContain("Classification Prompt");
+        expect(stdout).not.toContain("Format Reminder (×");
+      },
+    );
+
+    test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+      "an unreadable core is reported without losing the rest of startup",
+      async () => {
+        await setupMinimalHome(testDir);
+        const core = join(testDir, "system/reasoning-core-direct.md");
+        await Bun.write(core, "Direct rules");
+        await chmod(core, 0o000);
+        await Bun.write(join(testDir, "system/memory-protocol.md"), "Memory rules");
+        const runShaka = makeRunShaka(testDir);
+        expect(runShaka(["config", "set", "reasoning.presentation=direct"]).status).toBe(0);
+
+        const { status, stdout } = runShaka(["doctor", "--context"]);
+        const { sessionStart } = await collectMeasurements(testDir, cwd, now);
+
+        expect(status).toBe(0);
+        expect(stdout).toContain("Reasoning core: unavailable");
+        expect(sessionStart.text).toContain("Memory rules");
+        expect(sessionStart.text).not.toContain("Direct rules");
+      },
+    );
 
     test("an unknown presentation keeps the structured core and classification", async () => {
       await setupMinimalHome(testDir);
