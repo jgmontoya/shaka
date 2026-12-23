@@ -158,9 +158,9 @@ which file Shaka selected.
 ## Upgrading
 
 Run `shaka --version` and check that `bun --version` is 1.2 or later.
-For Shaka 0.18.0 or earlier, follow the [steps for older installations](#upgrading-from-0180-or-earlier).
+For Shaka 0.18.1 or earlier, follow the [steps for older installations](#upgrading-from-0181-or-earlier).
 
-From Shaka 0.18.1 or later, use the built-in update command.
+From Shaka 0.18.2 or later, use the built-in update command.
 
 ```bash
 shaka update
@@ -183,19 +183,23 @@ To skip the major-version confirmation prompt:
 shaka update --force
 ```
 
-### Upgrading from 0.18.0 or earlier
+### Upgrading from 0.18.1 or earlier
 
-Older installers could change `bun.lock`, which blocks the update. In your
-Shaka clone, check `git status --short` and `git diff -- bun.lock`. Save any
-work of your own. If the only change is the installer's unstaged lockfile
-edit, discard it with `git restore --source=HEAD -- bun.lock`.
+Shaka 0.18.1 and earlier ran `bun install` without `--frozen-lockfile`.
+An edit to `bun.lock` can block an update that changes the same file.
+In your Shaka clone, check `git status --short` and `git diff -- bun.lock`.
+Save any work of your own. If the only change is the installer's unstaged
+lockfile edit, discard it with `git restore --source=HEAD -- bun.lock`.
 
-**From 0.18.0**, run `shaka update` once the checkout is clean.
+**From 0.18.0 or 0.18.1**, run `shaka update` once the checkout is clean.
 
 **From 0.17.0 or earlier**, the updater loads new hooks in the old process
 and can stop with `Hook file failed to load`. If you use opencode 1, upgrade
-it first with `opencode upgrade --major`. Then run these commands in your
-Shaka clone so the new version sets up your providers. Stop if any step fails.
+it first with `opencode upgrade --major`.
+
+If the updater already stopped at that hook error and `shaka --version`
+prints `0.19.0`, skip straight to `shaka reload`. Otherwise, run these
+commands in your Shaka clone, stopping if any command fails.
 
 ```bash
 git fetch --tags origin
@@ -204,9 +208,11 @@ bun install --frozen-lockfile
 shaka reload
 ```
 
-If the old updater already stopped at that hook error and `shaka --version`
-prints `0.19.0`, you only need to run `shaka reload`. Check the result with
-`shaka doctor` and start a new session. Use `shaka update` for future releases.
+If `shaka update` or `shaka reload` reports `No providers enabled`, run
+`shaka init` and select your providers to finish setup.
+
+Check the result with `shaka doctor` and start a new session. Use
+`shaka update` for future releases.
 
 ## Troubleshooting
 

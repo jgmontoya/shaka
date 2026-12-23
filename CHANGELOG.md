@@ -8,9 +8,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 
 ## [0.19.0] - 2026-12-23
 
-Check that `bun --version` is 1.2 or later before upgrading. From 0.18.1 through 0.18.3, run `shaka update`. From 0.18.0 or earlier, follow the [upgrade steps for your version](INSTALL.md#upgrading-from-0180-or-earlier).
+Check that `bun --version` is 1.2 or later before upgrading. From 0.18.2 or 0.18.3, run `shaka update`. From 0.18.1 or earlier, follow the [upgrade steps for your version](INSTALL.md#upgrading-from-0181-or-earlier).
 
-If the 0.17 updater stopped at `Hook file failed to load` and `shaka --version` now prints `0.19.0`, run `shaka reload` to finish setup. Run `shaka reload` after a manual `git pull` as well.
+If the 0.17 updater stopped at `Hook file failed to load` and `shaka --version` now prints `0.19.0`, run `shaka reload`. Run it after a manual `git pull` as well. If `shaka update` or `shaka reload` reports `No providers enabled`, run `shaka init` and select your providers to finish setup.
 
 ### Added
 
