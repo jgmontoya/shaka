@@ -48,15 +48,18 @@ Experiment 122 (2026-12-22) asked Claude Opus 5.6 for one word in a
 synthetic agent relay. All three trials with a reminder and all three
 without returned the requested word.
 
-Experiment 132 (2026-12-23) used Claude Code 2.1.357 and Opus 5.6 to
-review a routing function against a contract available only in an installed
-skill. With and without the reminder, all three repeats caught the boundary
-error and all three approved the correct implementation. Every session
-loaded the skill, read the source and cited the correct rule and line.
+Experiment 132 (2026-12-23) sent simulated T3 relays to Claude Code 2.1.357
+with Opus 5.6. Each asked for a review of a routing function against a
+contract available only in an installed skill. With and without the reminder,
+all three repeats caught the boundary error and all three approved the correct
+implementation. Every session loaded the skill, read the source and cited
+the correct rule and line.
 
 Skipping the reminder saved one classification per relay (1.9–4.0 seconds).
-None of the six control reminders suggested the applicable skill. The
-comparison cannot tell us what happens when a useful suggestion is lost.
+All six control reminders recommended review agents, but the sessions had
+only `Read` and `Skill` and could not start agents. None of the reminders
+suggested the applicable skill. The comparison cannot tell us what happens
+when a useful suggestion is lost.
 
 ## Checking direct replies
 
