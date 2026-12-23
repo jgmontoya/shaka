@@ -118,6 +118,24 @@ describe("collectMeasurements", () => {
   });
 
   describe("format reminder measurement", () => {
+    test("the shipped config restores direct presentation after a CLI opt-out", async () => {
+      const defaults = Bun.file(join(import.meta.dir, "../../../defaults/config.json"));
+      await Bun.write(join(testDir, "config.json"), defaults);
+      await recordSetupVersion(testDir);
+      const runShaka = makeRunShaka(testDir);
+
+      for (const [setting, mode] of [
+        ["reasoning.presentation=direct", "direct"],
+        ["reasoning.enabled=false", "off"],
+        ["reasoning.enabled=true", "direct"],
+      ] as const) {
+        expect(runShaka(["config", "set", setting]).status).toBe(0);
+        const { status, stdout } = runShaka(["doctor", "--context"]);
+        expect(status).toBe(0);
+        expect(stdout).toContain(`Reasoning: ${mode}`);
+      }
+    });
+
     test.each(["system/reasoning-core-direct.md", "customizations/reasoning-core.md"])(
       "doctor shows %s and skips reminder costs in direct mode",
       async (core) => {
