@@ -6,9 +6,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-23
+
+Check that `bun --version` is 1.2 or later before upgrading. From 0.18.1 through 0.18.3, run `shaka update`. From 0.18.0 or earlier, follow the upgrade steps under 0.18.1 below. If you update with `git pull`, run `shaka reload` afterward.
+
 ### Added
 
-- Run `shaka config set reasoning.presentation=direct` and start a new session to skip per-prompt classification. The shipped direct core keeps the criteria and evidence sections and drops required phase headings. A shared `customizations/reasoning-core.md` can still require headings. Use `customizations/reasoning-core-direct.md` for separate direct rules. Structured presentation remains the default. `shaka doctor --context` shows the mode and selected core.
+- Run `shaka config set reasoning.presentation=direct` and start a new session for replies without required phase headings. Shaka still asks the assistant to define success criteria and verify the work. Direct mode skips the extra model call that classifies each prompt, so it omits format reminders and agent and skill suggestions. Structured presentation remains the default.
+- `shaka doctor --context` shows the active mode and which reasoning core Shaka selected. A shared `customizations/reasoning-core.md` can still require headings. Use `customizations/reasoning-core-direct.md` for separate direct instructions.
 
 ### Changed
 
@@ -645,7 +650,8 @@ Initial release. Core infrastructure for a provider-agnostic AI assistant framew
 - **E2E tests** — Docker-based end-to-end tests for both providers
 - **Unit tests** — 200+ tests covering core logic
 
-[Unreleased]: https://github.com/jgmontoya/shaka/compare/v0.18.3...HEAD
+[Unreleased]: https://github.com/jgmontoya/shaka/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/jgmontoya/shaka/compare/v0.18.3...v0.19.0
 [0.18.3]: https://github.com/jgmontoya/shaka/compare/v0.18.2...v0.18.3
 [0.18.2]: https://github.com/jgmontoya/shaka/compare/v0.18.1...v0.18.2
 [0.18.1]: https://github.com/jgmontoya/shaka/compare/v0.18.0...v0.18.1
